@@ -17,7 +17,7 @@
     },
     "name": "YOLO11n (sfishtrack_15ep)",
     "precision": "fp32",
-    "source": "D:\\Software_and_Web\\softwares\\AquaTrack+\\runs\\detect\\sfishtrack_15ep\\weights\\best.pt",
-    "trainedOn": "C:\\Users\\oyele\\AquaTrack_data\\sfishtrack_yolo\\dataset.yaml",
+    "source": "runs/detect/sfishtrack_15ep/weights/best.pt",
+    "trainedOn": "sfishtrack_yolo/dataset.yaml",
     "type": "detector"
 }

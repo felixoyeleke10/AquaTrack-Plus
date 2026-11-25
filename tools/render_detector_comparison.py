@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pandas as pd
 
-ROOT = Path(r"D:\Software_and_Web\softwares\AquaTrack+")
+# The repository root, wherever it is checked out.
+ROOT = Path(__file__).resolve().parents[1]
 METRICS = ROOT / "runs/fish_detector_benchmark/metrics"
 OUTPUT = ROOT / "runs/fish_detector_benchmark"
 RUNS = ["sfishtrack_15ep", "rtdetr_l_converged", "faster_rcnn_converged"]

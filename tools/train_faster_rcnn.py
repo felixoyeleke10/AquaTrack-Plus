@@ -38,7 +38,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--dataset-yaml",
         type=Path,
-        default=Path(r"C:\Users\oyele\AquaTrack_data\sfishtrack_yolo\dataset.yaml"),
+        required=True,
+        help="YOLO dataset.yaml to train and validate on (as written by notebook 04)",
     )
     parser.add_argument("--max-epochs", type=int, default=50)
     parser.add_argument("--patience", type=int, default=5)

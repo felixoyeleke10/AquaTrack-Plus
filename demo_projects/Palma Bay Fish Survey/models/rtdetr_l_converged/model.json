@@ -17,7 +17,7 @@
     },
     "name": "RT-DETR-L (rtdetr_l_converged)",
     "precision": "fp32",
-    "source": "D:\\Software_and_Web\\softwares\\AquaTrack+\\runs\\fish_detector_benchmark\\rtdetr_l_converged\\weights\\best.pt",
-    "trainedOn": "C:\\Users\\oyele\\AquaTrack_data\\sfishtrack_yolo\\dataset.yaml",
+    "source": "runs/fish_detector_benchmark/rtdetr_l_converged/weights/best.pt",
+    "trainedOn": "sfishtrack_yolo/dataset.yaml",
     "type": "detector"
 }

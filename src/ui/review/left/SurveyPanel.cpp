@@ -122,15 +122,19 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setFrameShape(QFrame::NoFrame);
 
+    // One panel, like VS Code's side bar: the sections inside it are not
+    // boxed; their headers (with a hairline above) divide them.
+    scroll->viewport()->setProperty("role", "bare");
     auto* content = bare(scroll);
     auto* column = new QVBoxLayout(content);
-    column->setContentsMargins(0, 0, 6, 0);
-    column->setSpacing(8);
+    column->setContentsMargins(6, 4, 6, 6);
+    column->setSpacing(0);
 
     // ---- What is open --------------------------------------------------
-    auto* sequenceCard = card(content);
+    // Section content lines up with its header's title, after the chevron.
+    auto* sequenceCard = bare(content);
     auto* sequenceBody = new QVBoxLayout(sequenceCard);
-    sequenceBody->setContentsMargins(14, 12, 10, 10);
+    sequenceBody->setContentsMargins(20, 2, 4, 12);
     sequenceBody->setSpacing(2);
     m_sequenceName = typedLabel(QStringLiteral("No sequence loaded"), "body", sequenceCard);
     m_sequenceName->setStyleSheet(QStringLiteral("font-weight:600"));
@@ -162,10 +166,9 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     addSection(QStringLiteral("sequence"), QStringLiteral("Sequence"), sequenceCard, column, content);
 
     // ---- What it adds up to --------------------------------------------
-    column->addSpacing(6);
-    auto* summaryCard = card(content);
+    auto* summaryCard = bare(content);
     auto* summaryBody = new QVBoxLayout(summaryCard);
-    summaryBody->setContentsMargins(14, 7, 14, 7);
+    summaryBody->setContentsMargins(20, 0, 8, 10);
     summaryBody->setSpacing(0);
     summaryBody->addWidget(
         figureRow(Glyph::Annotations, QStringLiteral("Annotations"), m_annotationCount, summaryCard));
@@ -178,10 +181,9 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     addSection(QStringLiteral("summary"), QStringLiteral("Summary"), summaryCard, column, content);
 
     // ---- What is drawn ---------------------------------------------------
-    column->addSpacing(6);
-    auto* filterCard = card(content);
+    auto* filterCard = bare(content);
     auto* filterBody = new QVBoxLayout(filterCard);
-    filterBody->setContentsMargins(14, 12, 14, 12);
+    filterBody->setContentsMargins(20, 2, 8, 12);
     filterBody->setSpacing(8);
 
     filterBody->addWidget(typedLabel(QStringLiteral("Species"), "dim", filterCard));
@@ -232,9 +234,14 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     column->addStretch();
     scroll->setWidget(content);
 
+    auto* rail = card(this);
+    rail->setObjectName(QStringLiteral("surveyRail"));
+    auto* railLayout = new QVBoxLayout(rail);
+    railLayout->setContentsMargins(1, 1, 1, 1);
+    railLayout->addWidget(scroll);
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
-    outer->addWidget(scroll);
+    outer->addWidget(rail);
     clearSequence();
     setTotals({});
 }
@@ -339,6 +346,10 @@ void SurveyPanel::addSection(const QString& id, const QString& title, QWidget* b
 {
     auto* header = new SectionHeader(title, parent);
     header->setObjectName(QStringLiteral("fold_%1").arg(id));
+    // A roomier row than the inline headers, and a hairline between
+    // sections (not above the first).
+    header->layout()->setContentsMargins(20, 8, 6, 8);
+    header->setDivider(!m_sections.isEmpty());
     column->addWidget(header);
     column->addWidget(body);
     connect(header, &SectionHeader::toggled, this, [this, body](bool expanded) {

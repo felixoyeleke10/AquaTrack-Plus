@@ -33,7 +33,7 @@ In the app, choose **Open sequence** and select a directory containing
 `seqinfo.ini`, `img1`, and `gt\gt.txt`, for example:
 
 ```text
-C:\Users\oyele\Downloads\archive\BrackishMOT\train\brackishMOT-51
+D:\data\BrackishMOT\train\brackishMOT-51
 ```
 
 Run native tests with:
@@ -253,8 +253,8 @@ truth, not ordinary video files. Convert it to a six-class YOLO dataset with:
 
 ```powershell
 python tools\prepare_brackishmot.py `
-  --source "C:\Users\oyele\Downloads\archive\BrackishMOT" `
-  --output "C:\Users\oyele\Downloads\archive\BrackishMOT-YOLO"
+  --source "D:\data\BrackishMOT" `
+  --output "D:\data\BrackishMOT-YOLO"
 ```
 
 The converter preserves the official test sequences, creates a deterministic
@@ -275,7 +275,7 @@ To merge the original `fish` and `small fish` categories into one binary class:
 
 ```powershell
 python tools\prepare_brackishmot.py `
-  --source "C:\Users\oyele\Downloads\archive\BrackishMOT" `
+  --source "D:\data\BrackishMOT" `
   --output data\brackishmot_fish `
   --fish-only
 ```
@@ -284,7 +284,7 @@ Render the supplied ground truth for a sequence before training:
 
 ```powershell
 python tools\preview_brackishmot.py `
-  --sequence "C:\Users\oyele\Downloads\archive\BrackishMOT\train\brackishMOT-51" `
+  --sequence "D:\data\BrackishMOT\train\brackishMOT-51" `
   --output outputs\brackishMOT-51_ground_truth.mp4 `
   --fish-only
 ```
@@ -293,7 +293,7 @@ Train a YOLO model after preparation:
 
 ```powershell
 python tools\train_brackishmot.py `
-  --data "C:\Users\oyele\Downloads\archive\BrackishMOT-YOLO\dataset.yaml" `
+  --data "D:\data\BrackishMOT-YOLO\dataset.yaml" `
   --epochs 75 `
   --image-size 960 `
   --batch 8 `

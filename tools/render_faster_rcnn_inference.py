@@ -1,3 +1,4 @@
+import argparse
 from pathlib import Path
 
 import cv2
@@ -7,14 +8,17 @@ import yaml
 from torchvision.models.detection import fasterrcnn_resnet50_fpn_v2
 from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 
-ROOT = Path(r"D:\Software_and_Web\softwares\AquaTrack+")
-DATASET_YAML = Path(r"C:\Users\oyele\AquaTrack_data\sfishtrack_yolo\dataset.yaml")
+# The repository root, wherever it is checked out.
+ROOT = Path(__file__).resolve().parents[1]
 WEIGHTS = ROOT / "runs/fish_detector_benchmark/faster_rcnn_converged/weights/best.pt"
 OUTPUT = ROOT / "runs/fish_detector_benchmark/faster_rcnn_converged/inference_grid.jpg"
 SCORE_THRESHOLD = 0.5
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Render Faster R-CNN detections on validation images.")
+    parser.add_argument("dataset", type=Path, help="YOLO dataset.yaml the model was evaluated on")
+    DATASET_YAML = parser.parse_args().dataset
     config = yaml.safe_load(DATASET_YAML.read_text(encoding="utf-8"))
     dataset_root = Path(config["path"])
     if not dataset_root.is_absolute():

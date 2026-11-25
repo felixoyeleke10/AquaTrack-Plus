@@ -212,10 +212,11 @@ class UltralyticsByteTrack:
             "match_thresh": 0.8,
             "fuse_score": True,
         }
-        handle = tempfile.NamedTemporaryFile(
+        # Kept after closing (delete=False): Ultralytics reads it by path;
+        # close() removes it.
+        with tempfile.NamedTemporaryFile(
             "w", suffix=".yaml", prefix="aquatrack_bytetrack_", delete=False, encoding="utf-8"
-        )
-        with handle:
+        ) as handle:
             for key, value in config.items():
                 handle.write(f"{key}: {value}\n")
         self.tracker_config = handle.name
@@ -485,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         emit("error", message="Cancelled")
         return 130
-    except Exception as error:  # reported to the app, which shows it verbatim
+    except Exception as error:  # noqa: BLE001 - any failure is reported to the app, verbatim
         emit("error", message=f"{type(error).__name__}: {error}")
         return 1
 

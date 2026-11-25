@@ -81,7 +81,7 @@ def align(annotated: list[np.ndarray], video: np.ndarray) -> tuple[list[int], li
     candidates = []
     costs = []
     for k, image in enumerate(annotated):
-        predicted = int(round(slope * k + intercept))
+        predicted = round(slope * k + intercept)
         low = max(0, predicted - band)
         high = min(len(video) - 1, predicted + band)
         options = list(range(low, high + 1)) or [min(len(video) - 1, max(0, predicted))]
@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
 
     boxes = sum(len(value) for value in rows.values())
     print(json.dumps({
-        "video": video_path.name, "videoFrames": int(len(video)), "annotatedFrames": len(images),
+        "video": video_path.name, "videoFrames": len(video), "annotatedFrames": len(images),
         "firstFrame": indices[0] + 1, "lastFrame": indices[-1] + 1,
         "mapping": f"mp4 = {slope:.4f} * k + {intercept:.1f}",
         "medianDifference": round(median, 2), "worstDifference": round(worst, 2),

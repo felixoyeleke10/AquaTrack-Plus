@@ -21,6 +21,9 @@ public:
     void setExpanded(bool expanded);
     // The dim text after the title (a subtitle, or a summary when folded).
     [[nodiscard]] QLabel* detail() const { return m_detail; }
+    // A hairline above the header, separating it from the section before
+    // (sections in one panel, VS Code style).
+    void setDivider(bool divider);
 
 signals:
     // The reviewer folded or unfolded the section.
@@ -42,6 +45,7 @@ private:
     bool m_expanded = true;
     bool m_hovered = false;
     bool m_chevronOnly = false;
+    bool m_divider = false;
 };
 
 }  // namespace aquatrack::ui
