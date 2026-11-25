@@ -58,6 +58,7 @@ void SequenceView::clear()
     m_sourceSize = QSize();
     m_annotations.clear();
     m_trails.clear();
+    m_lastTagged.clear();
     m_frame = m_total = 0;
     m_timeMs = 0;
     update();
@@ -190,16 +191,23 @@ void SequenceView::paintEvent(QPaintEvent* event)
     // Small tags hugging a corner of their box. Each tries above-left,
     // below-left, above-right and below-right; a tag that would cover
     // another is left out (its box keeps its colour), so a school of fish
-    // stays readable instead of turning into a pile of labels. The most
-    // confident detections are placed first.
+    // stays readable instead of turning into a pile of labels. Tags shown
+    // on the last frame are placed first, so in a crowd a name stays on its
+    // fish instead of hopping between neighbours as their scores trade
+    // places; then the most confident detections.
     QFont tagFont = painter.font();
     tagFont.setPointSizeF(7.2);
     tagFont.setWeight(QFont::DemiBold);
     painter.setFont(tagFont);
     const QFontMetricsF tagMetrics(tagFont);
-    std::stable_sort(tags.begin(), tags.end(), [](const Tag& left, const Tag& right) {
+    std::stable_sort(tags.begin(), tags.end(), [this](const Tag& left, const Tag& right) {
+        const bool leftShown = m_lastTagged.contains(left.trackId);
+        const bool rightShown = m_lastTagged.contains(right.trackId);
+        if (leftShown != rightShown)
+            return leftShown;
         return left.confidence > right.confidence;
     });
+    QSet<int> tagged;
     QVector<QRectF> placed;
     const QRectF bounds = QRectF(target).adjusted(2, 2, -2, -2);
     for (const Tag& tag : tags) {
@@ -228,6 +236,7 @@ void SequenceView::paintEvent(QPaintEvent* event)
         if (!spot)
             continue;
         placed.push_back(*spot);
+        tagged.insert(tag.trackId);
         painter.setPen(Qt::NoPen);
         painter.setBrush(tag.colour);
         painter.drawRoundedRect(*spot, 3, 3);
@@ -235,6 +244,8 @@ void SequenceView::paintEvent(QPaintEvent* event)
         painter.setPen(tag.colour.lightnessF() > 0.55 ? QColor(8, 10, 14) : QColor(Qt::white));
         painter.drawText(*spot, Qt::AlignCenter, text);
     }
+
+    m_lastTagged = std::move(tagged);
 
     // ---- Species count, top right -------------------------------------
     // One quiet chip per species; the frame number and time are already in

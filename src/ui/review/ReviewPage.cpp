@@ -51,7 +51,8 @@ QString suggestedPath(const QString& folder, const QString& name)
     return QDir(folder).filePath(name);
 }
 
-constexpr int kFilmstripFrames = 8;
+// Frames along the activity timeline; it shows as many as fit its width.
+constexpr int kFilmstripFrames = 32;
 constexpr int kTrailLength = 24;
 constexpr int kThumbnailWidth = 190;
 
@@ -285,7 +286,7 @@ void ReviewPage::closeMedia()
     m_currentFrame = 0;
     m_sequenceFrames = 0;
     m_filmstripGeneration->fetch_add(1);
-    m_reviewPanel->filmstrip()->clear();
+    m_reviewPanel->activity()->setThumbnails({});
     m_reviewPanel->sequenceView()->clear();
     m_reviewPanel->configureSequence(0, m_frameRate, 0);
     // A session on the old media would otherwise keep showing (and saving)
@@ -783,16 +784,17 @@ void ReviewPage::refreshHistoryState()
 void ReviewPage::buildFilmstrip()
 {
     const int generation = m_filmstripGeneration->fetch_add(1) + 1;
-    m_reviewPanel->filmstrip()->clear();
+    m_reviewPanel->activity()->setThumbnails({});
     const media::MediaSource source = m_controller->source();
-    if (!source.isOpen())
+    if (!source.isOpen() || source.frameCount() <= 0)
         return;
 
+    // Evenly across the sequence, the first at its start: frame i covers
+    // the timeline from its own time to the next one's.
     QVector<int> frames;
-    const int step = std::max(1, source.frameCount() / kFilmstripFrames);
-    for (int frame = 1; frame <= source.frameCount() && frames.size() < kFilmstripFrames;
-         frame += step)
-        frames.push_back(frame);
+    const int count = std::min(kFilmstripFrames, source.frameCount());
+    for (int i = 0; i < count; ++i)
+        frames.push_back(1 + int(qint64(i) * source.frameCount() / count));
 
     // Thumbnails decode off the UI thread (for video each one is an FFmpeg
     // seek) and appear as they arrive; a newer sequence cancels the batch.
@@ -800,7 +802,7 @@ void ReviewPage::buildFilmstrip()
     auto current = m_filmstripGeneration;
     m_thumbnailPool.clear();
     m_thumbnailPool.start([guard, current, generation, source, frames] {
-        QVector<aquatrack::ui::Filmstrip::Thumbnail> thumbnails;
+        QVector<ActivityPanel::Thumbnail> thumbnails;
         for (const int frame : frames) {
             if (current->load() != generation)
                 return;
@@ -817,13 +819,11 @@ void ReviewPage::buildFilmstrip()
                                                kThumbnailWidth * full.height() / full.width()));
                 image = reader.read();
             }
-            if (image.isNull())
-                continue;
-            aquatrack::ui::Filmstrip::Thumbnail thumbnail;
-            thumbnail.frame = frame;
+            // A frame that cannot be decoded keeps its place (an empty
+            // stretch), so every other frame stays at its own time.
+            ActivityPanel::Thumbnail thumbnail;
+            thumbnail.timeMs = source.timestampMs(frame);
             thumbnail.image = std::move(image);
-            const qint64 milliseconds = source.timestampMs(frame);
-            thumbnail.caption = media::formatDuration(milliseconds);
             thumbnails.push_back(std::move(thumbnail));
             if (!guard)
                 return;
@@ -831,7 +831,7 @@ void ReviewPage::buildFilmstrip()
                 guard.data(),
                 [guard, current, generation, thumbnails] {
                     if (guard && current->load() == generation)
-                        guard->m_reviewPanel->filmstrip()->setThumbnails(thumbnails);
+                        guard->m_reviewPanel->activity()->setThumbnails(thumbnails);
                 },
                 Qt::QueuedConnection);
         }

@@ -2,6 +2,7 @@
 
 #include "ui/review/center/Timeline.h"
 
+#include <QImage>
 #include <QVector>
 #include <QWidget>
 
@@ -31,6 +32,14 @@ public:
     void setDuration(qint64 milliseconds);
     void setPlayhead(qint64 milliseconds);
     void clear();
+
+    // Frames from across the sequence, shown along the timeline (the strip
+    // and the filmstrip in one). Times are where each frame sits.
+    struct Thumbnail {
+        qint64 timeMs = 0;
+        QImage image;  // null while loading or if it could not be decoded
+    };
+    void setThumbnails(QVector<Thumbnail> thumbnails);
 
     [[nodiscard]] aquatrack::ui::TrackLanes* lanes() const { return m_lanes; }
 

@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QImage>
 #include <QPointF>
+#include <QSet>
 #include <QVector>
 #include <QWidget>
 
@@ -47,6 +48,9 @@ private:
     QVector<aquatrack::GroundTruth> m_annotations;
     QHash<int, QVector<QPointF>> m_trails;
     Overlays m_overlays;
+    // Tracks whose ID tag was drawn on the last frame (they keep their tag
+    // first next frame, see paintEvent).
+    QSet<int> m_lastTagged;
     int m_frame = 0;
     int m_total = 0;
     qint64 m_timeMs = 0;

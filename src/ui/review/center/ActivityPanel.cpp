@@ -94,11 +94,12 @@ class ActivityStrip final : public QWidget {
 public:
     explicit ActivityStrip(QWidget* parent) : QWidget(parent)
     {
+        setObjectName(QStringLiteral("activityStrip"));
         setProperty("role", "bare");
         setMouseTracking(true);
         setCursor(Qt::PointingHandCursor);
         // Room for the time bubble, a band and the axis; it grows with
-        // the pane, the band taking the extra height.
+        // the pane, the frames (or the band) taking the extra height.
         setMinimumHeight(72);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
@@ -139,19 +140,80 @@ public:
 
     void setRequestHandler(std::function<void(qint64)> handler) { m_request = std::move(handler); }
 
+    // Frames along the timeline, each at its time; the strip draws them as
+    // a film, with the activity as a heat band along its bottom edge.
+    void setThumbnails(QVector<ActivityPanel::Thumbnail> thumbnails)
+    {
+        m_thumbnails = std::move(thumbnails);
+        update();
+    }
+
 protected:
     void paintEvent(QPaintEvent*) override
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
         const QRectF strip = bar();
         QPainterPath shape;
         shape.addRoundedRect(strip, 8, 8);
 
-        if (m_values.isEmpty() || m_peak <= 0 || m_durationMs <= 0) {
-            painter.fillPath(shape, palette::Sunken);
-            painter.setPen(QPen(palette::LineSoft, 1));
-            painter.drawPath(shape);
+        const bool activity = !m_values.isEmpty() && m_peak > 0 && m_durationMs > 0;
+        // Frames need some height to be recognisable; below that the strip
+        // is just the heat band, as before.
+        const bool frames = !m_thumbnails.isEmpty() && m_durationMs > 0 && strip.height() >= 40;
+        const qreal bandHeight = frames ? std::clamp(strip.height() * 0.2, 8.0, 14.0) : strip.height();
+        const QRectF band(strip.left(), strip.bottom() - bandHeight, strip.width(), bandHeight);
+        const QRectF film(strip.left(), strip.top(), strip.width(), strip.height() - bandHeight);
+
+        painter.save();
+        painter.setClipPath(shape);
+        painter.fillRect(strip, palette::Sunken);
+        if (frames) {
+            // One continuous picture to scrub across: frames edge to edge
+            // with no dividers, each covering the stretch of time from its
+            // own moment to the next one shown. Slices a little wider than
+            // tall show more moments than full 16:9 frames would.
+            const int count = int(m_thumbnails.size());
+            const double target = film.height() * 1.2;
+            const int stride = std::max(1, int(std::ceil(target / (film.width() / count))));
+            for (int i = 0; i < count; i += stride) {
+                const auto& thumbnail = m_thumbnails.at(i);
+                const double left = xFor(thumbnail.timeMs);
+                const double right =
+                    i + stride < count ? xFor(m_thumbnails.at(i + stride).timeMs) : strip.right();
+                const QRectF cell(left, film.top(), std::max(1.0, right - left), film.height());
+                if (!thumbnail.image.isNull()) {
+                    painter.save();
+                    painter.setClipRect(cell, Qt::IntersectClip);
+                    const QSize scaled = thumbnail.image.size().scaled(cell.size().toSize(),
+                                                                       Qt::KeepAspectRatioByExpanding);
+                    QRectF target(0, 0, scaled.width(), scaled.height());
+                    target.moveCenter(cell.center());
+                    painter.drawImage(target, thumbnail.image);
+                    painter.restore();
+                }
+            }
+        }
+        if (activity) {
+            QLinearGradient fill(band.left(), 0, band.right(), 0);
+            const int count = int(m_smoothed.size());
+            for (int i = 0; i < count; ++i)
+                fill.setColorAt((i + 0.5) / count, heat(m_smoothed[i] / m_peak));
+            fill.setColorAt(0, heat(m_smoothed.first() / m_peak));
+            fill.setColorAt(1, heat(m_smoothed.last() / m_peak));
+            painter.fillRect(band, fill);
+        }
+        // Where the pointer would seek to.
+        if (m_hoverX >= strip.left() && m_hoverX <= strip.right() && m_durationMs > 0)
+            painter.fillRect(QRectF(m_hoverX - 0.5, strip.top(), 1, strip.height()),
+                             QColor(255, 255, 255, 110));
+        painter.restore();
+
+        painter.setPen(QPen(activity || frames ? QColor(255, 255, 255, 22) : palette::LineSoft, 1));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(shape);
+        if (!activity && !frames) {
             painter.setPen(palette::TextDim);
             QFont font = this->font();
             font.setPixelSize(12);
@@ -159,16 +221,6 @@ protected:
             painter.drawText(strip, Qt::AlignCenter,
                              m_durationMs <= 0 ? QStringLiteral("Open a sequence to see its activity")
                                                : QStringLiteral("Activity appears once there are annotations"));
-        } else {
-            QLinearGradient fill(strip.left(), 0, strip.right(), 0);
-            const int count = int(m_smoothed.size());
-            for (int i = 0; i < count; ++i)
-                fill.setColorAt((i + 0.5) / count, heat(m_smoothed[i] / m_peak));
-            fill.setColorAt(0, heat(m_smoothed.first() / m_peak));
-            fill.setColorAt(1, heat(m_smoothed.last() / m_peak));
-            painter.fillPath(shape, fill);
-            painter.setPen(QPen(QColor(255, 255, 255, 22), 1));
-            painter.drawPath(shape);
         }
 
         // Time axis.
@@ -188,9 +240,11 @@ protected:
 
         // Playhead: a line through the strip, a knob, and the time above.
         if (m_durationMs > 0) {
-            const double x = strip.left() +
-                             strip.width() * std::clamp(double(m_playheadMs) / m_durationMs, 0.0, 1.0);
-            painter.setPen(QPen(QColor(255, 255, 255, 230), 2));
+            const double x = xFor(m_playheadMs);
+            // A dark edge either side keeps the line visible over bright frames.
+            painter.setPen(QPen(QColor(0, 0, 0, 120), 4));
+            painter.drawLine(QPointF(x, strip.top()), QPointF(x, strip.bottom()));
+            painter.setPen(QPen(QColor(255, 255, 255, 235), 2));
             painter.drawLine(QPointF(x, strip.top() - 2), QPointF(x, strip.bottom() + 2));
             painter.setPen(QPen(palette::Accent, 2));
             painter.setBrush(Qt::white);
@@ -212,6 +266,13 @@ protected:
         }
     }
 
+    void leaveEvent(QEvent* event) override
+    {
+        m_hoverX = -1;
+        update();
+        QWidget::leaveEvent(event);
+    }
+
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() == Qt::LeftButton)
@@ -221,7 +282,10 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override
     {
         const double x = event->position().x();
+        m_hoverX = bar().contains(event->position()) ? x : -1;
+        update();
         if (event->buttons() & Qt::LeftButton) {
+            // Dragging scrubs: every move seeks to exactly where it is.
             seek(x);
             return;
         }
@@ -239,6 +303,13 @@ protected:
 private:
     // The heat band: under the time bubble, above the axis labels.
     QRectF bar() const { return QRectF(8, 28, width() - 16, std::max(20, height() - 28 - 22)); }
+
+    double xFor(qint64 milliseconds) const
+    {
+        const QRectF strip = bar();
+        return strip.left() +
+               strip.width() * std::clamp(double(milliseconds) / std::max<qint64>(1, m_durationMs), 0.0, 1.0);
+    }
 
     qint64 timeAt(double x) const
     {
@@ -258,6 +329,8 @@ private:
     int m_peak = 0;
     qint64 m_durationMs = 0;
     qint64 m_playheadMs = 0;
+    double m_hoverX = -1;
+    QVector<ActivityPanel::Thumbnail> m_thumbnails;
     std::function<void(qint64)> m_request;
 };
 
@@ -446,11 +519,17 @@ void ActivityPanel::setPlayhead(qint64 milliseconds)
     m_strip->setPlayhead(milliseconds);
 }
 
+void ActivityPanel::setThumbnails(QVector<Thumbnail> thumbnails)
+{
+    m_strip->setThumbnails(std::move(thumbnails));
+}
+
 void ActivityPanel::clear()
 {
     setActivity({}, {}, 0);
     m_strip->setDuration(0);
     m_strip->setPlayhead(0);
+    m_strip->setThumbnails({});
     m_lanes->clear();
 }
 

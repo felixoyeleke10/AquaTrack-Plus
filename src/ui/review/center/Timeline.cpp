@@ -26,9 +26,6 @@ constexpr int kAxisDivisions = 4;
 // More tracks than this and tracks that never overlap share rows.
 constexpr int kMaxDedicatedRows = 12;
 
-// ---- Filmstrip ----------------------------------------------------------
-constexpr int kThumbGap = 6;
-
 }  // namespace
 
 // -------------------------------------------------------------- TrackLanes
@@ -162,8 +159,7 @@ QSize TrackLanes::minimumSizeHint() const
 {
     if (m_lanes.isEmpty())
         return {120, kEmptyHeight};
-    // Readable bars for up to six lanes even in a short window; the
-    // filmstrip below gives way first (see Filmstrip).
+    // Readable bars for up to six lanes even in a short window.
     const int lanes = int(std::ceil(std::min(m_rows, 6) * 8.0));
     return {120, kPinRow + lanes + kAxis};
 }
@@ -499,119 +495,6 @@ void TrackLanes::leaveEvent(QEvent* event)
         m_hoveredLane = -1;
         update();
     }
-}
-
-// --------------------------------------------------------------- Filmstrip
-
-Filmstrip::Filmstrip(QWidget* parent) : QWidget(parent)
-{
-    // Lowest priority in the timeline card: it shrinks before the track
-    // lanes do, and steps aside entirely when there is no room for it.
-    setMinimumHeight(0);
-    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    setCursor(Qt::PointingHandCursor);
-}
-
-QSize Filmstrip::sizeHint() const
-{
-    return {400, 62};
-}
-
-void Filmstrip::setThumbnails(QVector<Thumbnail> thumbnails)
-{
-    m_thumbnails = std::move(thumbnails);
-    update();
-}
-
-void Filmstrip::setCurrentFrame(int frame)
-{
-    if (m_currentFrame == frame)
-        return;
-    m_currentFrame = frame;
-    update();
-}
-
-void Filmstrip::clear()
-{
-    m_thumbnails.clear();
-    m_currentFrame = 0;
-    update();
-}
-
-int Filmstrip::indexAt(const QPoint& point) const
-{
-    if (m_thumbnails.isEmpty())
-        return -1;
-    const double cellWidth =
-        (width() - kThumbGap * (m_thumbnails.size() - 1)) / double(m_thumbnails.size());
-    const int index = int(point.x() / (cellWidth + kThumbGap));
-    return index >= 0 && index < m_thumbnails.size() ? index : -1;
-}
-
-void Filmstrip::paintEvent(QPaintEvent* event)
-{
-    Q_UNUSED(event);
-    if (height() < 34)
-        return;  // too short to show a recognisable frame
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform);
-
-    if (m_thumbnails.isEmpty()) {
-        painter.setPen(palette::TextDim);
-        QFont font = painter.font();
-        font.setPointSizeF(8.0);
-        painter.setFont(font);
-        painter.drawText(rect(), Qt::AlignCenter,
-                         QStringLiteral("Preview frames appear once a sequence is open"));
-        return;
-    }
-
-    const double cellWidth =
-        (width() - kThumbGap * (m_thumbnails.size() - 1)) / double(m_thumbnails.size());
-    QFont caption = painter.font();
-    caption.setPointSizeF(7.2);
-    painter.setFont(caption);
-
-    int activeIndex = 0;
-    for (int i = 0; i < m_thumbnails.size(); ++i)
-        if (m_thumbnails.at(i).frame <= m_currentFrame)
-            activeIndex = i;
-
-    for (int i = 0; i < m_thumbnails.size(); ++i) {
-        const auto& thumbnail = m_thumbnails.at(i);
-        const QRectF cell(i * (cellWidth + kThumbGap), 0, cellWidth, height() - 13);
-        painter.save();
-        QPainterPath clip;
-        clip.addRoundedRect(cell, 6, 6);
-        painter.setClipPath(clip);
-        if (thumbnail.image.isNull()) {
-            painter.fillRect(cell, palette::Sunken);
-        } else {
-            const QSize scaled =
-                thumbnail.image.size().scaled(cell.size().toSize(), Qt::KeepAspectRatioByExpanding);
-            QRectF source(0, 0, scaled.width(), scaled.height());
-            source.moveCenter(cell.center());
-            painter.drawImage(source, thumbnail.image);
-        }
-        painter.restore();
-
-        const bool active = i == activeIndex;
-        painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(active ? palette::Accent : palette::Line, active ? 2.0 : 1.0));
-        painter.drawRoundedRect(cell.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
-
-        painter.setPen(active ? palette::Accent : palette::TextDim);
-        painter.drawText(QRectF(cell.left(), height() - 12, cell.width(), 12), Qt::AlignCenter,
-                         thumbnail.caption);
-    }
-}
-
-void Filmstrip::mousePressEvent(QMouseEvent* event)
-{
-    const int index = indexAt(event->position().toPoint());
-    if (index >= 0)
-        emit frameRequested(m_thumbnails.at(index).frame);
 }
 
 }  // namespace aquatrack::ui

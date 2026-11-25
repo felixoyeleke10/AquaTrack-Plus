@@ -42,7 +42,6 @@ public:
     [[nodiscard]] SequenceView* sequenceView() const { return m_view; }
     [[nodiscard]] aquatrack::ui::TrackLanes* timeline() const { return m_timeline; }
     [[nodiscard]] ActivityPanel* activity() const { return m_activity; }
-    [[nodiscard]] aquatrack::ui::Filmstrip* filmstrip() const { return m_filmstrip; }
     [[nodiscard]] LogView* activityLog() const { return m_log; }
 
     void configureSequence(int frames, int frameRate, qint64 durationMs = -1);
@@ -110,7 +109,6 @@ private:
     SequenceView* m_view = nullptr;
     ActivityPanel* m_activity = nullptr;
     aquatrack::ui::TrackLanes* m_timeline = nullptr;  // inside m_activity
-    aquatrack::ui::Filmstrip* m_filmstrip = nullptr;
 
     QWidget* m_titleRow = nullptr;  // the title with its status badge beside it
     ElidedLabel* m_title = nullptr;

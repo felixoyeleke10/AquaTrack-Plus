@@ -100,36 +100,4 @@ private:
     int m_hoveredMarker = -1;
 };
 
-// A strip of evenly spaced preview frames. Clicking one seeks to it.
-class Filmstrip final : public QWidget {
-    Q_OBJECT
-
-public:
-    struct Thumbnail {
-        int frame = 0;
-        QImage image;
-        QString caption;
-    };
-
-    explicit Filmstrip(QWidget* parent = nullptr);
-    [[nodiscard]] QSize sizeHint() const override;
-
-    void setThumbnails(QVector<Thumbnail> thumbnails);
-    void setCurrentFrame(int frame);
-    void clear();
-
-signals:
-    void frameRequested(int frame);
-
-protected:
-    void paintEvent(QPaintEvent* event) override;
-    void mousePressEvent(QMouseEvent* event) override;
-
-private:
-    [[nodiscard]] int indexAt(const QPoint& point) const;
-
-    QVector<Thumbnail> m_thumbnails;
-    int m_currentFrame = 0;
-};
-
 }  // namespace aquatrack::ui

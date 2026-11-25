@@ -318,15 +318,11 @@ ReviewPanel::ReviewPanel(QWidget* parent) : QWidget(parent)
     m_timeline = m_activity->lanes();
     connect(m_timeline, &TrackLanes::frameRequested, this, &ReviewPanel::frameRequested);
     connect(m_activity, &ActivityPanel::timestampRequested, this, &ReviewPanel::timestampRequested);
-    // The strip (or the lanes) takes whatever height the pane is given.
+    // The timeline (frames with the activity under them, or the lanes)
+    // takes whatever height the pane is given.
     timelineBody->addWidget(m_activity, 1);
-
-    m_filmstrip = new Filmstrip(timelineCard);
-    connect(m_filmstrip, &Filmstrip::frameRequested, this, &ReviewPanel::frameRequested);
-    timelineBody->addWidget(m_filmstrip);
     split->addWidget(timelineCard);
     connect(m_activity, &ActivityPanel::foldToggled, this, [this](bool folded) {
-        m_filmstrip->setVisible(!folded);
         foldPane(1, folded);
         emit foldingChanged();
     });
@@ -545,7 +541,6 @@ void ReviewPanel::setFoldedPanels(const QStringList& ids)
     const bool activity = ids.contains(QStringLiteral("activity"));
     if (activity != m_activity->isFolded()) {
         m_activity->setFolded(activity);
-        m_filmstrip->setVisible(!activity);
         foldPane(1, activity);
     }
     setLogFolded(ids.contains(QStringLiteral("log")), false);
@@ -950,7 +945,6 @@ void ReviewPanel::showFrame(const QImage& image, const QVector<aquatrack::Ground
     }
     m_timeline->setCurrentFrame(frame);
     m_activity->setPlayhead(timeMs);
-    m_filmstrip->setCurrentFrame(frame);
     showClock(frame, total, timeMs);
 }
 

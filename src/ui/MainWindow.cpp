@@ -1768,8 +1768,9 @@ void MainWindow::showHelp() {
           "bar.<br><br>"
           "<b>Review controls</b><br>"
           "Space or K plays and pauses; Left/Right step one frame, Shift+Left/Right one "
-          "second; Home/End jump to the ends. Click or drag the timeline to seek; click a "
-          "filmstrip frame or a clip in the left panel to jump to it. The camera button "
+          "second; Home/End jump to the ends. Click or drag the Fish activity timeline (frames "
+          "with the activity under them) to seek, or click a clip in the left panel to jump "
+          "to it. The camera button "
           "saves the canvas, with overlays, as an image.<br><br>"
           "The bell lists validation warnings from the latest dataset and model scans."));
 }
