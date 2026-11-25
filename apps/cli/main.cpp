@@ -41,7 +41,7 @@ void usage(QTextStream &stream) {
             "  aquatrack-cli project annotations <file.aqp> <media> <gt.txt|tracks.json>\n"
             "      Imports ground-truth tracks for one media item (replaces any).\n"
             "  aquatrack-cli project analyze <file.aqp> <media> --model <id>\n"
-            "                [--confidence 0.35] [--tracker bytetrack|iou]\n"
+            "                [--confidence 0.35] [--tracker botsort|bytetrack|iou]\n"
             "      Runs detection and tracking over the media and stores the tracks.\n";
 }
 int datasets(const QString &root, bool json) {
@@ -333,7 +333,7 @@ int analyze(const QString &file, const QString &mediaPath, const QStringList &op
     request.classNames << QString::fromStdString(name);
   request.imageSize = model->manifest.inputWidth > 0 ? model->manifest.inputWidth : 640;
   request.confidence = option(QStringLiteral("--confidence"), QStringLiteral("0.35")).toDouble();
-  request.tracker = option(QStringLiteral("--tracker"), QStringLiteral("bytetrack"));
+  request.tracker = option(QStringLiteral("--tracker"), QStringLiteral("botsort"));
   request.output = QDir(project.layout().ensure(project.layout().annotations()))
                        .filePath(QStringLiteral("%1.detections.json").arg(media.name()));
 

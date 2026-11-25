@@ -17,7 +17,9 @@ struct DetectionSettings {
 struct TrackingSettings {
   double matchIou = 0.30;
   int minimumHits = 3;
-  int maximumMissedFrames = 20;
+  // How long a lost fish keeps its ID: 3 s at 30 fps, long enough to
+  // cover a pass behind weed (1 s let most such fish come back renamed).
+  int maximumMissedFrames = 90;
 };
 struct PipelineSettings {
   int heavyJobLimit = 2;
@@ -40,7 +42,9 @@ struct ExportSettings {
 // checkout's .venv, then python on PATH).
 struct AnalysisSettings {
   std::string pythonExecutable;
-  std::string tracker = "bytetrack"; // or "iou"
+  // "botsort" (BoT-SORT with camera motion compensation), "bytetrack" or
+  // "iou". BoT-SORT keeps IDs through camera pans; see aquatrack/analyze.py.
+  std::string tracker = "botsort";
 };
 struct AppearanceSettings {
   std::string theme = "dark";

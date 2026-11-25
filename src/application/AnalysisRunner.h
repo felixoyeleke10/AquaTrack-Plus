@@ -27,10 +27,10 @@ struct AnalysisRequest {
     double confidence = 0.35;
     double iou = 0.7;
     int imageSize = 640;
-    QString tracker = QStringLiteral("bytetrack");  // or "iou"
+    QString tracker = QStringLiteral("botsort");  // or "bytetrack", "iou"
     double matchIou = 0.3;
     int minimumHits = 3;
-    int maximumMissed = 30;
+    int maximumMissed = 90;
     QString output;        // results JSON to write
 };
 

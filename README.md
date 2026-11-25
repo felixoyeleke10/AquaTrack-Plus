@@ -60,7 +60,8 @@ Review opens three kinds of media, all on one frame-numbered timeline:
 - Existing **BrackishMOT sequences** (`seqinfo.ini`, `img1/`, `gt/gt.txt`) open the same way; a sequence is a sequence whether its frames are stored as video or as images.
 
 **Detect & track** runs the active detector from the project's model registry
-(import it from `runs/` on the Models page) with ByteTrack or the IoU tracker,
+(import it from `runs/` on the Models page) with BoT-SORT (the default, with
+camera-motion compensation), ByteTrack or the IoU tracker,
 using the checkout's `.venv` (`python -m aquatrack.analyze`), and loads the
 tracks for review as unverified model detections. **Import annotations** loads
 ground truth from MOTChallenge `gt.txt` or COCO tracking JSON.
@@ -242,9 +243,9 @@ Report:
 - Performance by visibility, habitat, depth, and apparent fish size
 - Throughput in frames per second on CPU and GPU
 
-The next production milestone is a ByteTrack or BoT-SORT adapter evaluated
-against this IoU baseline, followed by an annotation-correction workflow and
-fine-tuning on BrackishMOT, SFISHTRACK, or project-specific survey video.
+BoT-SORT and ByteTrack (through Ultralytics) are now available beside this IoU
+baseline. The next production milestones are an annotation-correction workflow
+and fine-tuning on BrackishMOT, SFISHTRACK, or project-specific survey video.
 
 ## Prepare BrackishMOT
 

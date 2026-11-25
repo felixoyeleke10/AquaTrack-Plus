@@ -214,7 +214,8 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
   // ---- Tracking -----------------------------------------------------------
   m_tracker = fixedWidth(new QComboBox(this), 220);
   m_tracker->setObjectName(QStringLiteral("tracker"));
-  m_tracker->addItem(QStringLiteral("ByteTrack (recommended)"), QStringLiteral("bytetrack"));
+  m_tracker->addItem(QStringLiteral("BoT-SORT (recommended)"), QStringLiteral("botsort"));
+  m_tracker->addItem(QStringLiteral("ByteTrack"), QStringLiteral("bytetrack"));
   m_tracker->addItem(QStringLiteral("IoU tracker (baseline)"), QStringLiteral("iou"));
   connect(m_tracker, &QComboBox::currentIndexChanged, this,
           &SettingsPage::updateTrackerFields);
@@ -236,10 +237,10 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
               QStringLiteral("How detections are linked from frame to frame into one "
                              "track per fish."),
               {group({settingRow(QStringLiteral("Tracker"),
-                                 QStringLiteral("ByteTrack keeps identities through brief "
-                                                "occlusions; the IoU tracker matches by "
-                                                "overlap only and is easy to reason "
-                                                "about."),
+                                 QStringLiteral("BoT-SORT also corrects for the camera's "
+                                                "own movement, so fish keep their IDs "
+                                                "through pans. ByteTrack does not; the IoU "
+                                                "tracker matches by overlap only."),
                                  m_tracker, this),
                       settingRow(QStringLiteral("Frames to confirm a track"),
                                  QStringLiteral("A fish must be detected this many times "
@@ -250,7 +251,8 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
                       settingRow(QStringLiteral("Keep lost tracks for"),
                                  QStringLiteral("How long a fish may go undetected (behind "
                                                 "weed, out of frame) and still keep its "
-                                                "ID."),
+                                                "ID. About 3 seconds (90 frames) suits "
+                                                "most footage."),
                                  m_maxMissed, this),
                       settingRow(QStringLiteral("Match overlap (IoU)"),
                                  QStringLiteral("Overlap a box needs with a track to "
@@ -487,7 +489,7 @@ void SettingsPage::refreshEnvironment() {
 }
 
 void SettingsPage::updateTrackerFields() {
-  // ByteTrack confirms and matches tracks by its own rules
+  // BoT-SORT and ByteTrack confirm and match tracks by their own rules
   // (src/aquatrack/analyze.py); these two only steer the IoU tracker.
   const bool iou = m_tracker->currentData().toString() == QStringLiteral("iou");
   m_matchIou->setEnabled(iou);

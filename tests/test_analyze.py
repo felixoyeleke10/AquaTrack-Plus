@@ -99,3 +99,48 @@ def test_missing_clip_is_reported_as_an_error_event(tmp_path, capsys):
                                             ("crab", "Crab"), ("Small fish", "Small fish")])
 def test_display_class_names(name, expected):
     assert analyze.display_class_name(name) == expected
+
+
+def test_short_gaps_inside_a_track_are_filled():
+    # Track 7 is missed for frames 3-4, track 8 for frames 3-9 (too long).
+    rows = [[1, 7, 0, 0.9, 0, 0, 10, 10], [2, 7, 0, 0.8, 2, 0, 12, 10],
+            [5, 7, 0, 0.6, 8, 0, 18, 10],
+            [1, 8, 0, 0.9, 50, 50, 60, 60], [10, 8, 0, 0.9, 50, 50, 60, 60]]
+    added = analyze.fill_short_gaps(rows, max_gap=3)
+    assert added == 2
+    filled = [row for row in rows if row[1] == 7 and row[0] in (3, 4)]
+    assert [row[0] for row in filled] == [3, 4]
+    # Linear between frame 2 (x1=2) and frame 5 (x1=8), at the lower confidence.
+    assert [row[4] for row in filled] == [4.0, 6.0]
+    assert all(row[3] == 0.6 for row in filled)
+    assert not [row for row in rows if row[1] == 8 and 1 < row[0] < 10]
+    assert rows == sorted(rows, key=lambda row: (row[0], row[1]))
+    assert analyze.fill_short_gaps(rows, max_gap=0) == 0
+
+
+def test_botsort_compensates_for_camera_motion(monkeypatch, tmp_path):
+    class _Model:
+        def __init__(self) -> None:
+            self.names = {0: "fish"}
+
+    monkeypatch.setattr(analyze, "_load_ultralytics", lambda weights: _Model())
+    args = analyze.build_parser().parse_args(
+        ["--source", "x", "--weights", "w.pt", "--output", str(tmp_path / "o.json")])
+    assert args.tracker == "botsort" and args.fill_gaps == 0.5
+    tracker = analyze.UltralyticsTracker("w.pt", args, "cpu")
+    config = Path(tracker.tracker_config).read_text(encoding="utf-8")
+    tracker.close()
+    assert "tracker_type: botsort" in config
+    assert "gmc_method: sparseOptFlow" in config
+    assert "match_thresh: 0.9" in config
+
+
+def test_media_knows_its_frame_rate(tmp_path):
+    video = tmp_path / "clip.mp4"
+    _write_video(video, 5, fps=12.0)
+    assert analyze.open_media(video).frame_rate == pytest.approx(12.0, abs=0.5)
+    sequence = tmp_path / "seq"
+    (sequence / "img1").mkdir(parents=True)
+    (sequence / "seqinfo.ini").write_text(
+        "[Sequence]\nname=seq\nimDir=img1\nframeRate=15\nseqLength=0\nimExt=.jpg\n", encoding="utf-8")
+    assert analyze.open_media(sequence).frame_rate == 15.0
