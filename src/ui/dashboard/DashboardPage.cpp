@@ -160,11 +160,17 @@ QString mediaName(const QString& path)
 }
 
 // A figure in the progress card: value over caption, no box of its own.
-QLabel* figure(QGridLayout* grid, int column, const QString& caption, QWidget* parent)
+// With `note`, a dim line under the caption (e.g. how many are verified).
+QLabel* figure(QGridLayout* grid, int column, const QString& caption, QWidget* parent,
+               QLabel** note = nullptr)
 {
     auto* value = typedLabel(QStringLiteral("\u2014"), "subtitle", parent);
     grid->addWidget(value, 0, column);
     grid->addWidget(typedLabel(caption, "dim", parent), 1, column);
+    if (note) {
+        *note = typedLabel(QString(), "dim", parent);
+        grid->addWidget(*note, 2, column);
+    }
     return value;
 }
 
@@ -497,15 +503,22 @@ QWidget* DashboardPage::buildOverview()
     figures->setContentsMargins(0, 0, 0, 0);
     figures->setHorizontalSpacing(16);
     figures->setVerticalSpacing(0);
-    m_figureDetections = figure(figures, 0, QStringLiteral("Detections"), progressCard);
-    m_figureTracks = figure(figures, 1, QStringLiteral("Tracks"), progressCard);
+    m_figureDetections =
+        figure(figures, 0, QStringLiteral("Detections"), progressCard, &m_verifiedDetections);
+    m_figureTracks = figure(figures, 1, QStringLiteral("Tracks"), progressCard, &m_verifiedTracks);
     m_figureSpecies = figure(figures, 2, QStringLiteral("Species"), progressCard);
-    m_figureFrames = figure(figures, 3, QStringLiteral("Frames annotated"), progressCard);
+    m_figureFrames = figure(figures, 3, QStringLiteral("Frames with detections"), progressCard,
+                            &m_verifiedFrames);
     progress->addLayout(figures);
     progress->addSpacing(6);
     progress->addWidget(divider(progressCard));
     progress->addSpacing(2);
-    progress->addWidget(eyebrow(QStringLiteral("Species \u00b7 individuals"), progressCard));
+    auto* speciesEyebrow = eyebrow(QStringLiteral("Species \u00b7 verified individuals"), progressCard);
+    speciesEyebrow->setToolTip(QStringLiteral(
+        "An individual is a track you have verified at least one box of. Unverified tracks are "
+        "shown faintly: a tracker splits one fish into several tracks whenever it loses it, so "
+        "they are not a count of fish."));
+    progress->addWidget(speciesEyebrow);
     m_species = new SpeciesChart(progressCard);
     progress->addWidget(m_species);
     m_speciesEmpty = typedLabel(
@@ -520,7 +533,8 @@ QWidget* DashboardPage::buildOverview()
     m_overlapNote->setWordWrap(true);
     m_overlapNote->setToolTip(QStringLiteral(
         "A video can be in the project on its own and as a clip of a sequence. Totals use each "
-        "video once, from whichever item has reviewed it most."));
+        "video once: from the item with the most verified boxes or, where none is reviewed, from "
+        "the project's detector, else the run with fewer boxes (fewer false positives)."));
     m_overlapNote->hide();
     progress->addWidget(m_overlapNote);
     row->addWidget(progressCard, 2);
@@ -594,7 +608,7 @@ QWidget* DashboardPage::buildOverview()
 
 void DashboardPage::setProject(const QString& name, const QString& path,
                                const QStringList& mediaPaths, const QString& observationStore,
-                               bool unsaved)
+                               bool unsaved, const QString& detectorId)
 {
     const bool open = !name.isEmpty();
     const bool otherProject = path != m_projectPath;
@@ -602,6 +616,7 @@ void DashboardPage::setProject(const QString& name, const QString& path,
     m_projectPath = path;
     m_mediaPaths = mediaPaths;
     m_store = observationStore;
+    m_detectorId = detectorId;
     if (otherProject) {
         m_browsing = false;
         m_haveSummary = false;
@@ -617,7 +632,8 @@ void DashboardPage::setProject(const QString& name, const QString& path,
     if (open) {
         m_backToProject->setText(QStringLiteral("Back to %1").arg(name));
         const QString signature =
-            path + QLatin1Char('|') + mediaPaths.join(QLatin1Char('|')) + QLatin1Char('|') + m_store;
+            path + QLatin1Char('|') + mediaPaths.join(QLatin1Char('|')) + QLatin1Char('|') + m_store +
+            QLatin1Char('|') + m_detectorId;
         if (signature != m_overviewSignature) {
             m_overviewSignature = signature;
             rebuildMedia();
@@ -878,9 +894,11 @@ void DashboardPage::refreshOverview()
     const quint64 generation = ++m_generation;
     const QStringList media = m_mediaPaths;
     const QString store = m_store;
+    const QString detector = m_detectorId;
     QPointer<DashboardPage> guard(this);
-    m_pool.start([guard, generation, media, store] {
-        const ProjectSummary summary = aquatrack::application::summarizeProject(media, store);
+    m_pool.start([guard, generation, media, store, detector] {
+        const ProjectSummary summary =
+            aquatrack::application::summarizeProject(media, store, detector);
         if (!guard)
             return;
         QMetaObject::invokeMethod(
@@ -949,6 +967,15 @@ void DashboardPage::applySummary(const ProjectSummary& summary)
                                 ? QStringLiteral("%1 of %2").arg(locale.toString(summary.annotatedFrames),
                                                                  locale.toString(summary.frames))
                                 : locale.toString(summary.annotatedFrames));
+    // How much of each figure a reviewer has confirmed.
+    const auto verifiedNote = [&locale, any](QLabel* label, int verified) {
+        label->setText(verified > 0 ? QStringLiteral("%1 verified").arg(locale.toString(verified))
+                                    : QStringLiteral("none verified yet"));
+        label->setVisible(any);
+    };
+    verifiedNote(m_verifiedDetections, summary.verified);
+    verifiedNote(m_verifiedTracks, summary.verifiedTracks);
+    verifiedNote(m_verifiedFrames, summary.verifiedFrames);
     m_species->setSpecies(summary.species, 5);
     m_species->setVisible(!summary.species.isEmpty());
     m_speciesEmpty->setVisible(summary.species.isEmpty());

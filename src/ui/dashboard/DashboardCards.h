@@ -138,7 +138,8 @@ private:
     QVector<QPair<double, QColor>> m_segments;
 };
 
-// Species by number of individuals: colour dot, name, bar, count.
+// Species by verified individuals: colour dot, name, bar (solid for
+// individuals over a faint one for every track), "N of M tracks".
 class SpeciesChart final : public QWidget {
 public:
     explicit SpeciesChart(QWidget* parent = nullptr);

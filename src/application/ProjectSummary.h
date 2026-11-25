@@ -31,7 +31,11 @@ struct MediaProgress {
 
 struct SpeciesCount {
     QString name;
-    int tracks = 0;        // individuals: distinct tracks labelled this species
+    // Individuals: tracks a reviewer has verified (at least one verified
+    // box). Unverified tracker output is fragmented - one fish lost behind
+    // weed comes back as a new track - so it is not a count of fish.
+    int individuals = 0;
+    int tracks = 0;        // every distinct track labelled this species
     int observations = 0;  // boxes
 };
 
@@ -47,18 +51,23 @@ constexpr int kFootageStates = 4;
 // Project totals count footage once. The same video can be in a project
 // several times (on its own, and as a clip of one or more sequences); each
 // video file - or image sequence - is one piece of footage, and its figures
-// come from whichever media item has reviewed it best (most verified boxes,
-// then most boxes). Per-item figures are in `media`, unchanged.
+// come from one media item: the one with the most verified boxes; then one
+// that was analysed; then one analysed by the project's detector; then the
+// one with fewer boxes (more boxes on the same footage is more false
+// positives, not more fish); then the first listed. Per-item figures are in
+// `media`, unchanged.
 struct ProjectSummary {
     QVector<MediaProgress> media;   // in project order
     QVector<SpeciesCount> species;  // most individuals first, footage counted once
     int footage = 0;                // distinct videos and image sequences
     qint64 durationMs = 0;
     int frames = 0;
-    int annotatedFrames = 0;
+    int annotatedFrames = 0;  // frames with at least one box
+    int verifiedFrames = 0;   // frames with at least one verified box
     int observations = 0;
     int verified = 0;
     int tracks = 0;
+    int verifiedTracks = 0;   // tracks with at least one verified box
     // Footage duration in each FootageState, indexed by the enum.
     std::array<qint64, kFootageStates> stateMs{};
     // True when some footage is in more than one media item.
@@ -72,8 +81,10 @@ struct ProjectSummary {
 };
 
 // Reads each media item's metadata (ffprobe for video) and the observation
-// store. Blocking: run it off the UI thread.
+// store. `detectorId` is the model the project runs, preferred when the same
+// footage was analysed by several. Blocking: run it off the UI thread.
 [[nodiscard]] ProjectSummary summarizeProject(const QStringList& mediaPaths,
-                                              const QString& observationStore);
+                                              const QString& observationStore,
+                                              const QString& detectorId = QString());
 
 }  // namespace aquatrack::application

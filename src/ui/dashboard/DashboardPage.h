@@ -45,8 +45,11 @@ public:
     explicit DashboardPage(QWidget* parent = nullptr);
     ~DashboardPage() override;
 
+    // `detectorId` is the model the project runs; where footage was analysed
+    // by several, the progress figures prefer its results.
     void setProject(const QString& name, const QString& path, const QStringList& mediaPaths,
-                    const QString& observationStore, bool unsaved);
+                    const QString& observationStore, bool unsaved,
+                    const QString& detectorId = QString());
     void setRecentProjects(const QStringList& paths);
     // Forgets what was read about one media item (its poster, its summary),
     // e.g. after a sequence's clips changed, so it is read again.
@@ -126,6 +129,10 @@ private:
     QLabel* m_figureTracks = nullptr;
     QLabel* m_figureSpecies = nullptr;
     QLabel* m_figureFrames = nullptr;
+    // "N verified" under the figures above.
+    QLabel* m_verifiedDetections = nullptr;
+    QLabel* m_verifiedTracks = nullptr;
+    QLabel* m_verifiedFrames = nullptr;
     aquatrack::ui::dashboard::SpeciesChart* m_species = nullptr;
     QLabel* m_speciesEmpty = nullptr;
     QPushButton* m_export = nullptr;
@@ -137,6 +144,7 @@ private:
     QString m_projectPath;
     QStringList m_mediaPaths;
     QString m_store;
+    QString m_detectorId;
     QString m_overviewSignature;
     QStringList m_recentPaths;
     aquatrack::application::ProjectSummary m_summary;

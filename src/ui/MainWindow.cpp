@@ -653,6 +653,16 @@ MainWindow::MainWindow(QWidget *parent)
   connect(m_appState, &aquatrack::application::AppState::currentPageChanged,
           this, [this](Page page) {
             const int index = static_cast<int>(page);
+            // The dashboard's progress is read from the saved store, so
+            // unsaved review edits would be missing from it: ask first
+            // (Cancel stays in Review). Analytics and Export read Review's
+            // live session and need no prompt.
+            if (page == Page::Dashboard &&
+                m_pages->currentIndex() == static_cast<int>(Page::Review) &&
+                m_review->hasUnsavedAnnotations() && !m_review->maybeSaveAnnotations()) {
+              m_appState->setCurrentPage(Page::Review);
+              return;
+            }
             // Leaving Review: remember where it stopped, before the
             // dashboard reads it.
             if (page != Page::Review)
@@ -1690,7 +1700,7 @@ void MainWindow::refreshDashboard() {
   m_dashboard->setProject(project ? QString::fromStdString(project->name) : QString(),
                           m_projectController->projectPath(), media,
                           m_projectController->observationStorePath(),
-                          m_projectController->isDirty());
+                          m_projectController->isDirty(), effectiveDetectorId());
   m_dashboard->setRecentProjects(recentProjects());
 }
 

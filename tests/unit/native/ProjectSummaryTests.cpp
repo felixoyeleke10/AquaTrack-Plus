@@ -127,6 +127,33 @@ int main(int argc, char* argv[])
                     summary.media[3].observations == 0,
                 "per-item figures are unchanged");
     requireTest(summary.species.size() == 1 && summary.species[0].tracks == 2,
-                "individuals are counted from the chosen items only");
+                "tracks per species are counted from the chosen items only");
+    // Only a#1 has verified boxes; the sequence's track on b is tracker output.
+    requireTest(summary.species[0].individuals == 1 && summary.verifiedTracks == 1,
+                "individuals are verified tracks only");
+    requireTest(summary.annotatedFrames == 4 && summary.verifiedFrames == 2,
+                "frames with detections and with verified boxes");
+
+    // b is now also analysed on its own, by another model, finding more
+    // boxes (false positives) than the sequence did. Neither is reviewed.
+    {
+        aquatrack::data::JsonObservationRepository repository(store);
+        std::string error;
+        requireTest(repository.open(error), "reopen the store");
+        const std::vector<aquatrack::domain::Observation> onB{
+            box("b", 1, 1, false), box("b", 2, 2, false), box("b", 3, 3, false),
+            box("b", 4, 4, false)};
+        requireTest(repository.replaceObservationsForVideo("b", onB, error) &&
+                        repository.setDetector("b", aquatrack::data::DetectorRun{"noisy", "Noisy", 1},
+                                               error),
+                    "store a second run on b");
+    }
+    const auto noisy = aquatrack::application::summarizeProject({a, b, sequence, d}, store);
+    requireTest(noisy.observations == 4 && noisy.tracks == 2,
+                "unreviewed duplicates count the run with fewer boxes, not the noisiest");
+    const auto chosen =
+        aquatrack::application::summarizeProject({a, b, sequence, d}, store, QStringLiteral("noisy"));
+    requireTest(chosen.observations == 6 && chosen.tracks == 5,
+                "the project's detector wins over box count");
     return 0;
 }

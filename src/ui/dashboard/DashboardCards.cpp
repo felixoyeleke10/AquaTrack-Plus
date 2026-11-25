@@ -543,13 +543,30 @@ void SpeciesChart::paintEvent(QPaintEvent*)
     painter.setRenderHint(QPainter::Antialiasing);
     if (m_species.isEmpty())
         return;
-    const int most = std::max(1, m_species.first().tracks);
+    // Bars share one scale, the most tracks of any species: a faint bar for
+    // every track, a solid one for the verified individuals among them.
+    int most = 1;
+    for (const auto& item : m_species)
+        most = std::max(most, item.tracks);
+    const QLocale locale = QLocale::system();
+    const auto rest = [&locale](const application::SpeciesCount& item) {
+        return item.tracks > item.individuals
+                   ? QStringLiteral(" of %1 tracks").arg(locale.toString(item.tracks))
+                   : QString();
+    };
     const QFont nameFont = sized(font(), 12);
     const QFont countFont = sized(font(), 12, QFont::DemiBold);
-    const qreal nameWidth = std::min<qreal>(120, width() * 0.36);
-    const qreal countWidth = 44;
+    const QFont restFont = sized(font(), 11);
+    const QFontMetricsF countMetrics(countFont);
+    const QFontMetricsF restMetrics(restFont);
+    qreal countWidth = 44;
+    for (const auto& item : m_species)
+        countWidth = std::max(countWidth, countMetrics.horizontalAdvance(locale.toString(item.individuals)) +
+                                              restMetrics.horizontalAdvance(rest(item)));
+    countWidth = std::min(countWidth, width() * 0.4);
+    const qreal nameWidth = std::min<qreal>(120, width() * 0.3);
     const qreal barLeft = 16 + nameWidth + 10;
-    const qreal barWidth = std::max<qreal>(20, width() - barLeft - countWidth - 8);
+    const qreal barWidth = std::max<qreal>(20, width() - barLeft - countWidth - 12);
 
     for (int i = 0; i < m_species.size(); ++i) {
         const auto& item = m_species[i];
@@ -564,13 +581,28 @@ void SpeciesChart::paintEvent(QPaintEvent*)
         painter.setPen(Qt::NoPen);
         painter.setBrush(palette::LineSoft);
         painter.drawRoundedRect(QRectF(barLeft, middle - 3, barWidth, 6), 3, 3);
-        painter.setBrush(withAlpha(colour, 210));
-        painter.drawRoundedRect(
-            QRectF(barLeft, middle - 3, std::max<qreal>(6, barWidth * item.tracks / most), 6), 3, 3);
+        if (item.tracks > 0) {
+            painter.setBrush(withAlpha(colour, 60));
+            painter.drawRoundedRect(
+                QRectF(barLeft, middle - 3, std::max<qreal>(6, barWidth * item.tracks / most), 6), 3, 3);
+        }
+        if (item.individuals > 0) {
+            painter.setBrush(withAlpha(colour, 210));
+            painter.drawRoundedRect(
+                QRectF(barLeft, middle - 3, std::max<qreal>(6, barWidth * item.individuals / most), 6),
+                3, 3);
+        }
+        // "12 of 3,487 tracks": individuals bold, the unverified rest dim.
+        const QString tail = rest(item);
+        const qreal tailWidth = restMetrics.horizontalAdvance(tail);
+        const QRectF countBox(width() - countWidth, y, countWidth, kSpeciesRow);
+        painter.setFont(restFont);
+        painter.setPen(palette::TextDim);
+        painter.drawText(countBox, Qt::AlignRight | Qt::AlignVCenter, tail);
         painter.setFont(countFont);
         painter.setPen(palette::TextPrimary);
-        painter.drawText(QRectF(width() - countWidth, y, countWidth, kSpeciesRow),
-                         Qt::AlignRight | Qt::AlignVCenter, QLocale::system().toString(item.tracks));
+        painter.drawText(countBox.adjusted(0, 0, -tailWidth, 0), Qt::AlignRight | Qt::AlignVCenter,
+                         locale.toString(item.individuals));
     }
 }
 
