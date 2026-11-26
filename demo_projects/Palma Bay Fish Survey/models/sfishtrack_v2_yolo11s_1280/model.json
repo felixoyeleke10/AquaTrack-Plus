@@ -1,0 +1,25 @@
+{
+    "artifact": "best.pt",
+    "backend": "ultralytics",
+    "classes": [
+        "fish"
+    ],
+    "id": "sfishtrack_v2_yolo11s_1280",
+    "input": [
+        1280,
+        1280
+    ],
+    "metrics": {
+        "map50": 0.312,
+        "map50_95": 0.155,
+        "tuned_precision": 0.4172,
+        "tuned_recall": 0.4718,
+        "tuned_f1": 0.4428
+    },
+    "name": "YOLO11s 1280 (sfishtrack_v2)",
+    "precision": "fp32",
+    "source": "runs/detect/sfishtrack_v2_yolo11s_1280/weights/best.pt",
+    "trainedOn": "sfishtrack_yolo_v2/dataset.yaml",
+    "type": "detector",
+    "confidence": 0.16
+}
