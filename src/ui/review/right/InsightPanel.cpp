@@ -832,12 +832,12 @@ void InsightPanel::decide(QListWidget* list, bool accept)
 bool InsightPanel::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() == QEvent::KeyPress && (watched == m_queue || watched == m_observations)) {
+        // A and R are window shortcuts (ReviewPage -> decideSelection);
+        // Delete in the queue rejects too.
         const int key = static_cast<QKeyEvent*>(event)->key();
-        const bool fromQueue = watched == m_queue;
-        const bool accept = key == Qt::Key_A;
-        const bool reject = key == Qt::Key_R || (fromQueue && key == Qt::Key_Delete);
-        if ((accept || reject) && m_editingEnabled && !tracksIn(static_cast<QListWidget*>(watched)).isEmpty()) {
-            decide(static_cast<QListWidget*>(watched), accept);
+        if (watched == m_queue && key == Qt::Key_Delete && m_editingEnabled &&
+            !tracksIn(m_queue).isEmpty()) {
+            decide(m_queue, false);
             return true;
         }
     }
@@ -895,6 +895,40 @@ void InsightPanel::showListMenu(QListWidget* list, const QPoint& position)
             ids << QString::number(track);
         QGuiApplication::clipboard()->setText(ids.join(QStringLiteral(", ")));
     }
+}
+
+void InsightPanel::decideSelection(bool accept)
+{
+    if (!m_editingEnabled)
+        return;
+    if (m_queue->hasFocus() && !tracksIn(m_queue).isEmpty())
+        decide(m_queue, accept);
+    else if (!tracksIn(m_observations).isEmpty())
+        decide(m_observations, accept);
+    else if (m_evidenceTrack > 0)
+        emit accept ? acceptTracksRequested({m_evidenceTrack}) : rejectTracksRequested({m_evidenceTrack});
+}
+
+void InsightPanel::selectAllInFrame()
+{
+    m_observations->selectAll();
+}
+
+void InsightPanel::stepQueue(int delta)
+{
+    if (m_queue->count() == 0)
+        return;
+    const int current = m_queue->currentRow();
+    const int row = current < 0 ? (delta > 0 ? 0 : m_queue->count() - 1)
+                                : std::clamp(current + delta, 0, m_queue->count() - 1);
+    m_queue->clearSelection();
+    m_queue->setCurrentRow(row);  // jumps to the track's best frame
+    m_tabs->setCurrentPage(m_queuePage);
+}
+
+int InsightPanel::queueSize() const
+{
+    return m_queue->count();
 }
 
 void InsightPanel::toggleTrack(qint64 track)
@@ -1037,7 +1071,14 @@ void InsightPanel::setCurrentFrame(qint64 frame)
 void InsightPanel::setCurrentObservations(
     const std::vector<aquatrack::domain::Observation>& observations)
 {
-    const auto previous = selectedObservationId();
+    // The selection is kept by fish (track), not by box: a box belongs to one
+    // frame, so selected fish stay selected from frame to frame while they
+    // are in view. The rebuild runs silently (it happens on every frame of
+    // playback); listeners hear once, and only if the selection changed.
+    const QList<qint64> before = tracksIn(m_observations);
+    const QSet<qint64> wanted(before.cbegin(), before.cend());
+    const qint64 currentTrack = selectedTrack();
+    const QSignalBlocker blocker(m_observations);
     m_observations->clear();
     for (const auto& observation : observations) {
         auto* item = new QListWidgetItem(QStringLiteral("ID %1 %2")
@@ -1076,17 +1117,24 @@ void InsightPanel::setCurrentObservations(
                        .arg(qRound(quality->coverage * 100));
         item->setToolTip(tip.join(QStringLiteral("\n")));
         m_observations->addItem(item);
-        if (QString::fromStdString(observation.id) == previous)
-            m_observations->setCurrentItem(item);
+        if (observation.localTrackId == currentTrack)
+            m_observations->setCurrentItem(item, QItemSelectionModel::NoUpdate);
+        if (wanted.contains(observation.localTrackId))
+            item->setSelected(true);
     }
-    // A track picked in the review queue: select it once its frame is up.
+    // A track picked in the review queue: select it once its frame is up
+    // (heard, so the evidence card and picture follow).
     if (m_focusTrack > 0)
         for (int row = 0; row < m_observations->count(); ++row)
             if (m_observations->item(row)->data(kTrackRole).toLongLong() == m_focusTrack) {
+                m_observations->blockSignals(false);  // (the blocker restores it at the end)
                 m_observations->setCurrentRow(row);
+                m_observations->blockSignals(true);
                 m_focusTrack = 0;
                 break;
             }
+    if (const QList<qint64> after = tracksIn(m_observations); after != before)
+        emit frameSelectionChanged(after);
     m_observations->setVisible(!observations.empty());
     m_observationsEmpty->setVisible(observations.empty());
     m_tabs->setPageCount(m_framePage, int(observations.size()));

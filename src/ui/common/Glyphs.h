@@ -71,6 +71,17 @@ enum class Glyph {
     JumpEnd,
     StepBack,
     StepForward,
+    // Tools and commands (menu bar and page toolbars).
+    Cursor,
+    Accept,
+    Reject,
+    Trash,
+    Add,
+    NewFile,
+    Import,
+    FrameDone,
+    Detect,
+    Train,
 };
 
 enum class GlyphStyle {

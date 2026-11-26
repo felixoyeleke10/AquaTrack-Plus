@@ -75,6 +75,17 @@ GLYPHS: list[tuple[str, str]] = [
     ("JumpEnd", "skip-forward"),
     ("StepBack", "caret-left"),
     ("StepForward", "caret-right"),
+    # Tools and commands (menu bar and page toolbars).
+    ("Cursor", "cursor"),
+    ("Accept", "check-circle"),
+    ("Reject", "x-circle"),
+    ("Trash", "trash"),
+    ("Add", "plus"),
+    ("NewFile", "file-plus"),
+    ("Import", "file-arrow-down"),
+    ("FrameDone", "check-square"),
+    ("Detect", "scan"),
+    ("Train", "graduation-cap"),
 ]
 
 # Transport controls read better solid than outlined, in every style.

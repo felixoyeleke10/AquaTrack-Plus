@@ -62,6 +62,34 @@ public:
     void setProjectFolders(const QString& exports, const QString& annotations,
                            const QString& snapshots);
     void setFrameCacheSize(int frames);
+
+    // ---- Commands, for the menu bar and the command bar ------------------
+    // What the commands can act on right now (enables / disables them).
+    struct CommandState {
+        bool mediaOpen = false;
+        bool editable = false;   // a project is open: edits have somewhere to go
+        int selected = 0;        // fish selected (or shown in the evidence card)
+        bool boxSelected = false;  // a single box picked in the In frame list
+        bool canUndo = false;
+        bool canRedo = false;
+        bool drawTool = false;
+        int queue = 0;           // unverified tracks in the review queue
+    };
+    [[nodiscard]] CommandState commandState() const;
+    void setDrawTool(bool draw);
+    void acceptSelection();
+    void rejectSelection();
+    void deleteSelectedBox();
+    void relabelSelectedBox();
+    void splitSelectedTrackHere();
+    void undoEdit();
+    void redoEdit();
+    void saveEdits();
+    void selectAllInFrame();
+    void clearFishSelection();
+    void stepDoubtful(int delta);
+    void importAnnotationsFromFile();
+    void saveSnapshot();
     // Where earlier analysis of the same footage may be: this project's media
     // items and store, other projects (their .aqp files), and the model the
     // project runs (preferred when several analysed the same footage).
@@ -128,12 +156,13 @@ signals:
     // Background work for the status bar's activity indicator: what is
     // running and how far (0-100, -1 unknown); empty text when nothing is.
     void activityChanged(QString text, int percent = -1);
+    // commandState() may have changed (selection, edits, tool, media).
+    void commandStateChanged();
 
 private:
     void startAnnotationSession();
     void annotationsEdited();
     void mergeTracks(qint64 endingTrack, qint64 startingTrack);
-    void saveSnapshot();
     void applyFilters();
     void displayFrame(const QImage& image, QVector<aquatrack::GroundTruth> annotations, int frame,
                       int total);

@@ -33,15 +33,17 @@ public:
     // The observations an export would write with the current options.
     [[nodiscard]] std::vector<aquatrack::domain::Observation> exportable() const;
 
+    // Asks where to save, then writes the export (also the command bar's).
+    enum class Format { Csv, MotChallenge };
+    void exportAs(Format format);
+
 signals:
     // The reviewer changed the option; the window persists it to settings.
     void includeUnverifiedChanged(bool include);
     void reviewRequested();
 
 private:
-    enum class Format { Csv, MotChallenge };
     void refresh();
-    void exportAs(Format format);
 
     std::vector<aquatrack::domain::Observation> m_observations;
     QString m_sourceName;

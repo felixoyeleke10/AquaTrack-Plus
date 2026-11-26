@@ -8,7 +8,6 @@
 #include "ui/review/center/video/SequenceView.h"
 
 #include <QActionGroup>
-#include <QButtonGroup>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -299,13 +298,6 @@ ReviewPanel::ReviewPanel(QWidget* parent) : QWidget(parent)
     canvasBody->addWidget(buildHeader());
     m_view = new SequenceView(canvasCard);
     canvasBody->addWidget(m_view, 1);
-    connect(m_selectTool, &QPushButton::clicked, this,
-            [this] { m_view->setTool(SequenceView::Tool::Select); });
-    connect(m_drawTool, &QPushButton::clicked, this,
-            [this] { m_view->setTool(SequenceView::Tool::Draw); });
-    connect(m_view, &SequenceView::toolChanged, this, [this](SequenceView::Tool tool) {
-        (tool == SequenceView::Tool::Draw ? m_drawTool : m_selectTool)->setChecked(true);
-    });
     canvasBody->addWidget(buildTransport());
     // Header (52) + the frame's minimum (130) + transport (54) + border: the card
     // never claims less than its parts need, so a short window cannot
@@ -600,28 +592,7 @@ QWidget* ReviewPanel::buildHeader()
     titleColumn->addWidget(m_detail);
     row->addWidget(titles, 1);
 
-    // Tools for working on the picture: pick a fish (and fix its box), or
-    // draw a box around a fish the detector missed. V and B switch.
-    m_selectTool = textButton(QStringLiteral("Select"), header);
-    m_selectTool->setObjectName(QStringLiteral("selectTool"));
-    m_selectTool->setCheckable(true);
-    m_selectTool->setChecked(true);
-    m_selectTool->setToolTip(QStringLiteral(
-        "Select (V): click a fish to inspect it; drag its box to move it, a corner to resize it"));
-    m_drawTool = textButton(QStringLiteral("Draw box"), header);
-    m_drawTool->setObjectName(QStringLiteral("drawTool"));
-    m_drawTool->setCheckable(true);
-    m_drawTool->setToolTip(QStringLiteral(
-        "Draw box (B): drag around a fish the detector missed. With a fish selected that has no "
-        "box on this frame, the box continues its track; otherwise it starts a new one. Esc "
-        "cancels."));
-    auto* tools = new QButtonGroup(header);
-    tools->setExclusive(true);
-    tools->addButton(m_selectTool);
-    tools->addButton(m_drawTool);
-    row->addWidget(m_selectTool, 0, Qt::AlignVCenter);
-    row->addWidget(m_drawTool, 0, Qt::AlignVCenter);
-    row->addSpacing(6);
+    // (The Select and Draw box tools live in the window's command bar.)
 
     // Right: a secondary icon action, then the one primary action.
     m_import = iconButton(Glyph::Annotations, QStringLiteral("Import annotations"), header);
@@ -832,8 +803,6 @@ void ReviewPanel::setMediaActionsEnabled(bool enabled)
 {
     m_import->setEnabled(enabled && !m_analysisRunning);
     m_analyze->setEnabled(enabled && !m_analysisRunning);
-    m_selectTool->setEnabled(enabled);
-    m_drawTool->setEnabled(enabled);
     // One capsule: both halves enable together.
     m_detector->setEnabled(enabled && !m_analysisRunning);
     m_split->setEnabled(enabled && !m_analysisRunning);

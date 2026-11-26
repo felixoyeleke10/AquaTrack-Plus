@@ -9,6 +9,7 @@
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenuBar>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QStyle>
@@ -62,6 +63,10 @@ AppHeader::AppHeader(QWidget* parent) : QFrame(parent)
     brand->addWidget(tagline);
     brand->addStretch();
     row->addLayout(brand);
+    // The app menu (File, Edit, ...) sits after the name; see setMenuBar.
+    m_menuSlot = new QHBoxLayout;
+    m_menuSlot->setContentsMargins(18, 0, 0, 0);
+    row->addLayout(m_menuSlot);
     row->addStretch(1);
 
     // ---- Tools -------------------------------------------------------
@@ -154,6 +159,12 @@ AppHeader::AppHeader(QWidget* parent) : QFrame(parent)
     chipText->addStretch();
     chipRow->addLayout(chipText, 1);
     setProjectName(QString());
+}
+
+void AppHeader::setMenuBar(QMenuBar* menuBar)
+{
+    menuBar->setParent(this);
+    m_menuSlot->addWidget(menuBar, 0, Qt::AlignVCenter);
 }
 
 void AppHeader::setProjectName(const QString& name)

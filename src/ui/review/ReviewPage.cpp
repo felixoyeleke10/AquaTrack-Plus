@@ -153,9 +153,16 @@ ReviewPage::ReviewPage(QWidget* parent)
              [this] { emit m_reviewPanel->stepRequested(-std::max(1, m_frameRate)); });
     shortcut(QKeySequence(Qt::Key_Home), [this] { m_controller->setFrame(1); });
     shortcut(QKeySequence(Qt::Key_End), [this] { m_controller->setFrame(m_sequenceFrames); });
-    shortcut(QKeySequence::Save, [this] { emit m_insightPanel->saveRequested(); });
-    shortcut(QKeySequence::Undo, [this] { emit m_insightPanel->undoRequested(); });
-    shortcut(QKeySequence::Redo, [this] { emit m_insightPanel->redoRequested(); });
+    // The menu bar shows these keys; the bindings live here, on the page
+    // they act on.
+    shortcut(QKeySequence::Save, [this] { saveEdits(); });
+    shortcut(QKeySequence::Undo, [this] { undoEdit(); });
+    shortcut(QKeySequence::Redo, [this] { redoEdit(); });
+    shortcut(QKeySequence(Qt::Key_A), [this] { acceptSelection(); });
+    shortcut(QKeySequence(Qt::Key_R), [this] { rejectSelection(); });
+    shortcut(QKeySequence(Qt::Key_N), [this] { stepDoubtful(1); });
+    shortcut(QKeySequence(Qt::SHIFT | Qt::Key_N), [this] { stepDoubtful(-1); });
+    shortcut(QKeySequence::SelectAll, [this] { selectAllInFrame(); });
     shortcut(QKeySequence(Qt::Key_V),
              [this] { m_reviewPanel->sequenceView()->setTool(SequenceView::Tool::Select); });
     shortcut(QKeySequence(Qt::Key_B),
@@ -265,7 +272,10 @@ ReviewPage::ReviewPage(QWidget* parent)
                 for (const qint64 track : tracks)
                     chosen.insert(int(track));
                 m_reviewPanel->sequenceView()->setSelectedTracks(chosen);
+                emit commandStateChanged();
             });
+    connect(m_reviewPanel->sequenceView(), &SequenceView::toolChanged, this,
+            &ReviewPage::commandStateChanged);
     connect(m_insightPanel, &InsightPanel::bulkAcceptRequested, this, [this](bool reliableOnly) {
         if (!m_annotationController)
             return;
@@ -526,6 +536,7 @@ aquatrack::data::DetectorRun ReviewPage::detectionRun() const
 
 void ReviewPage::refreshHeader()
 {
+    emit commandStateChanged();  // media opened, closed or changed
     const auto& source = m_controller->source();
     if (!source.isOpen()) {
         m_reviewPanel->setMediaTitle(QStringLiteral("Nothing open"),
@@ -1101,6 +1112,72 @@ void ReviewPage::applyReuse()
     emit observationsChanged();
 }
 
+// ---------------------------------------------------------------- Commands
+
+ReviewPage::CommandState ReviewPage::commandState() const
+{
+    CommandState state;
+    state.mediaOpen = m_controller->isLoaded();
+    state.editable = state.mediaOpen && m_annotationController && m_annotationController->hasSession();
+    state.selected = int(m_insightPanel->selectedFrameTracks().size());
+    if (state.selected == 0 && m_evidenceTrack > 0)
+        state.selected = 1;
+    state.boxSelected = !m_insightPanel->selectedBoxId().isEmpty();
+    state.canUndo = m_annotationController && m_annotationController->canUndo();
+    state.canRedo = m_annotationController && m_annotationController->canRedo();
+    state.drawTool = m_reviewPanel->sequenceView()->tool() == SequenceView::Tool::Draw;
+    state.queue = m_insightPanel->queueSize();
+    return state;
+}
+
+void ReviewPage::setDrawTool(bool draw)
+{
+    m_reviewPanel->sequenceView()->setTool(draw ? SequenceView::Tool::Draw : SequenceView::Tool::Select);
+}
+
+void ReviewPage::acceptSelection() { m_insightPanel->decideSelection(true); }
+void ReviewPage::rejectSelection() { m_insightPanel->decideSelection(false); }
+void ReviewPage::undoEdit() { emit m_insightPanel->undoRequested(); }
+void ReviewPage::redoEdit() { emit m_insightPanel->redoRequested(); }
+void ReviewPage::saveEdits() { emit m_insightPanel->saveRequested(); }
+void ReviewPage::selectAllInFrame() { m_insightPanel->selectAllInFrame(); }
+void ReviewPage::clearFishSelection() { selectFish(0); }
+void ReviewPage::stepDoubtful(int delta) { m_insightPanel->stepQueue(delta); }
+void ReviewPage::importAnnotationsFromFile() { chooseAnnotationFile(); }
+
+void ReviewPage::deleteSelectedBox()
+{
+    if (const QString id = m_insightPanel->selectedBoxId(); !id.isEmpty())
+        emit m_insightPanel->deleteRequested(id);
+}
+
+void ReviewPage::relabelSelectedBox()
+{
+    if (const QString id = m_insightPanel->selectedBoxId(); !id.isEmpty())
+        emit m_insightPanel->relabelRequested(id);
+}
+
+void ReviewPage::splitSelectedTrackHere()
+{
+    const qint64 track = m_evidenceTrack;
+    if (!m_annotationController || track <= 0)
+        return;
+    qint64 replacement = 0;
+    for (const auto& observation : allObservations())
+        replacement = std::max<qint64>(replacement, observation.localTrackId);
+    ++replacement;
+    if (!m_annotationController->splitTrack(track, replacement, m_currentFrame))
+        return;
+    m_reviewPanel->activityLog()->append(
+        QStringLiteral("Split track %1 at frame %2: from here on it is track %3")
+            .arg(track)
+            .arg(m_currentFrame)
+            .arg(replacement),
+        LogView::Kind::Info);
+    annotationsEdited();
+    selectFish(replacement);
+}
+
 void ReviewPage::decideTracks(const QList<qint64>& tracks, bool accept)
 {
     if (!m_annotationController || tracks.isEmpty())
@@ -1159,20 +1236,8 @@ void ReviewPage::showCanvasMenu(const QPoint& globalPosition, int track)
             connect(removeBox, &QAction::triggered, this,
                     [this, boxId] { emit m_insightPanel->deleteRequested(boxId); });
             connect(split, &QAction::triggered, this, [this, track] {
-                qint64 replacement = 0;
-                for (const auto& observation : allObservations())
-                    replacement = std::max<qint64>(replacement, observation.localTrackId);
-                ++replacement;
-                if (!m_annotationController->splitTrack(track, replacement, m_currentFrame))
-                    return;
-                m_reviewPanel->activityLog()->append(
-                    QStringLiteral("Split track %1 at frame %2: from here on it is track %3")
-                        .arg(track)
-                        .arg(m_currentFrame)
-                        .arg(replacement),
-                    LogView::Kind::Info);
-                annotationsEdited();
-                selectFish(replacement);
+                selectFish(track);
+                splitSelectedTrackHere();
             });
             auto* best = menu.addAction(QStringLiteral("Go to its best frame"));
             connect(best, &QAction::triggered, this,
@@ -1212,6 +1277,7 @@ void ReviewPage::selectFish(qint64 track)
     m_reviewPanel->sequenceView()->setSelectedTracks(track > 0 ? QSet<int>{int(track)} : QSet<int>{});
     m_insightPanel->selectTrack(track);
     sendTrackEvidence();
+    emit commandStateChanged();
 }
 
 void ReviewPage::addDrawnBox(QRectF box)
@@ -1281,6 +1347,7 @@ void ReviewPage::refreshHistoryState()
     m_insightPanel->setHistoryState(m_annotationController->canUndo(),
                                     m_annotationController->canRedo(),
                                     m_annotationController->isDirty());
+    emit commandStateChanged();
 }
 
 void ReviewPage::buildFilmstrip()

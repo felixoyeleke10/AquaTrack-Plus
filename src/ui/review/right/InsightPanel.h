@@ -60,6 +60,18 @@ public:
     void toggleTrack(qint64 track);
     // The fish selected in the In frame list, the current one first.
     [[nodiscard]] QList<qint64> selectedFrameTracks() const;
+    // ---- Commands (keyboard, menu bar, command bar)
+    // Accept / reject what is selected: the review queue's selection when it
+    // has the focus, else the fish selected in the frame, else the fish in
+    // the evidence card.
+    void decideSelection(bool accept);
+    void selectAllInFrame();
+    // The next (+1) or previous (-1) track in the review queue, shown on its
+    // best frame.
+    void stepQueue(int delta);
+    // The box selected in the In frame list (empty if none).
+    [[nodiscard]] QString selectedBoxId() const { return selectedObservationId(); }
+    [[nodiscard]] int queueSize() const;
 
 signals:
     // The reviewer picked a fish (In frame list or review queue): show its evidence.
@@ -84,7 +96,7 @@ signals:
     void frameRequested(int timestampMs);
 
 protected:
-    // A / R / Delete on the In frame list or the review queue.
+    // Delete in the review queue rejects the selected tracks.
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:

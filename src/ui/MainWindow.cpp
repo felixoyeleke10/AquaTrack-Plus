@@ -18,6 +18,7 @@
 #include "ui/models/ModelImportDialog.h"
 #include "ui/models/ModelsPage.h"
 #include "ui/navigation/AppHeader.h"
+#include "ui/navigation/CommandBar.h"
 #include "ui/navigation/NavigationDock.h"
 #include "ui/review/ReviewPage.h"
 #include "ui/settings/SettingsPage.h"
@@ -119,6 +120,9 @@ MainWindow::MainWindow(QWidget *parent)
   m_pages->addWidget(new QWidget(m_pages));
   m_pages->addWidget(m_export);  // index 7: AppState::Page::Export
   layout->addWidget(m_header);
+  // The current page's tools, under the title bar (see MainWindowCommands.cpp).
+  m_commandBar = new CommandBar(central);
+  layout->addWidget(m_commandBar);
   layout->addWidget(m_pages, 1);
   // Page navigation docks along the bottom; the title bar carries the project.
   m_dock = new NavigationDock(central);
@@ -671,9 +675,12 @@ MainWindow::MainWindow(QWidget *parent)
               recordReviewSession();
             m_pages->setCurrentIndex(index);
             m_dock->setCurrentPage(index);
+            showCommandsFor(index);
           });
   m_pages->setCurrentIndex(static_cast<int>(m_appState->currentPage()));
   m_dock->setCurrentPage(static_cast<int>(m_appState->currentPage()));
+  buildCommands();
+  showCommandsFor(static_cast<int>(m_appState->currentPage()));
   refreshDashboard();
   refreshWarnings();
   if (aquatrack::media::ffmpegTool(QStringLiteral("ffmpeg")).isEmpty())
@@ -1709,6 +1716,7 @@ void MainWindow::refreshDashboard() {
   // Where Review looks for earlier analysis of the footage it opens.
   m_review->setFootageContext(media, project ? m_projectController->observationStorePath() : QString(),
                               recentProjects(), effectiveDetectorId());
+  refreshCommandState();  // project opened, closed, saved or changed
 }
 
 void MainWindow::recordReviewSession() {

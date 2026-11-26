@@ -1,8 +1,17 @@
 #pragma once
 
+#include "ui/common/Glyphs.h"
+
+#include <QHash>
+#include <QList>
 #include <QMainWindow>
 #include <QStringList>
 #include <QVector>
+
+#include <functional>
+
+class CommandBar;
+class QAction;
 
 namespace aquatrack::application {
 class AppState;
@@ -125,6 +134,20 @@ private:
   // Points pages at the open project's folders.
   void applyProjectFolders();
   [[nodiscard]] QStringList recentProjects() const;
+
+  // ---- Commands (MainWindowCommands.cpp) --------------------------------
+  // Every command once, as a QAction: the menu bar (File, Edit, Selection,
+  // View, Help), each page's command bar and keyboard hints share them.
+  void buildCommands();
+  QAction *command(const QString &id, const QString &text, aquatrack::ui::Glyph glyph,
+                   const QString &keys, std::function<void()> run);
+  void showCommandsFor(int page);
+  void refreshCommandState();
+  void showShortcuts();
+
+  QHash<QString, QAction *> m_commands;
+  QHash<int, QList<QAction *>> m_pageCommands;  // nullptr = separator
+  CommandBar *m_commandBar = nullptr;
 
   aquatrack::application::AppState *m_appState = nullptr;
   aquatrack::application::ProjectController *m_projectController = nullptr;

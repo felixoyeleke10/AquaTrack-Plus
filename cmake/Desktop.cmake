@@ -1,5 +1,6 @@
 add_library(aquatrack-ui
     src/ui/MainWindow.cpp
+    src/ui/MainWindowCommands.cpp
     src/ui/MainWindow.h
     src/ui/AppTheme.cpp
     src/ui/AppTheme.h
@@ -37,6 +38,8 @@ add_library(aquatrack-ui
     src/ui/export/ExportPage.h
     src/ui/navigation/AppHeader.cpp
     src/ui/navigation/AppHeader.h
+    src/ui/navigation/CommandBar.cpp
+    src/ui/navigation/CommandBar.h
     src/ui/navigation/NavigationDock.cpp
     src/ui/navigation/NavigationDock.h
     src/ui/review/ReviewPage.cpp

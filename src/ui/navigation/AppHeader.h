@@ -3,7 +3,9 @@
 #include <QFrame>
 #include <QPoint>
 
+class QHBoxLayout;
 class QLabel;
+class QMenuBar;
 class QPushButton;
 
 namespace aquatrack::ui {
@@ -24,6 +26,8 @@ public:
     explicit AppHeader(QWidget* parent = nullptr);
 
     void setProjectName(const QString& name);
+    // Places the app menu (File, Edit, Selection, View, Help) after the name.
+    void setMenuBar(QMenuBar* menuBar);
     void setNotificationCount(int count);
     // Swaps the maximize glyph for "restore" while the window is maximized.
     void setWindowMaximized(bool maximized);
@@ -56,6 +60,7 @@ private:
     QLabel* m_projectLabel = nullptr;
     QLabel* m_projectCaption = nullptr;
     QLabel* m_avatar = nullptr;
+    QHBoxLayout* m_menuSlot = nullptr;
     aquatrack::ui::Badge* m_notifications = nullptr;
     // A press on empty chrome arms a drag; it becomes a system move once the
     // pointer travels, so a double-click still reaches mouseDoubleClickEvent.

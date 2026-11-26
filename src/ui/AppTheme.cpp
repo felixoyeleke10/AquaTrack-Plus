@@ -403,6 +403,24 @@ QMessageBox, QInputDialog, QFileDialog { background: @surface; }
 /* ---- Status bar ------------------------------------------------------ */
 QStatusBar { background: @chrome; color: @textDim; border-top: 1px solid @lineSoft; }
 QStatusBar::item { border: none; }
+)SHEET")
+    // A second literal: MSVC caps one string literal at 16 KB.
+    + QStringLiteral(R"SHEET(
+/* ---- App menu (File, Edit, ...) in the title bar --------------------- */
+QMenuBar { background: transparent; color: @textSecondary; font-size: 13px; }
+QMenuBar::item { background: transparent; padding: 5px 10px; border-radius: 6px; }
+QMenuBar::item:selected, QMenuBar::item:pressed { background: @surfaceHover; color: @text; }
+
+/* ---- Command bar: the page's tools under the title bar --------------- */
+QWidget#commandBar { background: @chrome; border-bottom: 1px solid @lineSoft; }
+QToolButton[role="command"] {
+    background: transparent; border: 1px solid transparent; border-radius: 7px;
+    padding: 4px 8px; color: @textSecondary; font-size: 12px;
+}
+QToolButton[role="command"]:hover { background: @surfaceHover; color: @text; }
+QToolButton[role="command"]:checked { background: @accentTint; border-color: @accent; color: @text; }
+QToolButton[role="command"]:disabled { color: @textDim; }
+QFrame[role="commandSeparator"] { background: @lineSoft; min-width: 1px; max-width: 1px; margin: 7px 6px; }
 )SHEET"));
 }
 
