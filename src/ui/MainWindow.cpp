@@ -1322,7 +1322,9 @@ void MainWindow::runAnalysis() {
   request.modelName = QString::fromStdString(manifest.displayName);
   for (const auto &name : manifest.classes)
     request.classNames << QString::fromStdString(name);
-  request.confidence = settings.detection.confidenceThreshold;
+  // A model's own tuned threshold, else the app-wide setting.
+  request.confidence =
+      manifest.confidence > 0.0 ? manifest.confidence : settings.detection.confidenceThreshold;
   request.iou = settings.detection.nmsThreshold;
   // The size the model was trained at; the global input size is a fallback.
   request.imageSize = manifest.inputWidth > 0 ? manifest.inputWidth : settings.detection.inputSize;

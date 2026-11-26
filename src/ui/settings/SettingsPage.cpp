@@ -197,7 +197,9 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
               {group({settingRow(QStringLiteral("Detection confidence"),
                                  QStringLiteral("Boxes scoring below this are ignored. "
                                                 "Lower finds more fish, and more false "
-                                                "alarms."),
+                                                "alarms. A model with a tuned threshold "
+                                                "(\"confidence\" in its model.json) uses "
+                                                "its own instead."),
                                  m_confidence, this),
                       settingRow(QStringLiteral("Overlap suppression (NMS IoU)"),
                                  QStringLiteral("Boxes overlapping more than this are "
