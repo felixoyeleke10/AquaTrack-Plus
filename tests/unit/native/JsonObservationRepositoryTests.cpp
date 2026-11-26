@@ -62,5 +62,18 @@ int main() {
   const auto run = runsReopened.detectorFor("clip");
   requireTest(run && run->tracker == "botsort" && run->confidence == 0.35,
               "tracker and threshold survive a reopen");
+
+  // Frames marked complete (fit for training) are remembered per video.
+  requireTest(runsReopened.setFrameComplete("clip", 12, true, error) &&
+                  runsReopened.setFrameComplete("clip", 3, true, error) &&
+                  runsReopened.setFrameComplete("clip", 12, false, error),
+              "mark and unmark frames");
+  {
+    aquatrack::data::JsonObservationRepository again(runPath);
+    requireTest(again.open(error) && again.completeFrames("clip") == std::set<std::int64_t>{3},
+                "complete frames survive a reopen");
+    requireTest(again.clearCompleteFrames("clip", error) && again.completeFrames("clip").empty(),
+                "a new detection run clears them");
+  }
   return 0;
 }

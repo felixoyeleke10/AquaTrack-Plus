@@ -153,56 +153,6 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     page->setContentsMargins(24, 20, 24, 20);
     page->setSpacing(12);
 
-    // ---- Heading -------------------------------------------------------
-    auto* head = new QHBoxLayout;
-    head->setContentsMargins(0, 0, 0, 0);
-    head->setSpacing(10);
-
-    auto* titles = new QVBoxLayout;
-    titles->setContentsMargins(0, 0, 0, 0);
-    titles->setSpacing(1);
-    titles->addWidget(sectionLabel(QStringLiteral("Video library"), this));
-    titles->addWidget(typedLabel(QStringLiteral("Survey media"), "display", this));
-    m_projectLabel =
-        typedLabel(QStringLiteral("Create or open a project to manage media."), "dim", this);
-    titles->addWidget(m_projectLabel);
-    head->addLayout(titles);
-    head->addStretch();
-
-    m_addVideo = textButton(QStringLiteral("Add videos"), this);
-    m_addVideo->setObjectName(QStringLiteral("addVideos"));
-    m_addVideo->setIcon(glyphIcon(Glyph::Video, 15, palette::TextSecondary, palette::TextPrimary));
-    auto* videoMenu = new QMenu(m_addVideo);
-    connect(videoMenu->addAction(QStringLiteral("Add video files...")), &QAction::triggered, this,
-            &VideosPage::addMediaRequested);
-    connect(videoMenu->addAction(QStringLiteral("Add every video in a folder...")),
-            &QAction::triggered, this, &VideosPage::addVideoFolderRequested);
-    videoMenu->addSeparator();
-    connect(videoMenu->addAction(QStringLiteral("Add sequences from a dataset...")),
-            &QAction::triggered, this, &VideosPage::addFromDatasetRequested);
-    m_addVideo->setMenu(videoMenu);
-    head->addWidget(m_addVideo, 0, Qt::AlignBottom);
-
-    m_addSequence = textButton(QStringLiteral("Add existing sequence"), this);
-    m_addSequence->setObjectName(QStringLiteral("addExistingSequence"));
-    m_addSequence->setIcon(glyphIcon(Glyph::Review, 15, palette::TextSecondary, palette::TextPrimary));
-    m_addSequence->setToolTip(QStringLiteral(
-        "Add a sequence folder made earlier: an AquaTrack sequence of videos, or a BrackishMOT / "
-        "MOTChallenge folder of frames (seqinfo.ini, img1/, gt/gt.txt)"));
-    connect(m_addSequence, &QPushButton::clicked, this, &VideosPage::addSequenceRequested);
-    head->addWidget(m_addSequence, 0, Qt::AlignBottom);
-
-    m_createSequence = textButton(QStringLiteral("New sequence"), this, "primary");
-    m_createSequence->setObjectName(QStringLiteral("newSequence"));
-    m_createSequence->setIcon(glyphIcon(Glyph::Merge, 15, Qt::white, Qt::white));
-    m_createSequence->setToolTip(QStringLiteral(
-        "Make a sequence from the selected videos (or choose videos): they play back to back on "
-        "one timeline. The videos are referenced, never copied or converted."));
-    connect(m_createSequence, &QPushButton::clicked, this,
-            [this] { emit createSequenceRequested(selectedVideoPaths()); });
-    head->addWidget(m_createSequence, 0, Qt::AlignBottom);
-    page->addLayout(head);
-
     // ---- Filter --------------------------------------------------------
     auto* filters = new QHBoxLayout;
     filters->setContentsMargins(0, 0, 0, 0);
@@ -515,17 +465,11 @@ void VideosPage::setProject(const aquatrack::domain::ProjectManifest* project,
 {
     m_hasProject = project != nullptr;
     m_projectFolder = project ? QDir::cleanPath(projectFolder) : QString();
-    m_addVideo->setEnabled(m_hasProject);
-    m_addSequence->setEnabled(m_hasProject);
 
     m_mediaPaths.clear();
     if (project) {
-        m_projectLabel->setText(QStringLiteral("Project: %1")
-                                    .arg(QString::fromStdString(project->name)));
         for (const auto& path : project->mediaPaths)
             m_mediaPaths << QString::fromStdString(path);
-    } else {
-        m_projectLabel->setText(QStringLiteral("Create or open a project to manage media."));
     }
     if (!m_folderPath.isEmpty() && !m_mediaPaths.contains(m_folderPath))
         closeFolder();
@@ -864,10 +808,7 @@ void VideosPage::updateSelectionActions()
 {
     // With videos selected it makes the sequence from them; without, it
     // asks which videos to use.
-    const int count = int(selectedVideoPaths().size());
-    m_createSequence->setEnabled(m_hasProject);
-    m_createSequence->setText(count >= 2 ? QStringLiteral("New sequence from %1 videos").arg(count)
-                                         : QStringLiteral("New sequence"));
+    emit selectionChanged(int(selectedVideoPaths().size()));
 }
 
 void VideosPage::showContextMenu(const QPoint& position, QWidget* view)

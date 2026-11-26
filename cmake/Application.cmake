@@ -21,6 +21,8 @@ add_library(aquatrack-application
     src/application/ReviewSession.h
     src/application/SequenceEditing.cpp
     src/application/SequenceEditing.h
+    src/application/TrainingExport.cpp
+    src/application/TrainingExport.h
     src/application/TrackQuality.cpp
     src/application/TrackQuality.h
     src/application/controllers/ReviewController.cpp

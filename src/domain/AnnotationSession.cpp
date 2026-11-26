@@ -102,6 +102,18 @@ bool AnnotationSession::verifyTracks(const VideoId &videoId,
       value.humanVerified = true;
   return true;
 }
+bool AnnotationSession::verifyFrame(const VideoId &videoId, std::int64_t frame) {
+  const auto pending = [&](const auto &value) {
+    return value.videoId == videoId && value.frameIndex == frame && !value.humanVerified;
+  };
+  if (std::none_of(m_observations.cbegin(), m_observations.cend(), pending))
+    return false;
+  checkpoint();
+  for (auto &value : m_observations)
+    if (pending(value))
+      value.humanVerified = true;
+  return true;
+}
 bool AnnotationSession::eraseTrack(const VideoId &videoId, LocalTrackId track) {
   return eraseTracks(videoId, {track});
 }

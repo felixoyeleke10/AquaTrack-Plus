@@ -185,6 +185,12 @@ target_include_directories(aquatrack-footage-reuse-tests PRIVATE tests/unit/nati
 target_link_libraries(aquatrack-footage-reuse-tests PRIVATE aquatrack-application)
 add_test(NAME AquaTrackFootageReuse COMMAND aquatrack-footage-reuse-tests)
 
+add_executable(aquatrack-training-export-tests
+    tests/unit/native/TrainingExportTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-training-export-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-training-export-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackTrainingExport COMMAND aquatrack-training-export-tests)
+
 add_executable(aquatrack-track-quality-tests
     tests/unit/native/TrackQualityTests.cpp tests/unit/native/TestSupport.h)
 target_include_directories(aquatrack-track-quality-tests PRIVATE tests/unit/native)

@@ -64,6 +64,14 @@ void SequenceView::setSelectedTracks(QSet<int> tracks)
     update();
 }
 
+void SequenceView::setFrameComplete(bool complete)
+{
+    if (complete == m_frameComplete)
+        return;
+    m_frameComplete = complete;
+    update();
+}
+
 void SequenceView::contextMenuEvent(QContextMenuEvent* event)
 {
     if (m_image.isNull())
@@ -497,6 +505,21 @@ void SequenceView::paintEvent(QPaintEvent* event)
         painter.setBrush(Qt::white);
         for (const QPointF& corner : {box.topLeft(), box.topRight(), box.bottomRight(), box.bottomLeft()})
             painter.drawRect(QRectF(corner - QPointF(3.5, 3.5), QSizeF(7, 7)));
+    }
+    // A frame marked complete says so, top left: it is training data now.
+    if (m_frameComplete) {
+        QFont chipFont = painter.font();
+        chipFont.setPointSizeF(8.0);
+        chipFont.setWeight(QFont::DemiBold);
+        painter.setFont(chipFont);
+        const QString text = QStringLiteral("✓  Frame complete");
+        const QRectF chip(target.left() + 10, target.top() + 10,
+                          QFontMetricsF(chipFont).horizontalAdvance(text) + 20, 22);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(22, 120, 72, 220));
+        painter.drawRoundedRect(chip, 11, 11);
+        painter.setPen(Qt::white);
+        painter.drawText(chip, Qt::AlignCenter, text);
     }
     // The box being drawn around a missed fish.
     if (m_drag == Drag::Draw) {

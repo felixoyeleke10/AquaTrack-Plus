@@ -39,33 +39,12 @@ AppHeader::AppHeader(QWidget* parent) : QFrame(parent)
 
     auto* row = new QHBoxLayout(this);
     // No right margin: the caption buttons run flush to the window edge.
-    row->setContentsMargins(16, 0, 0, 0);
+    row->setContentsMargins(8, 0, 0, 0);
     row->setSpacing(0);
 
-    // ---- Brand -------------------------------------------------------
-    auto* mark = new QLabel(this);
-    mark->setFixedSize(30, 30);
-    mark->setPixmap(glyphPixmap(Glyph::Drop, 18, Qt::white));
-    mark->setAlignment(Qt::AlignCenter);
-    mark->setStyleSheet(QStringLiteral("background:qlineargradient(x1:0, y1:0, x2:1, y2:1,"
-                                       " stop:0 %1, stop:1 %2);border-radius:9px")
-                            .arg(palette::AccentHover.name(), palette::AccentSunken.name()));
-    row->addWidget(mark);
-    row->addSpacing(10);
-
-    auto* brand = new QVBoxLayout;
-    brand->setContentsMargins(0, 0, 0, 0);
-    brand->setSpacing(0);
-    auto* wordmark = typedLabel(QStringLiteral("AquaTrack+"), "subtitle", this);
-    auto* tagline = typedLabel(QStringLiteral("Underwater survey analysis"), "dim", this);
-    brand->addStretch();
-    brand->addWidget(wordmark);
-    brand->addWidget(tagline);
-    brand->addStretch();
-    row->addLayout(brand);
-    // The app menu (File, Edit, ...) sits after the name; see setMenuBar.
+    // The app menu (File, Edit, ...) opens the bar; see setMenuBar.
     m_menuSlot = new QHBoxLayout;
-    m_menuSlot->setContentsMargins(18, 0, 0, 0);
+    m_menuSlot->setContentsMargins(0, 0, 0, 0);
     row->addLayout(m_menuSlot);
     row->addStretch(1);
 

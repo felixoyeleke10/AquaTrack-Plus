@@ -53,6 +53,16 @@ public:
   bool setDetector(const domain::VideoId &id,
                    const std::optional<DetectorRun> &run, std::string &error);
 
+  // Frames a reviewer marked complete: every fish in them is boxed and
+  // checked, so they can be used as training data (a fish left unboxed
+  // would teach a detector that fish are background).
+  bool setFrameComplete(const domain::VideoId &id, std::int64_t frame,
+                        bool complete, std::string &error);
+  [[nodiscard]] std::set<std::int64_t>
+  completeFrames(const domain::VideoId &id) const;
+  // Forgets a video's marks (its boxes were replaced by a new detection run).
+  bool clearCompleteFrames(const domain::VideoId &id, std::string &error);
+
 private:
   [[nodiscard]] bool persist(std::string &error) const;
   QString m_path;
@@ -60,5 +70,6 @@ private:
   std::map<domain::ObservationId, domain::Observation> m_observations;
   std::set<domain::VideoId> m_videos;
   std::map<domain::VideoId, DetectorRun> m_detectors;
+  std::map<domain::VideoId, std::set<std::int64_t>> m_completeFrames;
 };
 } // namespace aquatrack::data

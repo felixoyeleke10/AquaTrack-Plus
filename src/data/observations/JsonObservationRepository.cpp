@@ -104,6 +104,10 @@ bool JsonObservationRepository::open(std::string &error) {
   for (const auto &[id, value] : m_observations)
     m_videos.insert(value.videoId);
   // Optional, so stores written before it was recorded still open.
+  const auto complete = document.object().value("completeFrames").toObject();
+  for (auto it = complete.begin(); it != complete.end(); ++it)
+    for (const auto frame : it.value().toArray())
+      m_completeFrames[it.key().toStdString()].insert(frame.toInteger());
   const auto detectors = document.object().value("detectors").toObject();
   for (auto it = detectors.begin(); it != detectors.end(); ++it) {
     const auto object = it.value().toObject();
@@ -188,12 +192,15 @@ bool JsonObservationRepository::removeVideo(const domain::VideoId &id,
   const auto previousDetectors = m_detectors;
   std::erase_if(m_observations,
                 [&id](const auto &item) { return item.second.videoId == id; });
+  const auto previousComplete = m_completeFrames;
   m_videos.erase(id);
   m_detectors.erase(id);
+  m_completeFrames.erase(id);
   if (!persist(error)) {
     m_observations = previous;
     m_videos = previousVideos;
     m_detectors = previousDetectors;
+    m_completeFrames = previousComplete;
     return false;
   }
   return true;
@@ -220,6 +227,48 @@ bool JsonObservationRepository::setDetector(
     return true;
   if (!persist(error)) {
     m_detectors = previous;
+    return false;
+  }
+  return true;
+}
+
+bool JsonObservationRepository::setFrameComplete(const domain::VideoId &id,
+                                                 std::int64_t frame, bool complete,
+                                                 std::string &error) {
+  if (id.empty() || frame < 1) {
+    error = "a video id and a frame number are required";
+    return false;
+  }
+  auto &frames = m_completeFrames[id];
+  if (complete == frames.contains(frame))
+    return true;  // already so
+  const auto previous = m_completeFrames;
+  if (complete)
+    frames.insert(frame);
+  else
+    frames.erase(frame);
+  if (!persist(error)) {
+    m_completeFrames = previous;
+    return false;
+  }
+  return true;
+}
+
+std::set<std::int64_t>
+JsonObservationRepository::completeFrames(const domain::VideoId &id) const {
+  const auto found = m_completeFrames.find(id);
+  return found == m_completeFrames.end() ? std::set<std::int64_t>{} : found->second;
+}
+
+bool JsonObservationRepository::clearCompleteFrames(const domain::VideoId &id,
+                                                    std::string &error) {
+  const auto found = m_completeFrames.find(id);
+  if (found == m_completeFrames.end() || found->second.empty())
+    return true;
+  const auto previous = m_completeFrames;
+  m_completeFrames.erase(id);
+  if (!persist(error)) {
+    m_completeFrames = previous;
     return false;
   }
   return true;
@@ -271,6 +320,16 @@ bool JsonObservationRepository::persist(std::string &error) const {
                    {"observations", observations}};
   if (!detectors.isEmpty())
     root.insert("detectors", detectors);
+  QJsonObject complete;
+  for (const auto &[id, frames] : m_completeFrames) {
+    QJsonArray list;
+    for (const auto frame : frames)
+      list.append(qint64(frame));
+    if (!list.isEmpty())
+      complete.insert(QString::fromStdString(id), list);
+  }
+  if (!complete.isEmpty())
+    root.insert("completeFrames", complete);
   QSaveFile file(m_path);
   if (!file.open(QIODevice::WriteOnly)) {
     error = file.errorString().toStdString();

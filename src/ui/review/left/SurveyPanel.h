@@ -44,6 +44,7 @@ public:
     struct Totals {
         int annotations = 0;  // boxes, model and reviewed alike
         int verified = 0;     // boxes a reviewer confirmed
+        int completeFrames = 0;  // frames marked complete (training data)
         int tracks = 0;
         int peakInFrame = 0;
         int species = 0;
@@ -93,6 +94,7 @@ private:
     int m_highlightedRow = -1;
     QLabel* m_annotationCount = nullptr;
     QLabel* m_verifiedCount = nullptr;
+    QLabel* m_completeCount = nullptr;
     QLabel* m_trackCount = nullptr;
     QLabel* m_peakCount = nullptr;
     QLabel* m_speciesCount = nullptr;

@@ -414,13 +414,14 @@ QMenuBar::item:selected, QMenuBar::item:pressed { background: @surfaceHover; col
 /* ---- Command bar: the page's tools under the title bar --------------- */
 QWidget#commandBar { background: @chrome; border-bottom: 1px solid @lineSoft; }
 QToolButton[role="command"] {
-    background: transparent; border: 1px solid transparent; border-radius: 7px;
-    padding: 4px 8px; color: @textSecondary; font-size: 12px;
+    background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 0px;
 }
-QToolButton[role="command"]:hover { background: @surfaceHover; color: @text; }
+QToolButton[role="command"]:hover { background: @surfaceHover; border-color: @lineSoft; }
+QToolButton[role="command"]:pressed { background: @surfaceRaised; }
+/* The active tool (Select / Draw box). */
 QToolButton[role="command"]:checked { background: @accentTint; border-color: @accent; color: @text; }
 QToolButton[role="command"]:disabled { color: @textDim; }
-QFrame[role="commandSeparator"] { background: @lineSoft; min-width: 1px; max-width: 1px; margin: 7px 6px; }
+QFrame[role="commandSeparator"] { background: @line; min-width: 1px; max-width: 1px; margin: 0px 8px; }
 )SHEET"));
 }
 

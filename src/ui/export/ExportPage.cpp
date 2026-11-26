@@ -76,8 +76,6 @@ ExportPage::ExportPage(QWidget* parent) : QWidget(parent)
     page->setSpacing(14);
 
     // ---- Heading ----------------------------------------------------------
-    page->addWidget(sectionLabel(QStringLiteral("Deliver"), this));
-    page->addWidget(typedLabel(QStringLiteral("Export"), "display", this));
     m_source = typedLabel(QString(), "dim", this);
     page->addWidget(m_source);
 

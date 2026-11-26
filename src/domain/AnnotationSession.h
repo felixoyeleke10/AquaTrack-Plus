@@ -28,6 +28,9 @@ public:
   [[nodiscard]] bool verifyTracks(const VideoId &videoId,
                                   const std::vector<LocalTrackId> &tracks);
   [[nodiscard]] bool eraseTrack(const VideoId &videoId, LocalTrackId track);
+  // Every box on one frame confirmed (the frame was checked as complete).
+  // False when there was nothing left to verify.
+  [[nodiscard]] bool verifyFrame(const VideoId &videoId, std::int64_t frame);
   [[nodiscard]] bool eraseTracks(const VideoId &videoId,
                                  const std::vector<LocalTrackId> &tracks);
   [[nodiscard]] bool splitTrack(const VideoId &videoId, LocalTrackId source,

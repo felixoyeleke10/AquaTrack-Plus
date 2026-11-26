@@ -30,6 +30,7 @@ public:
   // open video; both undoable.
   [[nodiscard]] bool verifyTrack(domain::LocalTrackId track);
   [[nodiscard]] bool eraseTracks(const std::vector<domain::LocalTrackId> &tracks);
+  [[nodiscard]] bool verifyFrame(std::int64_t frame);
   // One track that is really two fish: from `fromFrame` on it becomes
   // `replacement`.
   [[nodiscard]] bool splitTrack(domain::LocalTrackId track, domain::LocalTrackId replacement,

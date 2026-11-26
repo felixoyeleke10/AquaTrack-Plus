@@ -87,18 +87,12 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent)
     auto* titles = new QVBoxLayout;
     titles->setContentsMargins(0, 0, 0, 0);
     titles->setSpacing(1);
-    titles->addWidget(sectionLabel(QStringLiteral("Survey analytics"), host));
-    titles->addWidget(typedLabel(QStringLiteral("Observation summary"), "display", host));
     m_source = typedLabel(QStringLiteral("No observations loaded"), "dim", host);
     titles->addWidget(m_source);
     head->addLayout(titles);
     head->addStretch();
 
-    m_export = textButton(QStringLiteral("Export summary CSV"), host, "primary");
-    m_export->setIcon(glyphIcon(Glyph::Export, 15, Qt::white, Qt::white));
-    m_export->setEnabled(false);
-    connect(m_export, &QPushButton::clicked, this, &AnalyticsPage::exportSummaryRequested);
-    head->addWidget(m_export, 0, Qt::AlignBottom);
+    // (Export summary is the command bar's.)
     page->addLayout(head);
 
     m_status = typedLabel(
@@ -214,7 +208,6 @@ void AnalyticsPage::clearAll()
     m_confidence->setSeries({});
     m_confidence->setValueBadge(QString());
     m_speciesTable->setRowCount(0);
-    m_export->setEnabled(false);
 }
 
 void AnalyticsPage::setObservations(
@@ -259,7 +252,6 @@ void AnalyticsPage::setObservations(
     m_status->setText(QStringLiteral(
         "Derived from %1 observations. Counts are of visual detections, not absolute abundance.")
                           .arg(QLocale::system().toString(qlonglong(summary.totalObservations))));
-    m_export->setEnabled(true);
 
     m_totalObservations->setValue(
         QLocale::system().toString(qlonglong(summary.totalObservations)));

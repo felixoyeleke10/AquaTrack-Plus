@@ -208,31 +208,13 @@ QWidget* DashboardPage::buildBrowser()
     QWidget* content = nullptr;
     auto* scroll = scrollPage(this, body, content);
 
-    auto* header = new QHBoxLayout;
-    header->setContentsMargins(0, 0, 0, 0);
-    header->setSpacing(10);
-    auto* titles = new QVBoxLayout;
-    titles->setContentsMargins(0, 0, 0, 0);
-    titles->setSpacing(3);
-    titles->addWidget(eyebrow(QStringLiteral("AquaTrack+"), content, true));
-    titles->addWidget(typedLabel(QStringLiteral("Projects"), "display", content));
-    m_browserSubtitle = typedLabel(QString(), "small", content);
-    titles->addWidget(m_browserSubtitle);
-    header->addLayout(titles, 1);
 
     m_backToProject = ghost(QStringLiteral("Back to project"), Glyph::Dashboard, content);
     connect(m_backToProject, &QPushButton::clicked, this, [this] {
         m_browsing = false;
         showMode();
     });
-    auto* open = textButton(QStringLiteral("Open project..."), content);
-    connect(open, &QPushButton::clicked, this, &DashboardPage::openProjectRequested);
-    auto* create = primary(QStringLiteral("New project"), Glyph::Files, content);
-    connect(create, &QPushButton::clicked, this, &DashboardPage::newProjectRequested);
-    header->addWidget(m_backToProject, 0, Qt::AlignBottom);
-    header->addWidget(open, 0, Qt::AlignBottom);
-    header->addWidget(create, 0, Qt::AlignBottom);
-    body->addLayout(header);
+    // (New and Open project are the command bar's and the File menu's.)
 
     // Quieter ways in that do not need a project.
     auto* tools = new QHBoxLayout;
@@ -255,6 +237,7 @@ QWidget* DashboardPage::buildBrowser()
     connect(m_clearMissing, &QPushButton::clicked, this,
             &DashboardPage::clearMissingRecentRequested);
     tools->addWidget(m_clearMissing);
+    tools->addWidget(m_backToProject);
     body->addLayout(tools);
 
     m_recent = new CardGrid(260, ProjectCardDelegate::TextHeight, content);
@@ -354,12 +337,7 @@ QWidget* DashboardPage::buildOverview()
     openFolder->setObjectName(QStringLiteral("openProjectFolder"));
     openFolder->setToolTip(QStringLiteral("Show the project folder in Explorer"));
     connect(openFolder, &QPushButton::clicked, this, &DashboardPage::openProjectFolderRequested);
-    m_save = textButton(QStringLiteral("Save"), content);
-    m_save->setObjectName(QStringLiteral("saveProject"));
-    m_save->setIcon(glyphIcon(Glyph::Save, 15, palette::TextSecondary, palette::TextPrimary));
-    connect(m_save, &QPushButton::clicked, this, &DashboardPage::saveProjectRequested);
-    top->addWidget(openFolder);
-    top->addWidget(m_save);
+    top->addWidget(openFolder);  // (Save is the command bar's: Ctrl+Shift+S)
     body->addLayout(top);
 
     m_hero = new HeroBanner(content);
@@ -438,18 +416,8 @@ QWidget* DashboardPage::buildOverview()
     auto* browse = primary(QStringLiteral("Browse datasets"), Glyph::Datasets, start);
     browse->setObjectName(QStringLiteral("browseDatasets"));
     connect(browse, &QPushButton::clicked, this, &DashboardPage::browseDatasetsRequested);
-    auto* addFolder = textButton(QStringLiteral("Add sequence folder..."), start);
-    addFolder->setObjectName(QStringLiteral("addSequenceFolder"));
-    connect(addFolder, &QPushButton::clicked, this, &DashboardPage::addSequenceFolderRequested);
-    auto* addVideos = textButton(QStringLiteral("Add videos..."), start);
-    connect(addVideos, &QPushButton::clicked, this, &DashboardPage::addVideosRequested);
-    auto* newSequence = textButton(QStringLiteral("New sequence..."), start);
-    newSequence->setToolTip(QStringLiteral("Join several videos into one timeline, in an order you choose"));
-    connect(newSequence, &QPushButton::clicked, this, &DashboardPage::createSequenceRequested);
+    // (Adding videos, folders and sequences is the command bar's.)
     startButtons->addWidget(browse);
-    startButtons->addWidget(addFolder);
-    startButtons->addWidget(addVideos);
-    startButtons->addWidget(newSequence);
     startButtons->addStretch();
     startBody->addLayout(startButtons);
     startBody->addStretch();
@@ -468,10 +436,6 @@ QWidget* DashboardPage::buildOverview()
     progressHead->setContentsMargins(0, 0, 0, 0);
     progressHead->addWidget(eyebrow(QStringLiteral("Survey progress"), progressCard));
     progressHead->addStretch();
-    m_export = ghost(QStringLiteral("Export"), Glyph::Export, progressCard);
-    m_export->setToolTip(QStringLiteral("Export observations as CSV or MOTChallenge"));
-    connect(m_export, &QPushButton::clicked, this, &DashboardPage::exportRequested);
-    progressHead->addWidget(m_export);
     progress->addLayout(progressHead);
 
     auto* headline = new QHBoxLayout;
@@ -548,21 +512,10 @@ QWidget* DashboardPage::buildOverview()
     m_mediaCount = typedLabel(QString(), "dim", content);
     mediaHead->addWidget(m_mediaCount);
     mediaHead->addStretch();
-    auto* createSequence = ghost(QStringLiteral("New sequence..."), Glyph::Merge, content);
-    createSequence->setObjectName(QStringLiteral("dashboardNewSequence"));
-    createSequence->setToolTip(QStringLiteral("Join several videos into one timeline, in an order you choose"));
-    connect(createSequence, &QPushButton::clicked, this, &DashboardPage::createSequenceRequested);
-    auto* addSequence = ghost(QStringLiteral("Add sequence folder..."), Glyph::Files, content);
-    connect(addSequence, &QPushButton::clicked, this, &DashboardPage::addSequenceFolderRequested);
-    auto* addVideoFiles = ghost(QStringLiteral("Add videos..."), Glyph::Video, content);
-    connect(addVideoFiles, &QPushButton::clicked, this, &DashboardPage::addVideosRequested);
     auto* manageMedia = ghost(QStringLiteral("Manage"), Glyph::ListView, content);
     manageMedia->setToolTip(QStringLiteral("Open the Videos page"));
     connect(manageMedia, &QPushButton::clicked, this, &DashboardPage::manageMediaRequested);
-    mediaHead->addWidget(createSequence);
-    mediaHead->addWidget(addSequence);
-    mediaHead->addWidget(addVideoFiles);
-    mediaHead->addWidget(manageMedia);
+    mediaHead->addWidget(manageMedia);  // (adding media is the command bar's)
     body->addLayout(mediaHead);
 
     m_media = new CardGrid(230, MediaCardDelegate::TextHeight, content);
@@ -627,7 +580,6 @@ void DashboardPage::setProject(const QString& name, const QString& path,
 
     m_projectState->setText(unsaved ? QStringLiteral("Unsaved changes") : QStringLiteral("Saved"));
     m_projectState->setAccent(unsaved ? palette::Warning : palette::Success);
-    m_save->setEnabled(unsaved);
     m_backToProject->setVisible(open);
     if (open) {
         m_backToProject->setText(QStringLiteral("Back to %1").arg(name));
@@ -705,8 +657,6 @@ void DashboardPage::rebuildRecent()
     const bool any = !m_recentPaths.isEmpty();
     m_recent->setVisible(any);
     m_recentEmpty->setVisible(!any);
-    m_browserSubtitle->setText(any ? QStringLiteral("Pick up a survey where you left it, or start a new one.")
-                                   : QStringLiteral("No projects yet."));
     m_clearMissing->setVisible(missing > 0);
     m_clearMissing->setText(missing > 1 ? QStringLiteral("Clear %1 missing").arg(missing)
                                         : QStringLiteral("Clear missing"));
@@ -979,7 +929,6 @@ void DashboardPage::applySummary(const ProjectSummary& summary)
     m_species->setSpecies(summary.species, 5);
     m_species->setVisible(!summary.species.isEmpty());
     m_speciesEmpty->setVisible(summary.species.isEmpty());
-    m_export->setEnabled(any);
 }
 
 void DashboardPage::updateHero()

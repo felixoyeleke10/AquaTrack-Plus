@@ -31,12 +31,29 @@ using Page = aquatrack::application::AppState::Page;
 
 QAction *MainWindow::command(const QString &id, const QString &text, Glyph glyph,
                              const QString &keys, std::function<void()> run) {
+  // Menus show text as written ("&&" for a literal ampersand); there are no
+  // mnemonic underlines, which read as dated in the title bar.
   auto *action = new QAction(text, this);
   action->setObjectName(QStringLiteral("command.") + id);
-  action->setIcon(aquatrack::ui::glyphIcon(glyph, 18, aquatrack::ui::palette::TextSecondary,
-                                           aquatrack::ui::palette::TextPrimary));
+  // Duotone (an outline over a soft fill of the same colour) reads as an
+  // app icon rather than a line drawing. Colour carries meaning, and only
+  // where it helps: confirm green, remove red, create and train in accent.
+  namespace palette = aquatrack::ui::palette;
+  static const QHash<QString, QColor> tints = {
+      {QStringLiteral("accept"), palette::Success},
+      {QStringLiteral("frameComplete"), palette::Success},
+      {QStringLiteral("reject"), palette::Danger},
+      {QStringLiteral("deleteBox"), palette::Danger},
+      {QStringLiteral("newProject"), palette::AccentHover},
+      {QStringLiteral("addVideos"), palette::AccentHover},
+      {QStringLiteral("exportTraining"), palette::AccentHover},
+      {QStringLiteral("importRuns"), palette::AccentHover},
+  };
+  const QColor tint = tints.value(id, palette::TextPrimary);
+  action->setIcon(aquatrack::ui::glyphIcon(glyph, 22, tint, tint.lighter(125),
+                                           aquatrack::ui::GlyphStyle::Duotone));
   QString plain = text;
-  plain.remove(QLatin1Char('&')).remove(QStringLiteral("…"));
+  plain.replace(QStringLiteral("&&"), QStringLiteral("&")).remove(QStringLiteral("…"));
   action->setToolTip(keys.isEmpty() ? plain : QStringLiteral("%1  (%2)").arg(plain, keys));
   // The key is shown beside the menu entry. Page keys (A, R, V, Ctrl+Z...)
   // are bound by the page they act on, so they work from its widgets; only
@@ -62,77 +79,104 @@ void MainWindow::buildCommands() {
   };
 
   // ---- File ------------------------------------------------------------
-  auto *newProject = bind(command(QStringLiteral("newProject"), QStringLiteral("&New project…"),
+  auto *newProject = bind(command(QStringLiteral("newProject"), QStringLiteral("New project…"),
                                   Glyph::NewFile, {}, [this] { emit m_dashboard->newProjectRequested(); }),
                           QKeySequence::New);
   auto *openProject =
-      bind(command(QStringLiteral("openProject"), QStringLiteral("&Open project…"), Glyph::Files, {},
+      bind(command(QStringLiteral("openProject"), QStringLiteral("Open project…"), Glyph::Files, {},
                    [this] { emit m_dashboard->openProjectRequested(); }),
            QKeySequence::Open);
   auto *saveProject =
-      bind(command(QStringLiteral("saveProject"), QStringLiteral("&Save project"), Glyph::Save, {},
+      bind(command(QStringLiteral("saveProject"), QStringLiteral("Save project"), Glyph::Save, {},
                    [this] { emit m_dashboard->saveProjectRequested(); }),
            QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
-  auto *addVideos = command(QStringLiteral("addVideos"), QStringLiteral("Add &videos…"), Glyph::Video, {},
+  auto *addVideos = command(QStringLiteral("addVideos"), QStringLiteral("Add videos…"), Glyph::Video, {},
                             [this] { emit m_dashboard->addVideosRequested(); });
-  auto *addFolder = command(QStringLiteral("addFolder"), QStringLiteral("Add video &folder…"),
+  auto *addFolder = command(QStringLiteral("addFolder"), QStringLiteral("Add video folder…"),
                             Glyph::Files, {}, [this] { emit m_videos->addVideoFolderRequested(); });
-  auto *newSequence = command(QStringLiteral("newSequence"), QStringLiteral("New se&quence…"), Glyph::Add,
-                              {}, [this] { emit m_dashboard->createSequenceRequested(); });
+  auto *addSequenceFolderCommand =
+      command(QStringLiteral("addSequenceFolder"), QStringLiteral("Add sequence folder…"), Glyph::Import, {},
+              [this] { addSequenceFolder(); });
+  addSequenceFolderCommand->setToolTip(QStringLiteral("Add sequence folder: an AquaTrack sequence of videos, "
+                                               "or a BrackishMOT / MOTChallenge folder of frames"));
+  // On the Videos page it makes the sequence from the videos selected there.
+  auto *newSequence = command(QStringLiteral("newSequence"), QStringLiteral("New sequence…"), Glyph::Add,
+                              {}, [this] {
+                                if (m_pages->currentIndex() == int(Page::Videos))
+                                  emit m_videos->createSequenceRequested(m_videos->selectedVideoPaths());
+                                else
+                                  emit m_dashboard->createSequenceRequested();
+                              });
+  connect(m_videos, &VideosPage::selectionChanged, newSequence, [newSequence](int videos) {
+    newSequence->setToolTip(videos >= 2 ? QStringLiteral("New sequence from the %1 selected videos").arg(videos)
+                                        : QStringLiteral("New sequence: videos played back to back"));
+  });
   auto *addFromDatasets =
-      command(QStringLiteral("addFromDatasets"), QStringLiteral("Add from &datasets…"), Glyph::Datasets, {},
+      command(QStringLiteral("addFromDatasets"), QStringLiteral("Add from datasets…"), Glyph::Datasets, {},
               [this] { emit m_videos->addFromDatasetRequested(); });
   auto *importAnnotations =
-      command(QStringLiteral("importAnnotations"), QStringLiteral("&Import annotations…"), Glyph::Import,
+      command(QStringLiteral("importAnnotations"), QStringLiteral("Import annotations…"), Glyph::Import,
               {}, [this] { m_review->importAnnotationsFromFile(); });
-  auto *exportData = command(QStringLiteral("export"), QStringLiteral("&Export…"), Glyph::Export, {},
+  auto *exportData = command(QStringLiteral("export"), QStringLiteral("Export…"), Glyph::Export, {},
                              [this] { emit m_dashboard->exportRequested(); });
-  auto *quit = bind(command(QStringLiteral("exit"), QStringLiteral("E&xit"), Glyph::Close, {},
+  auto *quit = bind(command(QStringLiteral("exit"), QStringLiteral("Exit"), Glyph::Close, {},
                             [this] { close(); }),
                     QKeySequence::Quit);
 
   // ---- Edit (the open media's annotations) -------------------------------
-  auto *undo = command(QStringLiteral("undo"), QStringLiteral("&Undo"), Glyph::Undo, QStringLiteral("Ctrl+Z"),
+  auto *undo = command(QStringLiteral("undo"), QStringLiteral("Undo"), Glyph::Undo, QStringLiteral("Ctrl+Z"),
                        [this] { m_review->undoEdit(); });
-  auto *redo = command(QStringLiteral("redo"), QStringLiteral("&Redo"), Glyph::Redo, QStringLiteral("Ctrl+Y"),
+  auto *redo = command(QStringLiteral("redo"), QStringLiteral("Redo"), Glyph::Redo, QStringLiteral("Ctrl+Y"),
                        [this] { m_review->redoEdit(); });
-  auto *accept = command(QStringLiteral("accept"), QStringLiteral("&Accept track"), Glyph::Accept,
+  auto *accept = command(QStringLiteral("accept"), QStringLiteral("Accept track"), Glyph::Accept,
                          QStringLiteral("A"), [this] { m_review->acceptSelection(); });
-  auto *reject = command(QStringLiteral("reject"), QStringLiteral("Re&ject track"), Glyph::Reject,
+  auto *reject = command(QStringLiteral("reject"), QStringLiteral("Reject track"), Glyph::Reject,
                          QStringLiteral("R"), [this] { m_review->rejectSelection(); });
-  auto *split = command(QStringLiteral("split"), QStringLiteral("S&plit track here"), Glyph::Split, {},
+  auto *split = command(QStringLiteral("split"), QStringLiteral("Split track here"), Glyph::Split, {},
                         [this] { m_review->splitSelectedTrackHere(); });
-  auto *relabel = command(QStringLiteral("relabel"), QStringLiteral("Re&label species…"), Glyph::Species,
+  auto *relabel = command(QStringLiteral("relabel"), QStringLiteral("Relabel species…"), Glyph::Species,
                           {}, [this] { m_review->relabelSelectedBox(); });
-  auto *deleteBox = command(QStringLiteral("deleteBox"), QStringLiteral("&Delete box"), Glyph::Trash, {},
+  auto *deleteBox = command(QStringLiteral("deleteBox"), QStringLiteral("Delete box"), Glyph::Trash, {},
                             [this] { m_review->deleteSelectedBox(); });
-  auto *saveEdits = command(QStringLiteral("saveEdits"), QStringLiteral("Save edits &now"), Glyph::Save,
+  auto *saveEdits = command(QStringLiteral("saveEdits"), QStringLiteral("Save edits now"), Glyph::Save,
                             QStringLiteral("Ctrl+S"), [this] { m_review->saveEdits(); });
-  auto *settings = bind(command(QStringLiteral("settings"), QStringLiteral("&Settings…"), Glyph::Settings,
+  auto *frameComplete =
+      command(QStringLiteral("frameComplete"), QStringLiteral("Frame complete"), Glyph::FrameDone,
+              QStringLiteral("F"), [this] { m_review->toggleFrameComplete(); });
+  frameComplete->setCheckable(true);
+  frameComplete->setToolTip(QStringLiteral("Frame complete (F): every fish in this frame is boxed "
+                                           "and checked; its boxes are verified and it becomes "
+                                           "training data. Again to unmark."));
+  auto *exportTraining =
+      command(QStringLiteral("exportTraining"), QStringLiteral("Export for retraining…"), Glyph::Train,
+              {}, [this] { m_review->exportForRetraining(); });
+  exportTraining->setToolTip(QStringLiteral("Export every complete frame in the project as a "
+                                            "training set (images and boxes, YOLO format)"));
+  auto *settings = bind(command(QStringLiteral("settings"), QStringLiteral("Settings…"), Glyph::Settings,
                                 {}, [this] { openSettings(); }),
                         QKeySequence(Qt::CTRL | Qt::Key_Comma));
 
   // ---- Selection (fish in the picture, tools) ----------------------------
-  auto *selectTool = command(QStringLiteral("selectTool"), QStringLiteral("&Select tool"), Glyph::Cursor,
+  auto *selectTool = command(QStringLiteral("selectTool"), QStringLiteral("Select tool"), Glyph::Cursor,
                              QStringLiteral("V"), [this] { m_review->setDrawTool(false); });
-  auto *drawTool = command(QStringLiteral("drawTool"), QStringLiteral("&Draw box tool"), Glyph::Annotations,
+  auto *drawTool = command(QStringLiteral("drawTool"), QStringLiteral("Draw box tool"), Glyph::Annotations,
                            QStringLiteral("B"), [this] { m_review->setDrawTool(true); });
   selectTool->setCheckable(true);
   drawTool->setCheckable(true);
-  auto *selectAll = command(QStringLiteral("selectAll"), QStringLiteral("Select &all fish in frame"),
+  auto *selectAll = command(QStringLiteral("selectAll"), QStringLiteral("Select all fish in frame"),
                             Glyph::Species, QStringLiteral("Ctrl+A"), [this] { m_review->selectAllInFrame(); });
-  auto *clearSelection = command(QStringLiteral("clearSelection"), QStringLiteral("&Clear selection"),
+  auto *clearSelection = command(QStringLiteral("clearSelection"), QStringLiteral("Clear selection"),
                                  Glyph::Close, {}, [this] { m_review->clearFishSelection(); });
-  auto *nextDoubtful = command(QStringLiteral("nextDoubtful"), QStringLiteral("&Next doubtful track"),
+  auto *nextDoubtful = command(QStringLiteral("nextDoubtful"), QStringLiteral("Next doubtful track"),
                                Glyph::StepForward, QStringLiteral("N"), [this] { m_review->stepDoubtful(1); });
   auto *previousDoubtful =
-      command(QStringLiteral("previousDoubtful"), QStringLiteral("&Previous doubtful track"), Glyph::StepBack,
+      command(QStringLiteral("previousDoubtful"), QStringLiteral("Previous doubtful track"), Glyph::StepBack,
               QStringLiteral("Shift+N"), [this] { m_review->stepDoubtful(-1); });
 
   // ---- Review page tools that are not edits -------------------------------
   auto *detect = command(QStringLiteral("detect"), QStringLiteral("Detect && track…"), Glyph::Detect, {},
                          [this] { emit m_review->analyzeRequested(); });
-  auto *snapshot = command(QStringLiteral("snapshot"), QStringLiteral("Save a s&napshot"), Glyph::Camera, {},
+  auto *snapshot = command(QStringLiteral("snapshot"), QStringLiteral("Save a snapshot"), Glyph::Camera, {},
                            [this] { m_review->saveSnapshot(); });
 
   // ---- Other pages ---------------------------------------------------------
@@ -165,28 +209,28 @@ void MainWindow::buildCommands() {
     Qt::Key key;
   };
   const Destination destinations[] = {
-      {"goDashboard", "&Dashboard", Glyph::Dashboard, Page::Dashboard, Qt::Key_1},
-      {"goVideos", "&Videos", Glyph::Video, Page::Videos, Qt::Key_2},
-      {"goReview", "&Review", Glyph::Review, Page::Review, Qt::Key_3},
-      {"goAnalytics", "&Analytics", Glyph::Analytics, Page::Analytics, Qt::Key_4},
-      {"goDatasets", "Training &data", Glyph::Datasets, Page::Datasets, Qt::Key_5},
-      {"goModels", "&Models", Glyph::Models, Page::Models, Qt::Key_6},
-      {"goExport", "&Export", Glyph::Export, Page::Export, Qt::Key_7},
+      {"goDashboard", "Dashboard", Glyph::Dashboard, Page::Dashboard, Qt::Key_1},
+      {"goVideos", "Videos", Glyph::Video, Page::Videos, Qt::Key_2},
+      {"goReview", "Review", Glyph::Review, Page::Review, Qt::Key_3},
+      {"goAnalytics", "Analytics", Glyph::Analytics, Page::Analytics, Qt::Key_4},
+      {"goDatasets", "Training data", Glyph::Datasets, Page::Datasets, Qt::Key_5},
+      {"goModels", "Models", Glyph::Models, Page::Models, Qt::Key_6},
+      {"goExport", "Export", Glyph::Export, Page::Export, Qt::Key_7},
   };
   QList<QAction *> pages;
   for (const auto &destination : destinations)
     pages << bind(command(QString::fromLatin1(destination.id), QString::fromLatin1(destination.text),
                           destination.glyph, {}, goTo(destination.page)),
                   QKeySequence(Qt::CTRL | destination.key));
-  auto *fullScreen = bind(command(QStringLiteral("fullScreen"), QStringLiteral("&Full screen"), Glyph::Fullscreen,
+  auto *fullScreen = bind(command(QStringLiteral("fullScreen"), QStringLiteral("Full screen"), Glyph::Fullscreen,
                                   {}, [this] { isFullScreen() ? showNormal() : showFullScreen(); }),
                           QKeySequence(Qt::Key_F11));
 
   // ---- Help ------------------------------------------------------------------
-  auto *help = bind(command(QStringLiteral("help"), QStringLiteral("AquaTrack+ &help"), Glyph::Help, {},
+  auto *help = bind(command(QStringLiteral("help"), QStringLiteral("AquaTrack+ help"), Glyph::Help, {},
                             [this] { showHelp(); }),
                     QKeySequence::HelpContents);
-  auto *shortcuts = command(QStringLiteral("shortcuts"), QStringLiteral("&Keyboard shortcuts"), Glyph::Help, {},
+  auto *shortcuts = command(QStringLiteral("shortcuts"), QStringLiteral("Keyboard shortcuts"), Glyph::Help, {},
                             [this] { showShortcuts(); });
 
   // Window-wide keys work from anywhere in the window.
@@ -197,47 +241,55 @@ void MainWindow::buildCommands() {
   // ---- The menu bar ----------------------------------------------------------
   auto *bar = new QMenuBar;
   bar->setNativeMenuBar(false);
-  auto *file = bar->addMenu(QStringLiteral("&File"));
+  auto *file = bar->addMenu(QStringLiteral("File"));
   file->addActions({newProject, openProject, saveProject});
   file->addSeparator();
-  file->addActions({addVideos, addFolder, newSequence, addFromDatasets});
+  file->addActions({addVideos, addFolder, addSequenceFolderCommand, newSequence, addFromDatasets});
   file->addSeparator();
-  file->addActions({importAnnotations, exportData});
+  file->addActions({importAnnotations, exportData, exportTraining});
   file->addSeparator();
   file->addAction(quit);
-  auto *edit = bar->addMenu(QStringLiteral("&Edit"));
+  auto *edit = bar->addMenu(QStringLiteral("Edit"));
   edit->addActions({undo, redo});
   edit->addSeparator();
-  edit->addActions({accept, reject, split});
+  edit->addActions({accept, reject, split, frameComplete});
   edit->addSeparator();
   edit->addActions({relabel, deleteBox});
   edit->addSeparator();
   edit->addActions({saveEdits, settings});
-  auto *selection = bar->addMenu(QStringLiteral("&Selection"));
+  auto *selection = bar->addMenu(QStringLiteral("Selection"));
   selection->addActions({selectTool, drawTool});
   selection->addSeparator();
   selection->addActions({selectAll, clearSelection});
   selection->addSeparator();
   selection->addActions({nextDoubtful, previousDoubtful});
-  auto *view = bar->addMenu(QStringLiteral("&View"));
+  auto *view = bar->addMenu(QStringLiteral("View"));
   view->addActions(pages);
   view->addSeparator();
   view->addAction(fullScreen);
-  auto *helpMenu = bar->addMenu(QStringLiteral("&Help"));
+  auto *helpMenu = bar->addMenu(QStringLiteral("Help"));
   helpMenu->addActions({help, shortcuts});
   m_header->setMenuBar(bar);
 
   // ---- Each page's command bar ----------------------------------------------
-  m_pageCommands[int(Page::Dashboard)] = {newProject, openProject, saveProject, nullptr, addVideos,
-                                          addFolder,  newSequence, nullptr,     exportData};
-  m_pageCommands[int(Page::Videos)] = {addVideos, addFolder, addFromDatasets, newSequence, nullptr, exportData};
-  m_pageCommands[int(Page::Review)] = {selectTool, drawTool, nullptr, accept, reject, split, deleteBox,
-                                       relabel,    nullptr,  undo,    redo,   nullptr, previousDoubtful,
-                                       nextDoubtful, nullptr, detect, importAnnotations, snapshot};
+  m_pageCommands[int(Page::Dashboard)] = {newProject, openProject, saveProject, nullptr,
+                                          addVideos,  addFolder,   addSequenceFolderCommand, newSequence,
+                                          nullptr,    exportData};
+  m_pageCommands[int(Page::Videos)] = {addVideos, addFolder, addSequenceFolderCommand, addFromDatasets, newSequence};
+  // One home per action: what is here is not repeated on the page. (Detect
+  // & track keeps its split button in the Review header, which also picks
+  // the model; the snapshot camera sits with the video's transport.)
+  m_pageCommands[int(Page::Review)] = {selectTool,       drawTool,     nullptr, accept,  reject,
+                                       split,            deleteBox,    relabel, nullptr, frameComplete,
+                                       exportTraining,   nullptr,      undo,    redo,    nullptr,
+                                       previousDoubtful, nextDoubtful, nullptr, importAnnotations};
   m_pageCommands[int(Page::Analytics)] = {exportSummary};
   m_pageCommands[int(Page::Datasets)] = {scanDatasets, refreshDatasets, nullptr, addFromDatasets};
   m_pageCommands[int(Page::Models)] = {importRuns, importWeights, nullptr, scanModels, refreshModels};
-  m_pageCommands[int(Page::Export)] = {exportCsv, exportMot};
+  // The Export page's format cards carry their own export buttons.
+  m_pageCommands[int(Page::Export)] = {};
+  Q_UNUSED(exportCsv);
+  Q_UNUSED(exportMot);
 
   connect(m_review, &ReviewPage::commandStateChanged, this, &MainWindow::refreshCommandState);
 }
@@ -258,7 +310,7 @@ void MainWindow::refreshCommandState() {
       action->setEnabled(on);
   };
   enable("saveProject", project && m_projectController->isDirty());
-  for (const char *id : {"addVideos", "addFolder", "newSequence", "addFromDatasets"})
+  for (const char *id : {"addVideos", "addFolder", "addSequenceFolder", "newSequence", "addFromDatasets"})
     enable(id, project);
   enable("importAnnotations", state.mediaOpen);
   // Edits act on the media open in Review.
@@ -271,6 +323,11 @@ void MainWindow::refreshCommandState() {
   enable("relabel", editing && state.boxSelected);
   enable("deleteBox", editing && state.boxSelected);
   enable("saveEdits", editing);
+  enable("frameComplete", editing);
+  enable("exportTraining", project);
+  if (auto *frameDone = m_commands.value(QStringLiteral("frameComplete"));
+      frameDone->isChecked() != state.frameComplete)
+    frameDone->setChecked(state.frameComplete);
   enable("selectTool", onReview && state.mediaOpen);
   enable("drawTool", editing);
   enable("selectAll", onReview && state.mediaOpen);
@@ -292,8 +349,8 @@ void MainWindow::refreshCommandState() {
     if (action->text() != text)
       action->setText(text);
   };
-  rename("accept", QStringLiteral("&Accept %1\tA").arg(what));
-  rename("reject", QStringLiteral("Re&ject %1\tR").arg(what));
+  rename("accept", QStringLiteral("Accept %1\tA").arg(what));
+  rename("reject", QStringLiteral("Reject %1\tR").arg(what));
 }
 
 void MainWindow::showShortcuts() {
@@ -312,6 +369,7 @@ void MainWindow::showShortcuts() {
           "Click a fish to select it; Shift or Ctrl+click to add or remove one<br>"
           "A accept &nbsp;·&nbsp; R reject (the selection) &nbsp;·&nbsp; Delete rejects in the queue<br>"
           "N / Shift+N next / previous doubtful track &nbsp;·&nbsp; Ctrl+A select every fish in frame<br>"
+          "F frame complete (every fish boxed and checked: training data)<br>"
           "Ctrl+Z undo &nbsp;·&nbsp; Ctrl+Y redo &nbsp;·&nbsp; Ctrl+S save now (edits also save "
           "themselves)<br>"
           "Right-click a fish, the picture or a list for more"));

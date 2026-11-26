@@ -50,6 +50,8 @@ public:
     // multiple selection.
     void setSelectedTrack(int track);
     void setSelectedTracks(QSet<int> tracks);
+    // The frame on screen was marked complete (every fish boxed and checked).
+    void setFrameComplete(bool complete);
 
 signals:
     // Clicked on a fish's box (0: on open water); `toggle` with Shift or Ctrl
@@ -88,6 +90,7 @@ private:
     bool m_editable = false;
     int m_selectedTrack = 0;
     QSet<int> m_selectedTracks;  // every selected fish (Shift/Ctrl-click)
+    bool m_frameComplete = false;
     // A drag in progress, in source pixels: drawing, moving or resizing.
     enum class Drag { None, Draw, Move, Resize };
     Drag m_drag = Drag::None;

@@ -51,6 +51,8 @@ public:
     [[nodiscard]] QString openFolderPath() const { return m_folderPath; }
 
 signals:
+    // How many videos are selected (New sequence uses them).
+    void selectionChanged(int videos);
     void addMediaRequested();
     void addVideoFolderRequested();
     // Sequences from a scanned training or benchmark dataset.
@@ -120,7 +122,6 @@ private:
     QHash<QString, QString> m_requested;
     int m_probing = 0;
 
-    QLabel* m_projectLabel = nullptr;
     QLabel* m_summary = nullptr;
     QLineEdit* m_search = nullptr;
     QComboBox* m_typeFilter = nullptr;
@@ -129,9 +130,6 @@ private:
     QTableWidget* m_table = nullptr;
     QListWidget* m_grid = nullptr;
     QStackedWidget* m_views = nullptr;
-    QPushButton* m_addSequence = nullptr;
-    QPushButton* m_addVideo = nullptr;
-    QPushButton* m_createSequence = nullptr;
 
     // Folder (sequence contents) view.
     QWidget* m_folderBar = nullptr;

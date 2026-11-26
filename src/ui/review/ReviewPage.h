@@ -74,6 +74,7 @@ public:
         bool canRedo = false;
         bool drawTool = false;
         int queue = 0;           // unverified tracks in the review queue
+        bool frameComplete = false;  // the frame on screen is marked complete
     };
     [[nodiscard]] CommandState commandState() const;
     void setDrawTool(bool draw);
@@ -90,6 +91,11 @@ public:
     void stepDoubtful(int delta);
     void importAnnotationsFromFile();
     void saveSnapshot();
+    // F: the frame on screen is checked - every fish boxed - so its boxes are
+    // verified and it becomes training data. Again to unmark.
+    void toggleFrameComplete();
+    // Writes every complete frame in the project as a training set (YOLO).
+    void exportForRetraining();
     // Where earlier analysis of the same footage may be: this project's media
     // items and store, other projects (their .aqp files), and the model the
     // project runs (preferred when several analysed the same footage).

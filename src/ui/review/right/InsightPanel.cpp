@@ -402,45 +402,14 @@ QWidget* InsightPanel::buildFramePage()
     m_observationsEmpty = typedLabel(QStringLiteral("Nothing annotated in this frame."), "dim", body);
     m_observationsEmpty->setAlignment(Qt::AlignCenter);
     layout->addWidget(m_observationsEmpty, 1);
+    // (Undo, redo, relabel and delete live in the command bar and on the
+    // right-click menu, not here as well.)
 
-    layout->addWidget(divider(body));
-    auto* editRow = new QHBoxLayout;
-    editRow->setContentsMargins(0, 0, 0, 0);
-    editRow->setSpacing(6);
-    m_relabel = textButton(QStringLiteral("Relabel..."), body);
-    m_relabel->setToolTip(QStringLiteral("Change the species of the selected annotation"));
-    m_delete = textButton(QStringLiteral("Delete"), body);
-    m_delete->setToolTip(QStringLiteral("Delete the selected annotation"));
-    editRow->addWidget(m_relabel, 1);
-    editRow->addWidget(m_delete, 1);
-    // Edits save themselves (the status bar shows it); undo and redo sit
-    // with the edits they reverse.
-    m_undo = iconButton(Glyph::Undo, QStringLiteral("Undo (Ctrl+Z)"), body, "icon", 16);
-    m_redo = iconButton(Glyph::Redo, QStringLiteral("Redo (Ctrl+Y)"), body, "icon", 16);
-    editRow->insertWidget(0, m_redo);
-    editRow->insertWidget(0, m_undo);
-    layout->addLayout(editRow);
-
-    connect(m_relabel, &QPushButton::clicked, this, [this] {
-        const auto id = selectedObservationId();
-        if (!id.isEmpty())
-            emit relabelRequested(id);
-    });
-    connect(m_delete, &QPushButton::clicked, this, [this] {
-        const auto id = selectedObservationId();
-        if (!id.isEmpty())
-            emit deleteRequested(id);
-    });
     connect(m_observations, &QListWidget::currentItemChanged, this, [this] {
-        const bool chosen = m_editingEnabled && m_observations->currentItem();
-        m_relabel->setEnabled(chosen);
-        m_delete->setEnabled(chosen);
         if (const qint64 track = selectedTrack(); track > 0)
             emit trackSelected(track);
     });
     m_observations->installEventFilter(this);
-    connect(m_undo, &QPushButton::clicked, this, &InsightPanel::undoRequested);
-    connect(m_redo, &QPushButton::clicked, this, &InsightPanel::redoRequested);
     return page;
 }
 
@@ -825,8 +794,10 @@ void InsightPanel::decide(QListWidget* list, bool accept)
             first = std::min(first, list->row(item));
         m_advanceQueue = true;
         m_queueRow = first < list->count() ? first : list->currentRow();
+        emit accept ? acceptTracksRequested(tracks) : rejectTracksRequested(tracks);
+        return;
     }
-    emit accept ? acceptTracksRequested(tracks) : rejectTracksRequested(tracks);
+    emitVerdict(tracks, accept);
 }
 
 bool InsightPanel::eventFilter(QObject* watched, QEvent* event)
@@ -906,7 +877,7 @@ void InsightPanel::decideSelection(bool accept)
     else if (!tracksIn(m_observations).isEmpty())
         decide(m_observations, accept);
     else if (m_evidenceTrack > 0)
-        emit accept ? acceptTracksRequested({m_evidenceTrack}) : rejectTracksRequested({m_evidenceTrack});
+        emitVerdict({m_evidenceTrack}, accept);
 }
 
 void InsightPanel::selectAllInFrame()
@@ -966,31 +937,22 @@ QWidget* InsightPanel::buildEvidenceCard()
     m_evidenceFacts = typedLabel(QString(), "dim", m_evidence);
     m_evidenceFacts->setWordWrap(true);
     layout->addWidget(m_evidenceFacts);
-    auto* actions = new QHBoxLayout;
-    actions->setContentsMargins(0, 2, 0, 0);
-    actions->setSpacing(6);
-    m_accept = textButton(QStringLiteral("Accept track  (A)"), m_evidence);
-    m_accept->setToolTip(QStringLiteral("Verify every box of this track: it is one real fish"));
-    m_reject = textButton(QStringLiteral("Reject track  (R)"), m_evidence);
-    m_reject->setToolTip(QStringLiteral("Delete every box of this track: not a fish"));
-    actions->addWidget(m_accept, 1);
-    actions->addWidget(m_reject, 1);
-    layout->addLayout(actions);
-    // The card's buttons decide the fish it shows.
-    const auto decide = [this](bool accept) {
-        const qint64 track = m_evidenceTrack;
-        if (track <= 0)
-            return;
-        if (m_queue->currentItem() && m_queue->currentItem()->data(kTrackRole).toLongLong() == track) {
-            m_advanceQueue = true;
-            m_queueRow = m_queue->currentRow();
-        }
-        emit accept ? acceptTracksRequested({track}) : rejectTracksRequested({track});
-    };
-    connect(m_accept, &QPushButton::clicked, this, [decide] { decide(true); });
-    connect(m_reject, &QPushButton::clicked, this, [decide] { decide(false); });
+    // (Accept and Reject are the command bar's, A and R, and the right-click
+    // menu's; the card shows the evidence.)
     m_evidence->hide();
     return m_evidence;
+}
+
+void InsightPanel::emitVerdict(const QList<qint64>& tracks, bool accept)
+{
+    // Deciding the review queue's current track, from anywhere, moves the
+    // queue on to the next one.
+    if (auto* current = m_queue->currentItem();
+        current && tracks.contains(current->data(kTrackRole).toLongLong())) {
+        m_advanceQueue = true;
+        m_queueRow = m_queue->currentRow();
+    }
+    emit accept ? acceptTracksRequested(tracks) : rejectTracksRequested(tracks);
 }
 
 void InsightPanel::setTrackEvidence(qint64 track, QVector<EvidencePoint> points)
@@ -1058,9 +1020,6 @@ void InsightPanel::selectTrack(qint64 track)
             m_observations->setCurrentRow(row);
             break;
         }
-    const bool chosen = m_editingEnabled && m_observations->currentItem();
-    m_relabel->setEnabled(chosen);
-    m_delete->setEnabled(chosen);
 }
 
 void InsightPanel::setCurrentFrame(qint64 frame)
@@ -1138,19 +1097,11 @@ void InsightPanel::setCurrentObservations(
     m_observations->setVisible(!observations.empty());
     m_observationsEmpty->setVisible(observations.empty());
     m_tabs->setPageCount(m_framePage, int(observations.size()));
-    const bool chosen = m_editingEnabled && m_observations->currentItem();
-    m_relabel->setEnabled(chosen);
-    m_delete->setEnabled(chosen);
 }
 
 void InsightPanel::setEditingEnabled(bool enabled)
 {
     m_editingEnabled = enabled;
-    const bool chosen = enabled && m_observations->currentItem();
-    m_relabel->setEnabled(chosen);
-    m_delete->setEnabled(chosen);
-    m_accept->setEnabled(enabled && m_evidenceTrack > 0);
-    m_reject->setEnabled(enabled && m_evidenceTrack > 0);
     m_acceptReliable->setEnabled(enabled && m_reliableCount > 0);
     m_acceptAll->setEnabled(enabled && m_queue->count() > 0);
     m_merge->setEnabled(enabled);
@@ -1162,7 +1113,9 @@ void InsightPanel::setEditingEnabled(bool enabled)
 
 void InsightPanel::setHistoryState(bool canUndo, bool canRedo, bool dirty)
 {
-    Q_UNUSED(dirty);  // saving is automatic, shown in the status bar
-    m_undo->setEnabled(m_editingEnabled && canUndo);
-    m_redo->setEnabled(m_editingEnabled && canRedo);
+    // Undo and redo are the command bar's; saving is automatic and shows in
+    // the status bar. Kept for the page's wiring.
+    Q_UNUSED(canUndo);
+    Q_UNUSED(canRedo);
+    Q_UNUSED(dirty);
 }

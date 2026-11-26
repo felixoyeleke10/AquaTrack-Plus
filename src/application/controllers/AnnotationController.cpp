@@ -44,6 +44,12 @@ bool AnnotationController::updateBox(const domain::ObservationId &id, aquatrack:
   changed();
   return true;
 }
+bool AnnotationController::verifyFrame(std::int64_t frame) {
+  if (!m_session || !m_session->verifyFrame(m_videoId, frame))
+    return false;
+  changed();
+  return true;
+}
 bool AnnotationController::eraseTracks(const std::vector<domain::LocalTrackId> &tracks) {
   if (!m_session || !m_session->eraseTracks(m_videoId, tracks))
     return false;

@@ -17,10 +17,12 @@ class CommandBar final : public QWidget {
 public:
     explicit CommandBar(QWidget* parent = nullptr);
 
-    // A null entry draws a separator between groups. Buttons show the icon
-    // (name and key in the tooltip); an action whose "labelled" property is
-    // true shows its name beside the icon too.
+    // A null entry draws a separator between groups. Buttons show the icon;
+    // hovering one shows its name and key (the action's tooltip) at once.
     void setActions(const QList<QAction*>& actions);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     QHBoxLayout* m_row = nullptr;

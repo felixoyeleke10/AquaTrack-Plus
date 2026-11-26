@@ -55,7 +55,6 @@ private:
 
     QLabel* m_rootLabel = nullptr;
     QLabel* m_summary = nullptr;
-    QPushButton* m_refresh = nullptr;
     QLineEdit* m_search = nullptr;
     QComboBox* m_typeFilter = nullptr;
     QTableWidget* m_table = nullptr;

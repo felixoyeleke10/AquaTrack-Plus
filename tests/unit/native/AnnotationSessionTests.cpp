@@ -61,6 +61,14 @@ int main() {
               "reject two tracks at once");
   requireTest(many.undo() && many.observations().size() == 3, "one undo restores both");
 
+  // A frame marked complete: every box on it confirmed, other frames untouched.
+  aquatrack::domain::AnnotationSession frames(
+      {observation("f1", 4, 1), observation("f2", 4, 2), observation("f3", 5, 1)});
+  requireTest(frames.verifyFrame("video-1", 4) && frames.observations()[0].humanVerified &&
+                  frames.observations()[1].humanVerified && !frames.observations()[2].humanVerified,
+              "verify a whole frame");
+  requireTest(!frames.verifyFrame("video-1", 4), "nothing left to verify on it");
+
   // A reviewer draws a fish the detector missed.
   requireTest(bulk.add(observation("new", 5, 4)) && bulk.observations().back().humanVerified,
               "a drawn box is added, as verified");

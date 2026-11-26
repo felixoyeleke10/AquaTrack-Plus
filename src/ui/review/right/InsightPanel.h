@@ -116,6 +116,9 @@ private:
     // Accept or reject what is selected in `list`; from the queue, the next
     // track follows.
     void decide(QListWidget* list, bool accept);
+    // Accept / reject these tracks; the review queue moves on if its current
+    // track is among them.
+    void emitVerdict(const QList<qint64>& tracks, bool accept);
     void showListMenu(QListWidget* list, const QPoint& position);
 
     QHash<qint64, aquatrack::application::TrackQuality> m_trackQuality;
@@ -141,18 +144,12 @@ private:
     QLabel* m_evidenceTitle = nullptr;
     EvidenceStrip* m_evidenceStrip = nullptr;
     QLabel* m_evidenceFacts = nullptr;
-    QPushButton* m_accept = nullptr;
-    QPushButton* m_reject = nullptr;
     qint64 m_evidenceTrack = 0;
 
     // ---- In this frame
     QListWidget* m_observations = nullptr;
     QLabel* m_observationsEmpty = nullptr;
     QLabel* m_editHint = nullptr;
-    QPushButton* m_relabel = nullptr;
-    QPushButton* m_delete = nullptr;
-    QPushButton* m_undo = nullptr;
-    QPushButton* m_redo = nullptr;
 
     // ---- ID switches
     std::vector<aquatrack::analytics::IdSwitchCandidate> m_candidates;

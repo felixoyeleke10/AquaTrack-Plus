@@ -12,7 +12,7 @@ namespace aquatrack::ui {
 class Badge;
 }
 
-// The frameless window's title bar. The brand sits on the left, the open
+// The frameless window's title bar. The app menu sits on the left, the open
 // project is centred where a window title would be, and help, warnings and
 // the caption buttons are on the right. Page navigation lives in the
 // NavigationDock at the bottom of the window.

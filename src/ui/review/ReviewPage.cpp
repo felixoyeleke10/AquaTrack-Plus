@@ -3,6 +3,7 @@
 #include "application/AnnotationImporter.h"
 #include "application/DetectionMerge.h"
 #include "application/TrackQuality.h"
+#include "application/TrainingExport.h"
 #include "application/controllers/AnnotationController.h"
 #include "application/controllers/ReviewController.h"
 #include "data/media/FrameDecoder.h"
@@ -161,6 +162,7 @@ ReviewPage::ReviewPage(QWidget* parent)
     shortcut(QKeySequence(Qt::Key_A), [this] { acceptSelection(); });
     shortcut(QKeySequence(Qt::Key_R), [this] { rejectSelection(); });
     shortcut(QKeySequence(Qt::Key_N), [this] { stepDoubtful(1); });
+    shortcut(QKeySequence(Qt::Key_F), [this] { toggleFrameComplete(); });
     shortcut(QKeySequence(Qt::SHIFT | Qt::Key_N), [this] { stepDoubtful(-1); });
     shortcut(QKeySequence::SelectAll, [this] { selectAllInFrame(); });
     shortcut(QKeySequence(Qt::Key_V),
@@ -951,6 +953,8 @@ void ReviewPage::displayFrame(const QImage& image, QVector<aquatrack::GroundTrut
         }
     }
 
+    m_reviewPanel->sequenceView()->setFrameComplete(
+        m_repository && !m_videoId.empty() && m_repository->completeFrames(m_videoId).contains(frame));
     m_reviewPanel->showFrame(image, m_annotations, frame, total, timestampFor(frame),
                              m_controller->source().frameSizeAt(frame));
     m_reviewPanel->sequenceView()->setTrails(trailsFor(frame));
@@ -1092,6 +1096,7 @@ void ReviewPage::applyReuse()
     if (m_annotationController && m_annotationController->isDirty() && !maybeSaveAnnotations())
         return;
     std::string message;
+    (void)m_repository->clearCompleteFrames(m_videoId, message);
     if (!m_repository->replaceObservationsForVideo(m_videoId, plan.observations, message)) {
         QMessageBox::warning(this, QStringLiteral("Could not reuse the analysis"),
                              QString::fromStdString(message));
@@ -1127,7 +1132,141 @@ ReviewPage::CommandState ReviewPage::commandState() const
     state.canRedo = m_annotationController && m_annotationController->canRedo();
     state.drawTool = m_reviewPanel->sequenceView()->tool() == SequenceView::Tool::Draw;
     state.queue = m_insightPanel->queueSize();
+    state.frameComplete = m_repository && !m_videoId.empty() &&
+                          m_repository->completeFrames(m_videoId).contains(m_currentFrame);
     return state;
+}
+
+void ReviewPage::toggleFrameComplete()
+{
+    if (!m_repository || !m_annotationController || !m_annotationController->hasSession() ||
+        m_videoId.empty() || m_currentFrame < 1)
+        return;
+    const bool complete = !m_repository->completeFrames(m_videoId).contains(m_currentFrame);
+    std::string error;
+    if (!m_repository->setFrameComplete(m_videoId, m_currentFrame, complete, error)) {
+        QMessageBox::warning(this, QStringLiteral("Frame complete"), QString::fromStdString(error));
+        return;
+    }
+    // Complete means every box on it is right: confirm them (one undo step).
+    const bool verified = complete && m_annotationController->verifyFrame(m_currentFrame);
+    const int total = int(m_repository->completeFrames(m_videoId).size());
+    m_reviewPanel->activityLog()->append(
+        complete ? QStringLiteral("Frame %1 complete: %2 frames of this media ready for training")
+                       .arg(m_currentFrame)
+                       .arg(total)
+                 : QStringLiteral("Frame %1 no longer marked complete").arg(m_currentFrame),
+        complete ? LogView::Kind::Success : LogView::Kind::Info);
+    m_reviewPanel->sequenceView()->setFrameComplete(complete);
+    if (verified)
+        annotationsEdited();
+    else
+        rebuildAnalytics();  // the left rail's count
+    emit commandStateChanged();
+}
+
+void ReviewPage::exportForRetraining()
+{
+    if (!m_repository || m_storePath.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("Export for retraining"),
+                                 QStringLiteral("Open a project first."));
+        return;
+    }
+    if (!maybeSaveAnnotations())
+        return;
+    const auto plan = aquatrack::application::planTrainingExport(m_projectMedia, *m_repository);
+    if (plan.frames == 0) {
+        QMessageBox::information(
+            this, QStringLiteral("Export for retraining"),
+            QStringLiteral("No frames are marked complete yet.\n\nIn Review, check a frame - every fish "
+                           "in it boxed, missed ones drawn, wrong ones rejected - then press F. Only "
+                           "complete frames are exported: a fish left unboxed would teach the detector "
+                           "that fish are background."));
+        return;
+    }
+    const QString start = m_exportsFolder.isEmpty() ? QDir::homePath() : m_exportsFolder;
+    const QString parent = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("Where to put the training set"), start);
+    if (parent.isEmpty())
+        return;
+    const QString folder = QDir(parent).filePath(
+        QStringLiteral("training_%1").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmm"))));
+    const QLocale locale = QLocale::system();
+    if (QMessageBox::question(
+            this, QStringLiteral("Export for retraining"),
+            QStringLiteral("Export %1 complete frames (%2 boxes) from %3 media items to\n%4?\n\nWhole "
+                           "media items go to training or to validation, never both.")
+                .arg(locale.toString(plan.frames), locale.toString(plan.boxes),
+                     locale.toString(plan.mediaItems), QDir::toNativeSeparators(folder))) !=
+        QMessageBox::Yes)
+        return;
+
+    // Off the UI thread (video frames are decoded one by one), reading the
+    // store afresh so the open copy is never touched from that thread.
+    QPointer<ReviewPage> guard(this);
+    const QStringList media = m_projectMedia;
+    const QString store = m_storePath;
+    emit activityChanged(QStringLiteral("Exporting training frames…"), 0);
+    m_reusePool.start([guard, media, store, folder] {
+        aquatrack::data::JsonObservationRepository repository(store);
+        std::string openError;
+        aquatrack::application::TrainingExportResult result;
+        QString error;
+        bool ok = repository.open(openError);
+        if (!ok) {
+            error = QString::fromStdString(openError);
+        } else {
+            ok = aquatrack::application::exportTrainingSet(
+                media, repository, folder, 0.15,
+                [guard](int done, int total) {
+                    if (guard && (done % 5 == 0 || done == total))
+                        QMetaObject::invokeMethod(
+                            guard.data(),
+                            [guard, done, total] {
+                                if (guard)
+                                    emit guard->activityChanged(
+                                        QStringLiteral("Exporting training frames · %1 of %2")
+                                            .arg(done)
+                                            .arg(total),
+                                        total > 0 ? done * 100 / total : -1);
+                            },
+                            Qt::QueuedConnection);
+                    return bool(guard);
+                },
+                result, &error);
+        }
+        if (!guard)
+            return;
+        QMetaObject::invokeMethod(
+            guard.data(),
+            [guard, ok, result, error, folder] {
+                if (!guard)
+                    return;
+                emit guard->activityChanged(QString());
+                if (!ok) {
+                    QMessageBox::warning(guard.data(), QStringLiteral("Export for retraining"), error);
+                    return;
+                }
+                const QLocale locale = QLocale::system();
+                QString text = QStringLiteral("Exported %1 frames (%2 boxes) from %3 media items: %4 for "
+                                              "training, %5 for validation (%6).\n\n%7")
+                                   .arg(locale.toString(result.frames), locale.toString(result.boxes),
+                                        locale.toString(result.mediaItems), locale.toString(result.trainFrames),
+                                        locale.toString(result.valFrames),
+                                        result.validationItems.join(QStringLiteral(", ")),
+                                        QDir::toNativeSeparators(folder));
+                if (!result.skipped.isEmpty())
+                    text += QStringLiteral("\n\n%1 frames could not be read and were skipped.")
+                                .arg(result.skipped.size());
+                text += QStringLiteral("\n\nTo train on it with the other datasets, add it as a source "
+                                       "in tools/build_mixed_dataset.py (weighted up: it is your footage).");
+                guard->m_reviewPanel->activityLog()->append(
+                    QStringLiteral("Exported %1 training frames to %2").arg(result.frames).arg(folder),
+                    LogView::Kind::Success);
+                QMessageBox::information(guard.data(), QStringLiteral("Export for retraining"), text);
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void ReviewPage::setDrawTool(bool draw)
@@ -1576,6 +1715,9 @@ void ReviewPage::rebuildAnalytics()
     m_surveyPanel->setSpecies(species);
     SurveyPanel::Totals totals;
     totals.annotations = int(summary.totalObservations);
+    totals.completeFrames = m_repository && !m_videoId.empty()
+                                ? int(m_repository->completeFrames(m_videoId).size())
+                                : 0;
     totals.verified = int(std::count_if(all.cbegin(), all.cend(),
                                         [](const auto& observation) { return observation.humanVerified; }));
     totals.tracks = int(summary.uniqueLocalTracks);
@@ -1679,6 +1821,9 @@ bool ReviewPage::replaceObservations(const media::MediaSource& media,
                              QString::fromStdString(message));
         return false;
     }
+    // New boxes: frames checked against the old ones are no longer known to
+    // be complete.
+    (void)m_repository->clearCompleteFrames(videoId, message);
     if (videoId == m_reuseVideoId) {  // it has its own analysis now
         m_reuseOffer.reset();
         m_reviewPanel->setReuseOffer(QString());

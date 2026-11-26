@@ -1,6 +1,9 @@
 #include "ui/navigation/CommandBar.h"
 
+#include "ui/common/HoverHint.h"
+
 #include <QAction>
+#include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLayoutItem>
@@ -10,10 +13,11 @@ CommandBar::CommandBar(QWidget* parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("commandBar"));
     setAttribute(Qt::WA_StyledBackground);
-    setFixedHeight(40);
+    setFixedHeight(46);
     m_row = new QHBoxLayout(this);
-    m_row->setContentsMargins(14, 0, 14, 0);
-    m_row->setSpacing(2);
+    // The left edge lines up with the pages' content.
+    m_row->setContentsMargins(20, 0, 20, 0);
+    m_row->setSpacing(4);
     m_row->addStretch(1);
 }
 
@@ -30,24 +34,34 @@ void CommandBar::setActions(const QList<QAction*>& actions)
             if (!previousWasSeparator) {
                 auto* line = new QFrame(this);
                 line->setProperty("role", "commandSeparator");
-                line->setFixedHeight(22);
+                line->setFixedHeight(24);
                 m_row->addWidget(line, 0, Qt::AlignVCenter);
             }
             previousWasSeparator = true;
             continue;
         }
+        // Icons only; the name and key appear the moment the pointer is over
+        // one (the hover hint, not the slow system tooltip).
         auto* button = new QToolButton(this);
         button->setProperty("role", "command");
         button->setDefaultAction(action);
-        button->setIconSize(QSize(18, 18));
+        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        button->setIconSize(QSize(22, 22));
+        button->setFixedSize(38, 34);
         button->setAutoRaise(true);
-        button->setToolButtonStyle(action->property("labelled").toBool()
-                                       ? Qt::ToolButtonTextBesideIcon
-                                       : Qt::ToolButtonIconOnly);
         button->setCursor(Qt::PointingHandCursor);
+        button->installEventFilter(this);  // no system tooltip on top of the hint
+        aquatrack::ui::attachHoverHint(button, action->toolTip(), aquatrack::ui::HintPlacement::Below);
         m_row->addWidget(button, 0, Qt::AlignVCenter);
         previousWasSeparator = false;
     }
     m_row->addStretch(1);
     setVisible(!actions.isEmpty());
+}
+
+bool CommandBar::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::ToolTip)
+        return true;  // the hover hint already names the button
+    return QWidget::eventFilter(watched, event);
 }

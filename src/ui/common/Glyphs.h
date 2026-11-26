@@ -100,6 +100,7 @@ void paintGlyph(QPainter& painter, Glyph glyph, const QRectF& box, const QColor&
                                   GlyphStyle style = GlyphStyle::Regular);
 
 // Builds a two-state icon so buttons dim when inactive and light up on hover.
-[[nodiscard]] QIcon glyphIcon(Glyph glyph, int size, const QColor& normal, const QColor& active);
+[[nodiscard]] QIcon glyphIcon(Glyph glyph, int size, const QColor& normal, const QColor& active,
+                              GlyphStyle style = GlyphStyle::Regular);
 
 }  // namespace aquatrack::ui

@@ -39,7 +39,6 @@ private:
 
     QLabel* m_source = nullptr;
     QLabel* m_status = nullptr;
-    QPushButton* m_export = nullptr;
 
     aquatrack::ui::MetricTile* m_totalObservations = nullptr;
     aquatrack::ui::MetricTile* m_uniqueTracks = nullptr;

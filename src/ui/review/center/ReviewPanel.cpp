@@ -592,17 +592,8 @@ QWidget* ReviewPanel::buildHeader()
     titleColumn->addWidget(m_detail);
     row->addWidget(titles, 1);
 
-    // (The Select and Draw box tools live in the window's command bar.)
-
-    // Right: a secondary icon action, then the one primary action.
-    m_import = iconButton(Glyph::Annotations, QStringLiteral("Import annotations"), header);
-    m_import->setObjectName(QStringLiteral("importAnnotations"));
-    m_import->setToolTip(QStringLiteral(
-        "Import annotations: ground-truth tracks from a MOTChallenge gt.txt or a COCO-style "
-        "tracking JSON (for example SFISHTRACK annotations)"));
-    connect(m_import, &QPushButton::clicked, this, &ReviewPanel::importAnnotationsRequested);
-    row->addWidget(m_import, 0, Qt::AlignVCenter);
-    row->addSpacing(2);
+    // (Tools and Import annotations live in the window's command bar; the
+    // header keeps the one primary action.)
 
     // Detect & track with its detector as one split button: the action on
     // the left, which model runs it on the right.
@@ -801,7 +792,6 @@ void ReviewPanel::setCompactHeader(bool compact)
 
 void ReviewPanel::setMediaActionsEnabled(bool enabled)
 {
-    m_import->setEnabled(enabled && !m_analysisRunning);
     m_analyze->setEnabled(enabled && !m_analysisRunning);
     // One capsule: both halves enable together.
     m_detector->setEnabled(enabled && !m_analysisRunning);

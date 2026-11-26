@@ -75,15 +75,15 @@ QPixmap glyphPixmap(Glyph glyph, int size, const QColor& color, GlyphStyle style
     return pixmap;
 }
 
-QIcon glyphIcon(Glyph glyph, int size, const QColor& normal, const QColor& active)
+QIcon glyphIcon(Glyph glyph, int size, const QColor& normal, const QColor& active, GlyphStyle style)
 {
     QIcon icon;
-    icon.addPixmap(glyphPixmap(glyph, size, normal), QIcon::Normal);
-    icon.addPixmap(glyphPixmap(glyph, size, active), QIcon::Active);
-    icon.addPixmap(glyphPixmap(glyph, size, active), QIcon::Selected);
-    QColor disabled = normal;
-    disabled.setAlpha(90);
-    icon.addPixmap(glyphPixmap(glyph, size, disabled), QIcon::Disabled);
+    icon.addPixmap(glyphPixmap(glyph, size, normal, style), QIcon::Normal);
+    icon.addPixmap(glyphPixmap(glyph, size, active, style), QIcon::Active);
+    icon.addPixmap(glyphPixmap(glyph, size, active, style), QIcon::Selected);
+    // Disabled: the same icon in grey, so it reads as "not now", not as a
+    // fainter version of its colour.
+    icon.addPixmap(glyphPixmap(glyph, size, QColor(110, 118, 132, 150), style), QIcon::Disabled);
     return icon;
 }
 

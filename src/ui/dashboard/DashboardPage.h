@@ -104,13 +104,11 @@ private:
     // ---- Browser
     aquatrack::ui::dashboard::CardGrid* m_recent = nullptr;
     QWidget* m_recentEmpty = nullptr;
-    QLabel* m_browserSubtitle = nullptr;
     QPushButton* m_clearMissing = nullptr;
     QPushButton* m_backToProject = nullptr;
 
     // ---- Overview
     aquatrack::ui::Badge* m_projectState = nullptr;
-    QPushButton* m_save = nullptr;
     aquatrack::ui::dashboard::HeroBanner* m_hero = nullptr;
     QStackedWidget* m_continue = nullptr;
     aquatrack::ui::dashboard::FramePreview* m_continueFrame = nullptr;
@@ -135,7 +133,6 @@ private:
     QLabel* m_verifiedFrames = nullptr;
     aquatrack::ui::dashboard::SpeciesChart* m_species = nullptr;
     QLabel* m_speciesEmpty = nullptr;
-    QPushButton* m_export = nullptr;
     QLabel* m_mediaCount = nullptr;
     aquatrack::ui::dashboard::CardGrid* m_media = nullptr;
 

@@ -173,7 +173,12 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     summaryBody->addWidget(
         figureRow(Glyph::Annotations, QStringLiteral("Detections"), m_annotationCount, summaryCard));
     summaryBody->addWidget(
-        figureRow(Glyph::Annotations, QStringLiteral("Verified"), m_verifiedCount, summaryCard));
+        figureRow(Glyph::Accept, QStringLiteral("Verified"), m_verifiedCount, summaryCard));
+    auto* complete =
+        figureRow(Glyph::FrameDone, QStringLiteral("Complete frames"), m_completeCount, summaryCard);
+    complete->setToolTip(QStringLiteral("Frames marked complete with F: every fish boxed and "
+                                        "checked, ready to export for retraining"));
+    summaryBody->addWidget(complete);
     summaryBody->addWidget(figureRow(Glyph::Tracks, QStringLiteral("Tracks"), m_trackCount, summaryCard));
     summaryBody->addWidget(
         figureRow(Glyph::Inspect, QStringLiteral("Most in one frame"), m_peakCount, summaryCard));
@@ -312,6 +317,8 @@ void SurveyPanel::setTotals(const Totals& totals)
     figure(m_annotationCount, totals.annotations);
     // "0" rather than a dash once there are boxes: none reviewed is a fact.
     m_verifiedCount->setText(totals.annotations > 0 ? locale.toString(totals.verified)
+                                                    : QStringLiteral("—"));
+    m_completeCount->setText(totals.annotations > 0 ? locale.toString(totals.completeFrames)
                                                     : QStringLiteral("—"));
     figure(m_trackCount, totals.tracks);
     figure(m_peakCount, totals.peakInFrame);

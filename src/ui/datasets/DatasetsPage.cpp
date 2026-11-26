@@ -220,23 +220,13 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     // Datasets live beside the models trained on them.
     titles->addWidget(segmentedSwitch({QStringLiteral("Models"), QStringLiteral("Training data")}, 1,
                                       this, [this](int) { emit modelsRequested(); }));
-    titles->addSpacing(8);
-    titles->addWidget(typedLabel(QStringLiteral("Training data"), "display", this));
+    titles->addSpacing(6);
     m_rootLabel = typedLabel(QStringLiteral("No catalog scanned"), "dim", this);
     titles->addWidget(m_rootLabel);
     head->addLayout(titles);
     head->addStretch();
 
-    m_refresh = textButton(QStringLiteral("Refresh"), this);
-    m_refresh->setIcon(glyphIcon(Glyph::Refresh, 15, palette::TextSecondary, palette::TextPrimary));
-    m_refresh->setEnabled(false);
-    connect(m_refresh, &QPushButton::clicked, this, &DatasetsPage::refreshRequested);
-    head->addWidget(m_refresh, 0, Qt::AlignBottom);
-
-    auto* scan = textButton(QStringLiteral("Scan datasets"), this, "primary");
-    scan->setIcon(glyphIcon(Glyph::Datasets, 15, Qt::white, Qt::white));
-    connect(scan, &QPushButton::clicked, this, &DatasetsPage::scanRequested);
-    head->addWidget(scan, 0, Qt::AlignBottom);
+    // (Scan and Refresh are the command bar's.)
     page->addLayout(head);
 
     // ---- Filters -------------------------------------------------------
@@ -723,7 +713,6 @@ void DatasetsPage::setCatalog(const QString& root, const data::CatalogScanResult
     m_visible.clear();
     m_datasets = result.datasets;
     m_rootLabel->setText(root.isEmpty() ? QStringLiteral("No catalog scanned") : root);
-    m_refresh->setEnabled(!root.isEmpty());
 
     m_warningList->clear();
     const QString prefix = QDir::fromNativeSeparators(root) + QLatin1Char('/');

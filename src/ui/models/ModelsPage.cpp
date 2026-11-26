@@ -129,38 +129,13 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
     titles->setSpacing(1);
     titles->addWidget(segmentedSwitch({QStringLiteral("Models"), QStringLiteral("Training data")}, 0,
                                       this, [this](int) { emit datasetsRequested(); }));
-    titles->addSpacing(8);
-    titles->addWidget(typedLabel(QStringLiteral("Models"), "display", this));
+    titles->addSpacing(6);
     m_rootLabel = typedLabel(QStringLiteral("No registry open"), "dim", this);
     titles->addWidget(m_rootLabel);
     head->addLayout(titles);
     head->addStretch();
 
-    m_refresh = textButton(QStringLiteral("Refresh"), this);
-    m_refresh->setIcon(glyphIcon(Glyph::Refresh, 15, palette::TextSecondary, palette::TextPrimary));
-    m_refresh->setEnabled(false);
-    connect(m_refresh, &QPushButton::clicked, this, &ModelsPage::refreshRequested);
-    head->addWidget(m_refresh, 0, Qt::AlignBottom);
-
-    auto* scan = textButton(QStringLiteral("Open registry..."), this);
-    scan->setIcon(glyphIcon(Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary));
-    scan->setToolTip(QStringLiteral("Browse a folder of model.json manifests elsewhere"));
-    connect(scan, &QPushButton::clicked, this, &ModelsPage::scanRequested);
-    head->addWidget(scan, 0, Qt::AlignBottom);
-
-    // The usual way in: import trained weights, which writes the manifest.
-    auto* import = textButton(QStringLiteral("Import models"), this, "primary");
-    import->setObjectName(QStringLiteral("importModelsMenu"));
-    import->setIcon(glyphIcon(Glyph::Export, 15, Qt::white, Qt::white));
-    auto* importMenu = new QMenu(import);
-    importMenu->addAction(QStringLiteral("From training runs..."), this,
-                          &ModelsPage::importRunsRequested);
-    importMenu->addAction(QStringLiteral("Weights file (.pt, .onnx)..."), this,
-                          &ModelsPage::importWeightsRequested);
-    connect(import, &QPushButton::clicked, this, [import, importMenu] {
-        importMenu->exec(import->mapToGlobal(QPoint(0, import->height() + 4)));
-    });
-    head->addWidget(import, 0, Qt::AlignBottom);
+    // (Import, Open registry and Refresh are the command bar's.)
     page->addLayout(head);
 
     // ---- Filters -------------------------------------------------------
@@ -344,7 +319,6 @@ void ModelsPage::setRegistry(const QString& root, const QVector<aquatrack::data:
     m_visible.clear();
     m_entries = entries;
     m_rootLabel->setText(root.isEmpty() ? QStringLiteral("No registry open") : root);
-    m_refresh->setEnabled(!root.isEmpty());
 
     m_warningList->clear();
     const QString prefix = QDir::fromNativeSeparators(root) + QLatin1Char('/');
