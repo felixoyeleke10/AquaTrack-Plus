@@ -160,13 +160,14 @@ def _publish_image(source: Path, destination: Path, method: str) -> str:
 
 
 # "fill ratio" = the annotation's real segmentation-mask pixel area divided by
-# its bounding-box rectangle area. Verified against the real dataset: most
-# boxes fill 40-75% of their rectangle, but some are genuinely sloppy --
-# e.g. video_019 frame 84 track 75 fills only 23%, a wide loose rectangle
-# spanning a fish plus a large stretch of empty rock, visually confirmed
-# against the rendered frame. Below MIN_FILL_RATIO is dropped as training
-# noise: a detector trained on boxes like that learns to draw overly
-# generous, imprecise ones.
+# its bounding-box rectangle area. Most boxes fill 40-75% of their rectangle;
+# a few are loose (video_019 frame 84 track 75 fills 23%). Dropping low-fill
+# boxes is off by default: the fish stays in the image without its label,
+# so training treats it as background and teaches the detector to ignore
+# real fish. Low fill is mostly geometry, not sloppiness - a fish swimming
+# diagonally or with its fins spread fills little of its box - and the
+# filter at 0.3 removed 3-4 of the ~22 labelled fish per frame in video_019
+# (19,814 boxes over the dataset).
 _LOW_FILL_RATIO = "low_fill_ratio"
 
 
@@ -226,6 +227,7 @@ def _prepare_split(
     method: str,
     name_to_index: dict[str, int],
     min_fill_ratio: float,
+    frame_stride: int = 1,
 ) -> dict:
     image_output = output_root / "images" / split
     label_output = output_root / "labels" / split
@@ -249,6 +251,8 @@ def _prepare_split(
             by_image[annotation.image_id].append(annotation)
         stats["videos"] += 1
         for image in video.images:
+            if image.frame_id % frame_stride:
+                continue
             # image.file_name ("000295.png") matches the Masks/ naming, not
             # necessarily the actual Frames/ file for this video -- resolved
             # against both real naming conventions, not trusted from the JSON.
@@ -294,7 +298,9 @@ def prepare_dataset(
     validation_fraction: float = 0.2,
     seed: int = 42,
     method: str = "hardlink",
-    min_fill_ratio: float = 0.3,
+    min_fill_ratio: float = 0.0,
+    test_fraction: float = 0.0,
+    frame_stride: int = 1,
 ) -> dict:
     """Converts SFISHTRACK's per-video COCO-style annotations into a flat
     YOLO-format dataset (images/{train,val}, labels/{train,val}, dataset.yaml),
@@ -312,18 +318,25 @@ def prepare_dataset(
     is consistently left unboxed. Without the merge, only 1 of 54 videos
     contributes any "fish"-class ground truth at all.
 
-    `min_fill_ratio` drops annotations whose real segmentation-mask area is a
-    small fraction of their bounding-box rectangle -- a real, present data
-    quality issue verified by inspection (e.g. video_019 frame 84 track 75:
-    a wide loose box spanning a fish plus a large stretch of empty rock,
-    filling only 23% of its own rectangle vs 40-75% for well-fitted boxes in
-    the same frame). Set to 0.0 to disable and keep every box as-is.
+    `min_fill_ratio` drops annotations whose segmentation-mask area is less
+    than that fraction of their bounding box. Off (0.0) by default: see
+    _LOW_FILL_RATIO for why dropping them hurts the detector.
 
-    SFISHTRACK ships no held-out test split (unlike BrackishMOT) -- the
-    output's "test" split is always empty rather than inventing one.
+    SFISHTRACK ships no test split. `test_fraction` holds out that share of
+    whole videos (as validation does) for a final, unbiased score; the
+    validation videos also pick the best checkpoint, so their score is
+    optimistic. 0.0 leaves "test" empty.
+
+    `frame_stride` keeps every Nth frame. Neighbouring frames are nearly
+    identical, so a stride of 3-5 loses little and trains several times
+    faster per epoch.
     """
     if not 0.0 < validation_fraction < 1.0:
         raise ValueError("validation_fraction must be between 0 and 1")
+    if not 0.0 <= test_fraction < 1.0 or validation_fraction + test_fraction >= 1.0:
+        raise ValueError("test_fraction must be in [0, 1) and leave videos for training")
+    if frame_stride < 1:
+        raise ValueError("frame_stride must be at least 1")
     source = Path(source).resolve()
     output = Path(output).resolve()
     if output.exists() and any(output.iterdir()):
@@ -356,6 +369,7 @@ def prepare_dataset(
 
     training_videos: list[SfishtrackVideo] = []
     validation_videos: list[SfishtrackVideo] = []
+    test_videos: list[SfishtrackVideo] = []
     for group_videos in groups.values():
         shuffled = list(group_videos)
         rng.shuffle(shuffled)
@@ -366,23 +380,32 @@ def prepare_dataset(
             continue
         validation_count = max(1, round(len(shuffled) * validation_fraction))
         validation_videos.extend(shuffled[:validation_count])
-        training_videos.extend(shuffled[validation_count:])
+        rest = shuffled[validation_count:]
+        # A test video only where at least one is left to train on.
+        test_count = round(len(shuffled) * test_fraction) if test_fraction > 0 else 0
+        test_count = max(0, min(max(test_count, 1 if test_fraction > 0 else 0), len(rest) - 1))
+        test_videos.extend(rest[:test_count])
+        training_videos.extend(rest[test_count:])
     training_videos.sort(key=lambda v: v.name)
     validation_videos.sort(key=lambda v: v.name)
+    test_videos.sort(key=lambda v: v.name)
 
     report = {
         "source": str(source),
         "output": str(output),
         "seed": seed,
         "validation_fraction": validation_fraction,
+        "test_fraction": test_fraction,
+        "min_fill_ratio": min_fill_ratio,
+        "frame_stride": frame_stride,
         "class_names": output_names,
         "splits": {},
     }
     for split, split_videos in (
-        ("train", training_videos), ("val", validation_videos), ("test", []),
+        ("train", training_videos), ("val", validation_videos), ("test", test_videos),
     ):
         report["splits"][split] = _prepare_split(
-            split_videos, split, output, method, name_to_index, min_fill_ratio,
+            split_videos, split, output, method, name_to_index, min_fill_ratio, frame_stride,
         )
         report["splits"][split]["video_names"] = [video.name for video in split_videos]
 
