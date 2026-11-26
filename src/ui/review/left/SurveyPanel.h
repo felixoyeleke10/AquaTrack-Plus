@@ -42,7 +42,8 @@ public:
 
     // What the left rail's summary shows.
     struct Totals {
-        int annotations = 0;
+        int annotations = 0;  // boxes, model and reviewed alike
+        int verified = 0;     // boxes a reviewer confirmed
         int tracks = 0;
         int peakInFrame = 0;
         int species = 0;
@@ -91,6 +92,7 @@ private:
     QVector<QPair<int, int>> m_rowsByFrame;
     int m_highlightedRow = -1;
     QLabel* m_annotationCount = nullptr;
+    QLabel* m_verifiedCount = nullptr;
     QLabel* m_trackCount = nullptr;
     QLabel* m_peakCount = nullptr;
     QLabel* m_speciesCount = nullptr;

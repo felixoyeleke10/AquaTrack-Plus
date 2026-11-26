@@ -110,7 +110,9 @@ bool JsonObservationRepository::open(std::string &error) {
     m_detectors[it.key().toStdString()] = {
         object.value("modelId").toString().toStdString(),
         object.value("modelName").toString().toStdString(),
-        object.value("atMs").toInteger()};
+        object.value("atMs").toInteger(),
+        object.value("tracker").toString().toStdString(),
+        object.value("confidence").toDouble(0.0)};
   }
   return true;
 }
@@ -250,11 +252,16 @@ bool JsonObservationRepository::persist(std::string &error) const {
   for (const auto &id : m_videos)
     videos.append(QString::fromStdString(id));
   QJsonObject detectors;
-  for (const auto &[id, run] : m_detectors)
-    detectors.insert(QString::fromStdString(id),
-                     QJsonObject{{"modelId", QString::fromStdString(run.modelId)},
-                                 {"modelName", QString::fromStdString(run.modelName)},
-                                 {"atMs", run.atMs}});
+  for (const auto &[id, run] : m_detectors) {
+    QJsonObject entry{{"modelId", QString::fromStdString(run.modelId)},
+                      {"modelName", QString::fromStdString(run.modelName)},
+                      {"atMs", run.atMs}};
+    if (!run.tracker.empty())
+      entry.insert("tracker", QString::fromStdString(run.tracker));
+    if (run.confidence > 0.0)
+      entry.insert("confidence", run.confidence);
+    detectors.insert(QString::fromStdString(id), entry);
+  }
   QJsonObject root{{"version", 1},
                    {"surveys", surveys},
                    {"videos", videos},

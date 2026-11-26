@@ -15,6 +15,12 @@ struct DetectorRun {
   std::string modelId;
   std::string modelName;
   qint64 atMs = 0;  // ms since the epoch
+  // How the run was made: the tracker ("botsort", "bytetrack", "iou") and
+  // the detection threshold. Trackers keep boxes scoring below the
+  // threshold when they continue a track, so this tells those apart from
+  // detections. Empty / 0 for runs recorded before they were stored.
+  std::string tracker;
+  double confidence = 0.0;
 };
 
 class JsonObservationRepository final : public domain::IObservationRepository {

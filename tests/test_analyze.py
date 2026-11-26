@@ -144,3 +144,10 @@ def test_media_knows_its_frame_rate(tmp_path):
     (sequence / "seqinfo.ini").write_text(
         "[Sequence]\nname=seq\nimDir=img1\nframeRate=15\nseqLength=0\nimExt=.jpg\n", encoding="utf-8")
     assert analyze.open_media(sequence).frame_rate == 15.0
+
+
+def test_tracks_are_renumbered_in_order_of_appearance():
+    rows = [[1, 9123, 0, 0.9, 0, 0, 1, 1], [1, 40, 0, 0.9, 0, 0, 1, 1],
+            [2, 9123, 0, 0.9, 0, 0, 1, 1], [3, 7, 0, 0.9, 0, 0, 1, 1]]
+    analyze.renumber_tracks(rows)
+    assert [row[1] for row in rows] == [1, 2, 1, 3]

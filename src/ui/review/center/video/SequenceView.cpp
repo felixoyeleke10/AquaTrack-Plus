@@ -165,7 +165,12 @@ void SequenceView::paintEvent(QPaintEvent* event)
 
         if (m_overlays.showDetections) {
             painter.setBrush(Qt::NoBrush);
-            painter.setPen(QPen(colour, 1.5));
+            // A box the tracker kept below the detection threshold is its
+            // guess at where the fish went: dashed, so it reads as weaker.
+            QPen outline(colour, 1.5);
+            if (annotation.keptByTracker)
+                outline.setDashPattern({3, 3});
+            painter.setPen(outline);
             painter.drawRoundedRect(box, 2.5, 2.5);
             // Corner ticks read as a targeting reticle at small box sizes.
             const qreal tick = std::min<qreal>(6.0, std::min(box.width(), box.height()) / 3.0);

@@ -2,6 +2,7 @@
 
 #include "analytics/SurveyAnalytics.h"
 #include "application/AnalysisRunner.h"
+#include "application/TrackQuality.h"
 #include "data/BrackishMotSequence.h"
 #include "data/media/MediaSource.h"
 #include "domain/ScientificTypes.h"
@@ -28,6 +29,7 @@ class ReviewController;
 }
 namespace aquatrack::data {
 class JsonObservationRepository;
+struct DetectorRun;
 }
 
 class ReviewPage final : public QWidget {
@@ -127,6 +129,11 @@ private:
     void refreshFrameDetail();
     void refreshHistoryState();
     void refreshHeader();
+    // The run behind the media on screen (model, tracker, threshold); empty
+    // when none was recorded.
+    [[nodiscard]] aquatrack::data::DetectorRun detectionRun() const;
+    // Every box of the fish shown in the evidence card, to the right rail.
+    void sendTrackEvidence();
     void buildFilmstrip();
     void updateSequenceNavigator();
     void rebuildFrameIndex();
@@ -155,6 +162,10 @@ private:
     aquatrack::media::MediaSource m_analysisMedia;
     QString m_analysisModelId;
     QString m_analysisModelName;
+    QString m_analysisTracker;
+    double m_analysisConfidence = 0.0;
+    QHash<qint64, aquatrack::application::TrackQuality> m_trackQuality;
+    qint64 m_evidenceTrack = 0;  // the fish in the evidence card
 
     SurveyPanel* m_surveyPanel = nullptr;
     ReviewPanel* m_reviewPanel = nullptr;

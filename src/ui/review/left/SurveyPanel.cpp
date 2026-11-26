@@ -171,7 +171,9 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     summaryBody->setContentsMargins(20, 0, 8, 10);
     summaryBody->setSpacing(0);
     summaryBody->addWidget(
-        figureRow(Glyph::Annotations, QStringLiteral("Annotations"), m_annotationCount, summaryCard));
+        figureRow(Glyph::Annotations, QStringLiteral("Detections"), m_annotationCount, summaryCard));
+    summaryBody->addWidget(
+        figureRow(Glyph::Annotations, QStringLiteral("Verified"), m_verifiedCount, summaryCard));
     summaryBody->addWidget(figureRow(Glyph::Tracks, QStringLiteral("Tracks"), m_trackCount, summaryCard));
     summaryBody->addWidget(
         figureRow(Glyph::Inspect, QStringLiteral("Most in one frame"), m_peakCount, summaryCard));
@@ -308,6 +310,9 @@ void SurveyPanel::setTotals(const Totals& totals)
         label->setText(value > 0 ? locale.toString(value) : QStringLiteral("—"));
     };
     figure(m_annotationCount, totals.annotations);
+    // "0" rather than a dash once there are boxes: none reviewed is a fact.
+    m_verifiedCount->setText(totals.annotations > 0 ? locale.toString(totals.verified)
+                                                    : QStringLiteral("—"));
     figure(m_trackCount, totals.tracks);
     figure(m_peakCount, totals.peakInFrame);
     figure(m_eventCount, totals.events);

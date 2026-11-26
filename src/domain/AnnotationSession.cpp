@@ -75,6 +75,29 @@ bool AnnotationSession::mergeTracks(const VideoId &videoId, LocalTrackId source,
     }
   return true;
 }
+bool AnnotationSession::verifyTrack(const VideoId &videoId, LocalTrackId track) {
+  const auto pending = [&](const auto &value) {
+    return value.videoId == videoId && value.localTrackId == track &&
+           !value.humanVerified;
+  };
+  if (std::none_of(m_observations.cbegin(), m_observations.cend(), pending))
+    return false;
+  checkpoint();
+  for (auto &value : m_observations)
+    if (pending(value))
+      value.humanVerified = true;
+  return true;
+}
+bool AnnotationSession::eraseTrack(const VideoId &videoId, LocalTrackId track) {
+  const auto inTrack = [&](const auto &value) {
+    return value.videoId == videoId && value.localTrackId == track;
+  };
+  if (std::none_of(m_observations.cbegin(), m_observations.cend(), inTrack))
+    return false;
+  checkpoint();
+  std::erase_if(m_observations, inTrack);
+  return true;
+}
 bool AnnotationSession::splitTrack(const VideoId &videoId, LocalTrackId source,
                                    LocalTrackId replacement,
                                    std::int64_t fromFrame) {

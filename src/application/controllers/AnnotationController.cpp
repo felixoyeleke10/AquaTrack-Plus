@@ -46,6 +46,18 @@ bool AnnotationController::mergeTracks(domain::LocalTrackId source,
   changed();
   return true;
 }
+bool AnnotationController::verifyTrack(domain::LocalTrackId track) {
+  if (!m_session || !m_session->verifyTrack(m_videoId, track))
+    return false;
+  changed();
+  return true;
+}
+bool AnnotationController::eraseTrack(domain::LocalTrackId track) {
+  if (!m_session || !m_session->eraseTrack(m_videoId, track))
+    return false;
+  changed();
+  return true;
+}
 bool AnnotationController::undo() {
   if (!m_session || !m_session->undo())
     return false;

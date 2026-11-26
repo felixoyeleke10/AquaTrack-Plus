@@ -1,8 +1,10 @@
 #pragma once
 
 #include "analytics/SurveyAnalytics.h"
+#include "application/TrackQuality.h"
 #include "domain/ScientificTypes.h"
 
+#include <QHash>
 #include <QFrame>
 #include <QVector>
 
@@ -33,11 +35,34 @@ public:
     // Figures under the confidence chart; `observations` 0 shows none.
     void setQuality(double meanConfidence, double lowConfidenceShare, double verifiedShare,
                     int observations);
+    // Per-track reliability, and the run's detection threshold (0 unknown):
+    // the In frame list shows each fish's track verdict and marks boxes the
+    // tracker kept below the threshold. Call before setCurrentObservations.
+    void setTrackQuality(QHash<qint64, aquatrack::application::TrackQuality> tracks, double threshold);
     void setCurrentObservations(const std::vector<aquatrack::domain::Observation>& observations);
     void setEditingEnabled(bool enabled);
     void setHistoryState(bool canUndo, bool canRedo, bool dirty);
 
+    // ---- Evidence for one fish (shown under the tabs)
+    struct EvidencePoint {
+        qint64 frame = 0;
+        float confidence = 0.0F;
+        bool verified = false;
+    };
+    // Every box of `track`, in frame order; an empty list hides the card.
+    void setTrackEvidence(qint64 track, QVector<EvidencePoint> points);
+    void setCurrentFrame(qint64 frame);  // marked on the evidence strip
+    // Select this track in the In frame list when it next fills.
+    void focusTrack(qint64 track) { m_focusTrack = track; }
+
 signals:
+    // The reviewer picked a fish (In frame list or review queue): show its evidence.
+    void trackSelected(qint64 track);
+    // Go to the frame where this track is best seen.
+    void trackRequested(qint64 track);
+    // A verdict on a whole track: verify all its boxes, or delete them.
+    void acceptTrackRequested(qint64 track);
+    void rejectTrackRequested(qint64 track);
     void relabelRequested(QString observationId);
     void deleteRequested(QString observationId);
     void undoRequested();
@@ -47,17 +72,46 @@ signals:
     // A moment in the sequence, as a timestamp in milliseconds.
     void frameRequested(int timestampMs);
 
+protected:
+    // A / R / Delete on the In frame list or the review queue.
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
+    class EvidenceStrip;
+
     QWidget* buildFramePage();
+    QWidget* buildQueuePage();
     QWidget* buildSwitchPage();
     QWidget* buildConfidencePage();
+    QWidget* buildEvidenceCard();
+    void rebuildQueue();
     void showSwitch(int index);
     [[nodiscard]] QString selectedObservationId() const;
+    [[nodiscard]] qint64 selectedTrack() const;
 
+    QHash<qint64, aquatrack::application::TrackQuality> m_trackQuality;
+    double m_threshold = 0.0;
     aquatrack::ui::InspectorTabs* m_tabs = nullptr;
     int m_framePage = -1;
+    int m_queuePage = -1;
     int m_switchPage = -1;
     int m_confidencePage = -1;
+    qint64 m_focusTrack = 0;
+
+    // ---- Review queue: unverified tracks, most doubtful first
+    QListWidget* m_queue = nullptr;
+    QLabel* m_queueEmpty = nullptr;
+    bool m_advanceQueue = false;  // after a verdict, go on to the next track
+    int m_queueRow = 0;
+
+    // ---- Evidence for the selected fish
+    QWidget* m_evidence = nullptr;
+    QLabel* m_evidenceTitle = nullptr;
+    EvidenceStrip* m_evidenceStrip = nullptr;
+    QLabel* m_evidenceFacts = nullptr;
+    QPushButton* m_accept = nullptr;
+    QPushButton* m_reject = nullptr;
+    qint64 m_evidenceTrack = 0;
 
     // ---- In this frame
     QListWidget* m_observations = nullptr;

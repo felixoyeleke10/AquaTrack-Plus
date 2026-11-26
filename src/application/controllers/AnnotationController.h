@@ -24,6 +24,10 @@ public:
   [[nodiscard]] bool mergeTracks(domain::LocalTrackId source,
                                  domain::LocalTrackId target,
                                  std::int64_t fromFrame = 0);
+  // Accept (verify every box of) or reject (delete) a whole track in the
+  // open video; both undoable.
+  [[nodiscard]] bool verifyTrack(domain::LocalTrackId track);
+  [[nodiscard]] bool eraseTrack(domain::LocalTrackId track);
   [[nodiscard]] bool hasSession() const { return m_session != nullptr; }
   [[nodiscard]] const domain::VideoId &videoId() const { return m_videoId; }
   [[nodiscard]] bool undo();

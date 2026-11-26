@@ -18,6 +18,10 @@ public:
   [[nodiscard]] bool erase(const ObservationId &id);
   [[nodiscard]] bool mergeTracks(const VideoId &videoId, LocalTrackId source,
                                  LocalTrackId target, std::int64_t fromFrame);
+  // A reviewer's verdict on a whole track: accept marks every box verified
+  // (false when there is nothing left to verify); reject deletes them all.
+  [[nodiscard]] bool verifyTrack(const VideoId &videoId, LocalTrackId track);
+  [[nodiscard]] bool eraseTrack(const VideoId &videoId, LocalTrackId track);
   [[nodiscard]] bool splitTrack(const VideoId &videoId, LocalTrackId source,
                                 LocalTrackId replacement,
                                 std::int64_t fromFrame);

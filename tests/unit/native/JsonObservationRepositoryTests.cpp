@@ -45,5 +45,22 @@ int main() {
   observation.confidence = 2.0F;
   requireTest(!reopened.saveObservations({&observation, 1}, error),
               "reject invalid observation");
+
+  // A detection run keeps its tracker and threshold, so the app can tell
+  // tracker-kept boxes from detections after a restart.
+  const QString runPath = temporary.filePath(QStringLiteral("runs.json"));
+  {
+    aquatrack::data::JsonObservationRepository runs(runPath);
+    requireTest(runs.open(error), "open run store");
+    requireTest(runs.setDetector("clip", aquatrack::data::DetectorRun{"rtdetr", "RT-DETR-L", 5,
+                                                                      "botsort", 0.35},
+                                 error),
+                "record a run");
+  }
+  aquatrack::data::JsonObservationRepository runsReopened(runPath);
+  requireTest(runsReopened.open(error), "reopen run store");
+  const auto run = runsReopened.detectorFor("clip");
+  requireTest(run && run->tracker == "botsort" && run->confidence == 0.35,
+              "tracker and threshold survive a reopen");
   return 0;
 }

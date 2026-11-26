@@ -2,6 +2,7 @@
 
 #include "application/AnnotationImporter.h"
 #include "application/DetectionMerge.h"
+#include "application/TrackQuality.h"
 #include "application/controllers/AnnotationController.h"
 #include "application/controllers/ReviewController.h"
 #include "data/media/FrameDecoder.h"
@@ -190,6 +191,35 @@ ReviewPage::ReviewPage(QWidget* parent)
         refreshHistoryState();
     });
     connect(m_insightPanel, &InsightPanel::mergeTracksRequested, this, &ReviewPage::mergeTracks);
+    // ---- Track review: evidence, the queue's jumps, and whole-track verdicts.
+    connect(m_insightPanel, &InsightPanel::trackSelected, this, [this](qint64 track) {
+        m_evidenceTrack = track;
+        sendTrackEvidence();
+    });
+    connect(m_insightPanel, &InsightPanel::trackRequested, this, [this](qint64 track) {
+        const auto quality = m_trackQuality.constFind(track);
+        if (quality == m_trackQuality.cend())
+            return;
+        m_insightPanel->focusTrack(track);
+        goToFrame(int(quality->bestFrame));
+    });
+    const auto verdict = [this](qint64 track, bool accept) {
+        if (!m_annotationController)
+            return;
+        const int boxes = m_trackQuality.value(track).boxes;
+        if (!(accept ? m_annotationController->verifyTrack(track)
+                     : m_annotationController->eraseTrack(track)))
+            return;
+        m_reviewPanel->activityLog()->append(
+            accept ? QStringLiteral("Accepted track %1: %2 boxes verified").arg(track).arg(boxes)
+                   : QStringLiteral("Rejected track %1: %2 boxes deleted").arg(track).arg(boxes),
+            accept ? LogView::Kind::Success : LogView::Kind::Info);
+        annotationsEdited();
+    };
+    connect(m_insightPanel, &InsightPanel::acceptTrackRequested, this,
+            [verdict](qint64 track) { verdict(track, true); });
+    connect(m_insightPanel, &InsightPanel::rejectTrackRequested, this,
+            [verdict](qint64 track) { verdict(track, false); });
     connect(m_reviewPanel, &ReviewPanel::timestampRequested, this, [this](qint64 milliseconds) {
         if (m_controller->isLoaded())
             m_controller->setFrame(frameForTimestamp(milliseconds));
@@ -279,6 +309,7 @@ void ReviewPage::closeMedia()
     m_reviewPanel->setAnalysisRunning(false);
     m_controller->close();
     m_sequenceDirectory.clear();
+    m_evidenceTrack = 0;  // track numbers belong to the media they came from
     m_videoId.clear();
     m_groundTruth.clear();
     m_annotations.clear();
@@ -389,6 +420,14 @@ bool ReviewPage::loadSequence(const QString& path)
     return m_controller->loadSequence(path);
 }
 
+aquatrack::data::DetectorRun ReviewPage::detectionRun() const
+{
+    if (m_repository && !m_videoId.empty())
+        if (const auto run = m_repository->detectorFor(m_videoId))
+            return *run;
+    return {};
+}
+
 void ReviewPage::refreshHeader()
 {
     const auto& source = m_controller->source();
@@ -449,6 +488,17 @@ void ReviewPage::refreshHeader()
             if (!run->modelId.empty() && run->modelName != run->modelId)
                 provenance +=
                     QStringLiteral("\nModel id: %1").arg(QString::fromStdString(run->modelId));
+            if (!run->tracker.empty()) {
+                const QString tracker = aquatrack::application::trackerDisplayName(
+                    QString::fromStdString(run->tracker));
+                detector += QStringLiteral(" + ") + tracker;
+                provenance += QStringLiteral("\nTracked with %1").arg(tracker);
+            }
+            if (run->confidence > 0.0)
+                provenance += QStringLiteral(
+                                  "\nDetection threshold %1. Dashed boxes scored below it and "
+                                  "were kept by the tracker to follow a fish.")
+                                  .arg(run->confidence, 0, 'f', 2);
         }
     const QString trackCount = locale.toString(int(tracks.size()));
     if (unverified > 0)
@@ -729,6 +779,7 @@ void ReviewPage::displayFrame(const QImage& image, QVector<aquatrack::GroundTrut
     if (m_annotationController && m_annotationController->hasSession()) {
         m_annotations.clear();
         const auto& all = m_annotationController->observations();
+        const double threshold = detectionRun().confidence;
         for (const int index : m_frameIndex.value(frame)) {
             const auto& observation = all[std::size_t(index)];
             aquatrack::GroundTruth annotation;
@@ -739,6 +790,8 @@ void ReviewPage::displayFrame(const QImage& image, QVector<aquatrack::GroundTrut
             annotation.confidence = observation.confidence;
             annotation.classId = classIdForName(QString::fromStdString(observation.className));
             annotation.visibility = 1.0F;
+            annotation.keptByTracker = threshold > 0.0 && !observation.humanVerified &&
+                                       double(observation.confidence) < threshold;
             m_annotations.push_back(annotation);
         }
     }
@@ -767,7 +820,21 @@ void ReviewPage::refreshFrameDetail()
         }
     }
     m_insightPanel->setCurrentObservations(m_currentObservations);
+    m_insightPanel->setCurrentFrame(m_currentFrame);
     refreshHistoryState();
+}
+
+void ReviewPage::sendTrackEvidence()
+{
+    QVector<InsightPanel::EvidencePoint> points;
+    if (m_evidenceTrack > 0)
+        for (const auto& observation : allObservations())
+            if (observation.localTrackId == m_evidenceTrack)
+                points.push_back({observation.frameIndex, observation.confidence,
+                                  observation.humanVerified});
+    std::sort(points.begin(), points.end(),
+              [](const auto& left, const auto& right) { return left.frame < right.frame; });
+    m_insightPanel->setTrackEvidence(m_evidenceTrack, std::move(points));
 }
 
 void ReviewPage::refreshHistoryState()
@@ -850,10 +917,20 @@ void ReviewPage::rebuildAnalytics()
         m_insightPanel->setConfidenceSeries({}, 0.0);
         m_insightPanel->setQuality(0, 0, 0, 0);
         m_insightPanel->setIdSwitches({});
+        m_trackQuality.clear();
+        m_insightPanel->setTrackQuality({}, 0.0);
+        m_insightPanel->setTrackEvidence(0, {});
         m_surveyPanel->setSpecies({});
         m_surveyPanel->setTotals({});
         return;
     }
+
+    // How far each track can be trusted, before review (In frame list).
+    const double threshold = detectionRun().confidence;
+    m_trackQuality = aquatrack::application::assessTracks(all, threshold);
+    m_insightPanel->setTrackQuality(m_trackQuality, threshold);
+    refreshFrameDetail();  // the In frame list was built before the verdicts changed
+    sendTrackEvidence();   // the shown fish may have been edited (or deleted)
 
     const auto summary = analytics::summarize(all);
     const auto spans = analytics::trackSpans(all);
@@ -997,6 +1074,8 @@ void ReviewPage::rebuildAnalytics()
     m_surveyPanel->setSpecies(species);
     SurveyPanel::Totals totals;
     totals.annotations = int(summary.totalObservations);
+    totals.verified = int(std::count_if(all.cbegin(), all.cend(),
+                                        [](const auto& observation) { return observation.humanVerified; }));
     totals.tracks = int(summary.uniqueLocalTracks);
     totals.peakInFrame = int(peak);
     totals.species = int(summary.observationsByClass.size());
@@ -1115,6 +1194,8 @@ void ReviewPage::startAnalysis(aquatrack::application::AnalysisRequest request)
     m_analysisMedia = m_controller->source();
     m_analysisModelId = request.modelId;
     m_analysisModelName = request.modelName;
+    m_analysisTracker = request.tracker;
+    m_analysisConfidence = request.confidence;
     request.source = m_analysisMedia.path();
     if (request.output.isEmpty()) {
         const QString folder = m_annotationsFolder.isEmpty() ? QDir::tempPath() : m_annotationsFolder;
@@ -1220,7 +1301,8 @@ bool ReviewPage::applyDetections(const media::MediaSource& media,
     std::string message;
     const aquatrack::data::DetectorRun run{m_analysisModelId.toStdString(),
                                            m_analysisModelName.toStdString(),
-                                           QDateTime::currentMSecsSinceEpoch()};
+                                           QDateTime::currentMSecsSinceEpoch(),
+                                           m_analysisTracker.toStdString(), m_analysisConfidence};
     if (m_repository->setDetector(videoId, run, message)) {
         if (onScreen)
             refreshHeader();

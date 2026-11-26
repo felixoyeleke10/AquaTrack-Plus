@@ -430,6 +430,19 @@ def fill_short_gaps(rows: list[list[float]], max_gap: int) -> int:
     return len(added)
 
 
+def renumber_tracks(rows: list[list[float]]) -> None:
+    """Number tracks 1, 2, 3... in the order fish first appear, in place.
+
+    Trackers spend an ID on every tentative track, including the many they
+    drop a frame later, so a 23-second clip with 147 tracks came back with
+    IDs up to 9,123 - which reads as thousands of fish. Rows must be sorted
+    by frame (fill_short_gaps leaves them so).
+    """
+    mapping: dict[int, int] = {}
+    for row in rows:
+        row[1] = mapping.setdefault(int(row[1]), len(mapping) + 1)
+
+
 def display_class_name(name: str) -> str:
     """Fish-dataset models often call their only class "object" or "0"."""
     cleaned = name.strip()
@@ -519,6 +532,7 @@ def run(args: argparse.Namespace) -> int:
 
     elapsed = time.perf_counter() - started
     filled = fill_short_gaps(rows, round(float(args.fill_gaps) * media.frame_rate))
+    renumber_tracks(rows)
     output = Path(args.output)
     write_results(output, media, args, rows, classes, elapsed, filled)
     emit("done", observations=len(rows), tracks=len({row[1] for row in rows}),

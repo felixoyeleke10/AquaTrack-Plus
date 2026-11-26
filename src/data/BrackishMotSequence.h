@@ -14,6 +14,9 @@ struct GroundTruth {
     float confidence = 0.0F;
     int classId = 0;
     float visibility = 0.0F;
+    // Scored below the run's detection threshold and kept by the tracker
+    // because it continues a track: drawn dashed, as the tracker's guess.
+    bool keptByTracker = false;
 };
 
 class BrackishMotSequence {
