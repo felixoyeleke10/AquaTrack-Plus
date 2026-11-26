@@ -37,11 +37,64 @@ public:
 
     [[nodiscard]] QVector<aquatrack::GroundTruth> visibleAnnotations() const;
 
+    // ---- Working on the picture
+    // Select picks a fish (and drags its box to fix it); Draw adds a box
+    // for a fish the detector missed.
+    enum class Tool { Select, Draw };
+    void setTool(Tool tool);
+    [[nodiscard]] Tool tool() const { return m_tool; }
+    // Whether boxes may be drawn or changed (a project is open).
+    void setEditable(bool editable);
+    // The fish shown as selected (0: none): its box stands out, others dim.
+    // It gets the handles; `setSelectedTracks` highlights the rest of a
+    // multiple selection.
+    void setSelectedTrack(int track);
+    void setSelectedTracks(QSet<int> tracks);
+
+signals:
+    // Clicked on a fish's box (0: on open water); `toggle` with Shift or Ctrl
+    // held (add it to the selection, or take it out).
+    void fishClicked(int track, bool toggle);
+    // Right-click: the fish under the pointer (0: open water), and where.
+    void contextMenuRequested(QPoint globalPosition, int track);
+    // A box drawn with the Draw tool, in source pixels.
+    void boxDrawn(QRectF box);
+    // The selected fish's box moved or resized on this frame, in source pixels.
+    void boxAdjusted(int track, QRectF box);
+    void toolChanged(SequenceView::Tool tool);
+
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
 
 private:
+    // Where the picture is drawn, and the mapping between it and source pixels.
+    [[nodiscard]] QRect pictureRect() const;
+    [[nodiscard]] QPointF toSource(const QPointF& view) const;
+    [[nodiscard]] QRectF toView(const QRectF& source) const;
+    // The visible fish whose box is under `view` (the smallest, if nested).
+    [[nodiscard]] const aquatrack::GroundTruth* fishAt(const QPointF& view) const;
+    [[nodiscard]] const aquatrack::GroundTruth* selectedBox() const;
+    // Which corner handle of the selected box is under `view`: 0-3, or -1.
+    [[nodiscard]] int handleAt(const QPointF& view) const;
+    void updateCursor(const QPointF& view);
     [[nodiscard]] bool passes(const aquatrack::GroundTruth& annotation) const;
+
+    Tool m_tool = Tool::Select;
+    bool m_editable = false;
+    int m_selectedTrack = 0;
+    QSet<int> m_selectedTracks;  // every selected fish (Shift/Ctrl-click)
+    // A drag in progress, in source pixels: drawing, moving or resizing.
+    enum class Drag { None, Draw, Move, Resize };
+    Drag m_drag = Drag::None;
+    QPointF m_dragStart;   // source pixels
+    QRectF m_dragBox;      // the box as dragged so far
+    QRectF m_dragOrigin;   // the selected box when the drag began
+    int m_dragCorner = -1;
 
     QImage m_image;
     QSize m_sourceSize;

@@ -6,9 +6,12 @@
 #include "ui/common/InspectorTabs.h"
 #include "ui/common/Widgets.h"
 
+#include <QClipboard>
 #include <QEvent>
 #include <QFontMetrics>
+#include <QGuiApplication>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -387,6 +390,13 @@ QWidget* InsightPanel::buildFramePage()
 
     m_observations = rowList(QStringLiteral("frameObservations"), body);
     m_observations->setItemDelegate(new ObservationDelegate(m_observations));
+    // Shift / Ctrl pick several fish; right-click acts on them.
+    m_observations->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_observations->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_observations, &QListWidget::customContextMenuRequested, this,
+            [this](const QPoint& position) { showListMenu(m_observations, position); });
+    connect(m_observations, &QListWidget::itemSelectionChanged, this,
+            [this] { emit frameSelectionChanged(tracksIn(m_observations)); });
     m_observations->setMinimumHeight(kRow * 3 + 2);
     layout->addWidget(m_observations, 1);
     m_observationsEmpty = typedLabel(QStringLiteral("Nothing annotated in this frame."), "dim", body);
@@ -403,20 +413,13 @@ QWidget* InsightPanel::buildFramePage()
     m_delete->setToolTip(QStringLiteral("Delete the selected annotation"));
     editRow->addWidget(m_relabel, 1);
     editRow->addWidget(m_delete, 1);
+    // Edits save themselves (the status bar shows it); undo and redo sit
+    // with the edits they reverse.
+    m_undo = iconButton(Glyph::Undo, QStringLiteral("Undo (Ctrl+Z)"), body, "icon", 16);
+    m_redo = iconButton(Glyph::Redo, QStringLiteral("Redo (Ctrl+Y)"), body, "icon", 16);
+    editRow->insertWidget(0, m_redo);
+    editRow->insertWidget(0, m_undo);
     layout->addLayout(editRow);
-
-    auto* saveRow = new QHBoxLayout;
-    saveRow->setContentsMargins(0, 0, 0, 0);
-    saveRow->setSpacing(6);
-    m_undo = iconButton(Glyph::Undo, QStringLiteral("Undo"), body, "icon", 16);
-    m_redo = iconButton(Glyph::Redo, QStringLiteral("Redo"), body, "icon", 16);
-    m_save = textButton(QStringLiteral("Save annotations"), body, "primary");
-    m_save->setObjectName(QStringLiteral("saveAnnotations"));
-    m_save->setIcon(glyphIcon(Glyph::Save, 15, Qt::white, Qt::white));
-    saveRow->addWidget(m_undo);
-    saveRow->addWidget(m_redo);
-    saveRow->addWidget(m_save, 1);
-    layout->addLayout(saveRow);
 
     connect(m_relabel, &QPushButton::clicked, this, [this] {
         const auto id = selectedObservationId();
@@ -438,7 +441,6 @@ QWidget* InsightPanel::buildFramePage()
     m_observations->installEventFilter(this);
     connect(m_undo, &QPushButton::clicked, this, &InsightPanel::undoRequested);
     connect(m_redo, &QPushButton::clicked, this, &InsightPanel::redoRequested);
-    connect(m_save, &QPushButton::clicked, this, &InsightPanel::saveRequested);
     return page;
 }
 
@@ -689,18 +691,37 @@ QWidget* InsightPanel::buildQueuePage()
     layout->setSpacing(8);
     auto* hint = typedLabel(QStringLiteral("Unverified tracks, most doubtful first. Pick one to see "
                                            "it on its best frame, then A to accept or R to reject; "
-                                           "the next one follows. Ctrl+Z undoes."),
+                                           "the next one follows. Shift or Ctrl picks several; "
+                                           "right-click for more. Ctrl+Z undoes."),
                             "dim", body);
     hint->setWordWrap(true);
     hint->setContentsMargins(6, 2, 6, 0);
     layout->addWidget(hint);
     m_queue = rowList(QStringLiteral("reviewQueue"), body);
     m_queue->setItemDelegate(new ObservationDelegate(m_queue));
+    m_queue->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_queue->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_queue, &QListWidget::customContextMenuRequested, this,
+            [this](const QPoint& position) { showListMenu(m_queue, position); });
     layout->addWidget(m_queue, 1);
     m_queueEmpty = typedLabel(QStringLiteral("Every track is verified, or none is loaded."), "dim", body);
     m_queueEmpty->setAlignment(Qt::AlignCenter);
     m_queueEmpty->setWordWrap(true);
     layout->addWidget(m_queueEmpty, 1);
+    // Bulk verdicts: one undo step each; the page asks before accepting
+    // tracks nobody has looked at.
+    auto* bulk = new QHBoxLayout;
+    bulk->setContentsMargins(0, 0, 0, 0);
+    bulk->setSpacing(6);
+    m_acceptReliable = textButton(QStringLiteral("Accept all reliable"), body);
+    m_acceptReliable->setToolTip(QStringLiteral("Verify every track rated Reliable"));
+    m_acceptAll = textButton(QStringLiteral("Accept all"), body);
+    m_acceptAll->setToolTip(QStringLiteral("Verify every unverified track, doubtful ones included"));
+    bulk->addWidget(m_acceptReliable, 1);
+    bulk->addWidget(m_acceptAll, 1);
+    layout->addLayout(bulk);
+    connect(m_acceptReliable, &QPushButton::clicked, this, [this] { emit bulkAcceptRequested(true); });
+    connect(m_acceptAll, &QPushButton::clicked, this, [this] { emit bulkAcceptRequested(false); });
     // Picking a track shows it; Enter (or a double click) goes there again.
     connect(m_queue, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
         if (!item)
@@ -754,6 +775,11 @@ void InsightPanel::rebuildQueue()
     m_tabs->setPageCount(m_queuePage, doubtful);
     m_queue->setVisible(!pending.isEmpty());
     m_queueEmpty->setVisible(pending.isEmpty());
+    m_reliableCount = int(pending.size()) - doubtful;
+    m_acceptReliable->setText(QStringLiteral("Accept all reliable (%1)").arg(m_reliableCount));
+    m_acceptAll->setText(QStringLiteral("Accept all (%1)").arg(pending.size()));
+    m_acceptReliable->setEnabled(m_editingEnabled && m_reliableCount > 0);
+    m_acceptAll->setEnabled(m_editingEnabled && !pending.isEmpty());
     // After a verdict, move on to whatever now sits where the decided track was.
     if (m_advanceQueue) {
         m_advanceQueue = false;
@@ -768,6 +794,41 @@ qint64 InsightPanel::selectedTrack() const
     return item ? item->data(kTrackRole).toLongLong() : 0;
 }
 
+QList<qint64> InsightPanel::tracksIn(const QListWidget* list) const
+{
+    QList<qint64> tracks;
+    // The current row first: it is the one the evidence card shows.
+    if (auto* current = list->currentItem(); current && current->isSelected())
+        tracks << current->data(kTrackRole).toLongLong();
+    for (const auto* item : list->selectedItems())
+        if (const qint64 track = item->data(kTrackRole).toLongLong(); !tracks.contains(track))
+            tracks << track;
+    if (tracks.isEmpty() && list->currentItem())
+        tracks << list->currentItem()->data(kTrackRole).toLongLong();
+    tracks.removeAll(0);
+    return tracks;
+}
+
+QList<qint64> InsightPanel::selectedFrameTracks() const
+{
+    return tracksIn(m_observations);
+}
+
+void InsightPanel::decide(QListWidget* list, bool accept)
+{
+    const auto tracks = tracksIn(list);
+    if (tracks.isEmpty() || !m_editingEnabled)
+        return;
+    if (list == m_queue) {  // carry on from the first decided row
+        int first = list->count();
+        for (const auto* item : list->selectedItems())
+            first = std::min(first, list->row(item));
+        m_advanceQueue = true;
+        m_queueRow = first < list->count() ? first : list->currentRow();
+    }
+    emit accept ? acceptTracksRequested(tracks) : rejectTracksRequested(tracks);
+}
+
 bool InsightPanel::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() == QEvent::KeyPress && (watched == m_queue || watched == m_observations)) {
@@ -775,22 +836,80 @@ bool InsightPanel::eventFilter(QObject* watched, QEvent* event)
         const bool fromQueue = watched == m_queue;
         const bool accept = key == Qt::Key_A;
         const bool reject = key == Qt::Key_R || (fromQueue && key == Qt::Key_Delete);
-        if ((accept || reject) && m_editingEnabled) {
-            const qint64 track = fromQueue ? (m_queue->currentItem()
-                                                  ? m_queue->currentItem()->data(kTrackRole).toLongLong()
-                                                  : 0)
-                                           : selectedTrack();
-            if (track > 0) {
-                if (fromQueue) {
-                    m_advanceQueue = true;
-                    m_queueRow = m_queue->currentRow();
-                }
-                emit accept ? acceptTrackRequested(track) : rejectTrackRequested(track);
-                return true;
-            }
+        if ((accept || reject) && m_editingEnabled && !tracksIn(static_cast<QListWidget*>(watched)).isEmpty()) {
+            decide(static_cast<QListWidget*>(watched), accept);
+            return true;
         }
     }
     return QFrame::eventFilter(watched, event);
+}
+
+void InsightPanel::showListMenu(QListWidget* list, const QPoint& position)
+{
+    // Right-click on an unselected row picks just that row, as file
+    // managers do; on a selected row the whole selection is acted on.
+    if (auto* item = list->itemAt(position); item && !item->isSelected()) {
+        list->clearSelection();
+        list->setCurrentItem(item);
+    }
+    const auto tracks = tracksIn(list);
+    if (tracks.isEmpty())
+        return;
+    const bool single = tracks.size() == 1;
+    const QString what = single ? QStringLiteral("track %1").arg(tracks.first())
+                                : QStringLiteral("%1 tracks").arg(tracks.size());
+    QMenu menu(this);
+    auto* accept = menu.addAction(QStringLiteral("Accept %1\tA").arg(what));
+    auto* reject = menu.addAction(QStringLiteral("Reject %1\tR").arg(what));
+    accept->setEnabled(m_editingEnabled);
+    reject->setEnabled(m_editingEnabled);
+    QAction* best = nullptr;
+    QAction* relabel = nullptr;
+    QAction* removeBox = nullptr;
+    if (single) {
+        menu.addSeparator();
+        best = menu.addAction(QStringLiteral("Go to its best frame"));
+        if (list == m_observations && list->currentItem()) {
+            relabel = menu.addAction(QStringLiteral("Relabel species…"));
+            removeBox = menu.addAction(QStringLiteral("Delete this box only"));
+            relabel->setEnabled(m_editingEnabled);
+            removeBox->setEnabled(m_editingEnabled);
+        }
+    }
+    menu.addSeparator();
+    auto* copy = menu.addAction(single ? QStringLiteral("Copy track ID") : QStringLiteral("Copy track IDs"));
+
+    QAction* chosen = menu.exec(list->viewport()->mapToGlobal(position));
+    if (!chosen)
+        return;
+    if (chosen == accept || chosen == reject) {
+        decide(list, chosen == accept);
+    } else if (chosen == best) {
+        emit trackRequested(tracks.first());
+    } else if (chosen == relabel || chosen == removeBox) {
+        const QString id = list->currentItem()->data(Qt::UserRole).toString();
+        emit chosen == relabel ? relabelRequested(id) : deleteRequested(id);
+    } else if (chosen == copy) {
+        QStringList ids;
+        for (const qint64 track : tracks)
+            ids << QString::number(track);
+        QGuiApplication::clipboard()->setText(ids.join(QStringLiteral(", ")));
+    }
+}
+
+void InsightPanel::toggleTrack(qint64 track)
+{
+    for (int row = 0; row < m_observations->count(); ++row) {
+        auto* item = m_observations->item(row);
+        if (item->data(kTrackRole).toLongLong() != track)
+            continue;
+        if (item->isSelected()) {
+            item->setSelected(false);
+        } else {
+            m_observations->setCurrentItem(item, QItemSelectionModel::Select);
+        }
+        return;
+    }
 }
 
 // ------------------------------------------------------------ Evidence card
@@ -823,6 +942,7 @@ QWidget* InsightPanel::buildEvidenceCard()
     actions->addWidget(m_accept, 1);
     actions->addWidget(m_reject, 1);
     layout->addLayout(actions);
+    // The card's buttons decide the fish it shows.
     const auto decide = [this](bool accept) {
         const qint64 track = m_evidenceTrack;
         if (track <= 0)
@@ -831,7 +951,7 @@ QWidget* InsightPanel::buildEvidenceCard()
             m_advanceQueue = true;
             m_queueRow = m_queue->currentRow();
         }
-        emit accept ? acceptTrackRequested(track) : rejectTrackRequested(track);
+        emit accept ? acceptTracksRequested({track}) : rejectTracksRequested({track});
     };
     connect(m_accept, &QPushButton::clicked, this, [decide] { decide(true); });
     connect(m_reject, &QPushButton::clicked, this, [decide] { decide(false); });
@@ -890,6 +1010,23 @@ void InsightPanel::setTrackEvidence(qint64 track, QVector<EvidencePoint> points)
     m_evidenceFacts->setText(facts.join(QStringLiteral("\n")));
     m_evidence->show();
     setEditingEnabled(m_editingEnabled);
+}
+
+void InsightPanel::selectTrack(qint64 track)
+{
+    if (selectedTrack() == track)
+        return;
+    const QSignalBlocker blocker(m_observations);  // the caller already knows
+    m_observations->clearSelection();
+    m_observations->setCurrentItem(nullptr);
+    for (int row = 0; track > 0 && row < m_observations->count(); ++row)
+        if (m_observations->item(row)->data(kTrackRole).toLongLong() == track) {
+            m_observations->setCurrentRow(row);
+            break;
+        }
+    const bool chosen = m_editingEnabled && m_observations->currentItem();
+    m_relabel->setEnabled(chosen);
+    m_delete->setEnabled(chosen);
 }
 
 void InsightPanel::setCurrentFrame(qint64 frame)
@@ -966,7 +1103,8 @@ void InsightPanel::setEditingEnabled(bool enabled)
     m_delete->setEnabled(chosen);
     m_accept->setEnabled(enabled && m_evidenceTrack > 0);
     m_reject->setEnabled(enabled && m_evidenceTrack > 0);
-    m_save->setEnabled(enabled && m_save->isEnabled());
+    m_acceptReliable->setEnabled(enabled && m_reliableCount > 0);
+    m_acceptAll->setEnabled(enabled && m_queue->count() > 0);
     m_merge->setEnabled(enabled);
     m_merge->setToolTip(enabled ? QStringLiteral("Join the two tracks into one")
                                 : QStringLiteral("Create or open a project to edit tracks"));
@@ -976,13 +1114,7 @@ void InsightPanel::setEditingEnabled(bool enabled)
 
 void InsightPanel::setHistoryState(bool canUndo, bool canRedo, bool dirty)
 {
+    Q_UNUSED(dirty);  // saving is automatic, shown in the status bar
     m_undo->setEnabled(m_editingEnabled && canUndo);
     m_redo->setEnabled(m_editingEnabled && canRedo);
-    m_save->setEnabled(m_editingEnabled && dirty);
-    // "Saved" only means something when there is somewhere to save to.
-    const bool saved = m_editingEnabled && !dirty;
-    m_save->setText(saved ? QStringLiteral("Saved") : QStringLiteral("Save annotations"));
-    m_save->setToolTip(dirty    ? QStringLiteral("Write your edits to the project")
-                       : saved ? QStringLiteral("No unsaved edits")
-                               : QStringLiteral("Open a project to save edits"));
 }

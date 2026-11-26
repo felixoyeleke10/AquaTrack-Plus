@@ -45,5 +45,29 @@ int main() {
               "reject deletes the track");
   requireTest(review.undo() && review.observations().size() == 3, "a rejection can be undone");
   requireTest(!review.eraseTrack("video-1", 99), "no such track");
+
+  // Accept all: several tracks in one step, undone in one step.
+  aquatrack::domain::AnnotationSession bulk(
+      {observation("x", 1, 1), observation("y", 1, 2), observation("z", 1, 3)});
+  requireTest(bulk.verifyTracks("video-1", {1, 2}), "accept two tracks at once");
+  requireTest(bulk.observations()[0].humanVerified && bulk.observations()[1].humanVerified &&
+                  !bulk.observations()[2].humanVerified,
+              "only the chosen tracks are accepted");
+  // Reject several at once: one undo step.
+  aquatrack::domain::AnnotationSession many(
+      {observation("m1", 1, 1), observation("m2", 1, 2), observation("m3", 1, 3)});
+  requireTest(many.eraseTracks("video-1", {1, 3}) && many.observations().size() == 1 &&
+                  many.observations()[0].localTrackId == 2,
+              "reject two tracks at once");
+  requireTest(many.undo() && many.observations().size() == 3, "one undo restores both");
+
+  // A reviewer draws a fish the detector missed.
+  requireTest(bulk.add(observation("new", 5, 4)) && bulk.observations().back().humanVerified,
+              "a drawn box is added, as verified");
+  requireTest(!bulk.add(observation("new", 6, 4)), "ids stay unique");
+  requireTest(bulk.undo() && bulk.observations().size() == 3, "drawing can be undone");
+  requireTest(bulk.undo() && !bulk.observations()[0].humanVerified &&
+                  !bulk.observations()[1].humanVerified,
+              "one undo takes back the whole batch");
   return 0;
 }

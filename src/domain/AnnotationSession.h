@@ -15,13 +15,21 @@ public:
   [[nodiscard]] bool relabel(const ObservationId &id, std::string className,
                              float confidence);
   [[nodiscard]] bool updateBox(const ObservationId &id, BoundingBox box);
+  // A box a reviewer drew (a fish the detector missed). False if it is
+  // invalid or its id is taken.
+  [[nodiscard]] bool add(Observation observation);
   [[nodiscard]] bool erase(const ObservationId &id);
   [[nodiscard]] bool mergeTracks(const VideoId &videoId, LocalTrackId source,
                                  LocalTrackId target, std::int64_t fromFrame);
   // A reviewer's verdict on a whole track: accept marks every box verified
   // (false when there is nothing left to verify); reject deletes them all.
   [[nodiscard]] bool verifyTrack(const VideoId &videoId, LocalTrackId track);
+  // Several tracks accepted at once: one undo step for the lot.
+  [[nodiscard]] bool verifyTracks(const VideoId &videoId,
+                                  const std::vector<LocalTrackId> &tracks);
   [[nodiscard]] bool eraseTrack(const VideoId &videoId, LocalTrackId track);
+  [[nodiscard]] bool eraseTracks(const VideoId &videoId,
+                                 const std::vector<LocalTrackId> &tracks);
   [[nodiscard]] bool splitTrack(const VideoId &videoId, LocalTrackId source,
                                 LocalTrackId replacement,
                                 std::int64_t fromFrame);

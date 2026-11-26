@@ -132,6 +132,8 @@ MainWindow::MainWindow(QWidget *parent)
   // Every status message also lands in the Review page's log, so what the
   // app did stays readable after the page bar has moved on.
   connect(statusBar(), &QStatusBar::messageChanged, m_review, &ReviewPage::logStatus);
+  // Saving, searching and detecting show bottom right while they run.
+  connect(m_review, &ReviewPage::activityChanged, m_dock, &NavigationDock::setActivity);
   statusBar()->hide();
   statusBar()->showMessage(QStringLiteral("Ready | Native C++ runtime"));
 

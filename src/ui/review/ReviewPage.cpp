@@ -27,7 +27,10 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QPointer>
+#include <QMenu>
+#include <QSet>
 #include <QShortcut>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -76,6 +79,10 @@ ReviewPage::ReviewPage(QWidget* parent)
       m_analysis(new aquatrack::application::AnalysisRunner(this))
 {
     m_thumbnailPool.setMaxThreadCount(1);
+    m_autosave = new QTimer(this);
+    m_autosave->setSingleShot(true);
+    m_autosave->setInterval(1500);
+    connect(m_autosave, &QTimer::timeout, this, &ReviewPage::autosave);
 
     auto* page = new QVBoxLayout(this);
     page->setContentsMargins(12, 12, 12, 12);
@@ -146,6 +153,43 @@ ReviewPage::ReviewPage(QWidget* parent)
              [this] { emit m_reviewPanel->stepRequested(-std::max(1, m_frameRate)); });
     shortcut(QKeySequence(Qt::Key_Home), [this] { m_controller->setFrame(1); });
     shortcut(QKeySequence(Qt::Key_End), [this] { m_controller->setFrame(m_sequenceFrames); });
+    shortcut(QKeySequence::Save, [this] { emit m_insightPanel->saveRequested(); });
+    shortcut(QKeySequence::Undo, [this] { emit m_insightPanel->undoRequested(); });
+    shortcut(QKeySequence::Redo, [this] { emit m_insightPanel->redoRequested(); });
+    shortcut(QKeySequence(Qt::Key_V),
+             [this] { m_reviewPanel->sequenceView()->setTool(SequenceView::Tool::Select); });
+    shortcut(QKeySequence(Qt::Key_B),
+             [this] { m_reviewPanel->sequenceView()->setTool(SequenceView::Tool::Draw); });
+
+    // ---- On the picture: pick a fish, draw a missed one, fix a box ------
+    auto* view = m_reviewPanel->sequenceView();
+    // Click picks a fish; Shift/Ctrl-click adds it to (or drops it from) the selection.
+    connect(view, &SequenceView::fishClicked, this, [this](int track, bool toggle) {
+        if (toggle && track > 0)
+            m_insightPanel->toggleTrack(track);
+        else
+            selectFish(track);
+    });
+    connect(view, &SequenceView::contextMenuRequested, this, &ReviewPage::showCanvasMenu);
+    connect(view, &SequenceView::boxDrawn, this, &ReviewPage::addDrawnBox);
+    connect(view, &SequenceView::boxAdjusted, this, [this](int track, QRectF box) {
+        if (!m_annotationController)
+            return;
+        for (const auto& observation : m_currentObservations)
+            if (observation.localTrackId == track) {
+                if (m_annotationController->updateBox(
+                        observation.id, {float(box.left()), float(box.top()), float(box.right()),
+                                         float(box.bottom())})) {
+                    m_reviewPanel->activityLog()->append(
+                        QStringLiteral("Adjusted the box of track %1 on frame %2")
+                            .arg(track)
+                            .arg(m_currentFrame),
+                        LogView::Kind::Info);
+                    annotationsEdited();
+                }
+                return;
+            }
+    });
 
     // ---- Right rail ---------------------------------------------------
     connect(m_insightPanel, &InsightPanel::relabelRequested, this, [this](const QString& id) {
@@ -182,13 +226,13 @@ ReviewPage::ReviewPage(QWidget* parent)
         if (m_annotationController && m_annotationController->redo())
             annotationsEdited();
     });
+    // Save now (Ctrl+S); otherwise edits save themselves after a pause.
     connect(m_insightPanel, &InsightPanel::saveRequested, this, [this] {
         if (!m_annotationController)
             return;
-        QString error;
-        if (!m_annotationController->save(&error))
-            QMessageBox::warning(this, QStringLiteral("Save annotations failed"), error);
-        refreshHistoryState();
+        m_autosave->stop();
+        m_autosaveFailed = false;  // an explicit save reports its own failure
+        writeEdits();              // at once: asked for, not waited for
     });
     connect(m_insightPanel, &InsightPanel::mergeTracksRequested, this, &ReviewPage::mergeTracks);
     connect(m_reviewPanel, &ReviewPanel::reuseAccepted, this, &ReviewPage::applyReuse);
@@ -201,6 +245,7 @@ ReviewPage::ReviewPage(QWidget* parent)
     // ---- Track review: evidence, the queue's jumps, and whole-track verdicts.
     connect(m_insightPanel, &InsightPanel::trackSelected, this, [this](qint64 track) {
         m_evidenceTrack = track;
+        m_reviewPanel->sequenceView()->setSelectedTrack(int(track));
         sendTrackEvidence();
     });
     connect(m_insightPanel, &InsightPanel::trackRequested, this, [this](qint64 track) {
@@ -210,23 +255,60 @@ ReviewPage::ReviewPage(QWidget* parent)
         m_insightPanel->focusTrack(track);
         goToFrame(int(quality->bestFrame));
     });
-    const auto verdict = [this](qint64 track, bool accept) {
+    connect(m_insightPanel, &InsightPanel::acceptTracksRequested, this,
+            [this](const QList<qint64>& tracks) { decideTracks(tracks, true); });
+    connect(m_insightPanel, &InsightPanel::rejectTracksRequested, this,
+            [this](const QList<qint64>& tracks) { decideTracks(tracks, false); });
+    connect(m_insightPanel, &InsightPanel::frameSelectionChanged, this,
+            [this](const QList<qint64>& tracks) {
+                QSet<int> chosen;
+                for (const qint64 track : tracks)
+                    chosen.insert(int(track));
+                m_reviewPanel->sequenceView()->setSelectedTracks(chosen);
+            });
+    connect(m_insightPanel, &InsightPanel::bulkAcceptRequested, this, [this](bool reliableOnly) {
         if (!m_annotationController)
             return;
-        const int boxes = m_trackQuality.value(track).boxes;
-        if (!(accept ? m_annotationController->verifyTrack(track)
-                     : m_annotationController->eraseTrack(track)))
+        using aquatrack::application::TrackReliability;
+        std::vector<domain::LocalTrackId> tracks;
+        int unsure = 0;
+        int boxes = 0;
+        for (const auto& track : std::as_const(m_trackQuality)) {
+            if (track.reliability == TrackReliability::Verified ||
+                (reliableOnly && track.reliability != TrackReliability::Reliable))
+                continue;
+            tracks.push_back(track.trackId);
+            boxes += track.boxes - track.verified;
+            if (track.reliability != TrackReliability::Reliable)
+                ++unsure;
+        }
+        if (tracks.empty())
+            return;
+        const QLocale locale = QLocale::system();
+        QString text = QStringLiteral("Verify %1 tracks (%2 boxes) as real fish?")
+                           .arg(locale.toString(int(tracks.size())), locale.toString(boxes));
+        if (unsure > 0)
+            text += QStringLiteral("\n\n%1 of them are rated Doubtful or Uncertain. Accepting them "
+                                   "without looking counts them as verified fish in every total "
+                                   "and export.")
+                        .arg(locale.toString(unsure));
+        text += QStringLiteral("\n\nOne Undo takes the whole batch back.");
+        if (QMessageBox::question(this, QStringLiteral("Accept tracks"), text,
+                                  QMessageBox::Yes | QMessageBox::Cancel,
+                                  unsure > 0 ? QMessageBox::Cancel : QMessageBox::Yes) !=
+            QMessageBox::Yes)
+            return;
+        if (!m_annotationController->verifyTracks(tracks))
             return;
         m_reviewPanel->activityLog()->append(
-            accept ? QStringLiteral("Accepted track %1: %2 boxes verified").arg(track).arg(boxes)
-                   : QStringLiteral("Rejected track %1: %2 boxes deleted").arg(track).arg(boxes),
-            accept ? LogView::Kind::Success : LogView::Kind::Info);
+            QStringLiteral("Accepted %1 tracks (%2 boxes)%3")
+                .arg(locale.toString(int(tracks.size())), locale.toString(boxes),
+                     unsure > 0 ? QStringLiteral(", %1 of them unreviewed doubtful or uncertain")
+                                      .arg(unsure)
+                                : QString()),
+            unsure > 0 ? LogView::Kind::Warning : LogView::Kind::Success);
         annotationsEdited();
-    };
-    connect(m_insightPanel, &InsightPanel::acceptTrackRequested, this,
-            [verdict](qint64 track) { verdict(track, true); });
-    connect(m_insightPanel, &InsightPanel::rejectTrackRequested, this,
-            [verdict](qint64 track) { verdict(track, false); });
+    });
     connect(m_reviewPanel, &ReviewPanel::timestampRequested, this, [this](qint64 milliseconds) {
         if (m_controller->isLoaded())
             m_controller->setFrame(frameForTimestamp(milliseconds));
@@ -274,6 +356,8 @@ ReviewPage::ReviewPage(QWidget* parent)
     connect(m_analysis, &aquatrack::application::AnalysisRunner::progress, this,
             [this](int done, int total, const QString& text) {
                 m_reviewPanel->setAnalysisProgress(done, total, text);
+                emit activityChanged(QStringLiteral("Detect & track · %1").arg(text),
+                                     total > 0 ? int(qint64(done) * 100 / total) : -1);
             });
     connect(m_analysis, &aquatrack::application::AnalysisRunner::finished, this,
             &ReviewPage::analysisFinished);
@@ -285,6 +369,7 @@ ReviewPage::ReviewPage(QWidget* parent)
     connect(m_analysis, &aquatrack::application::AnalysisRunner::failed, this,
             [this](const QString& error) {
                 m_reviewPanel->setAnalysisRunning(false);
+                emit activityChanged(QString());
                 if (error != QLatin1String("Cancelled"))
                     QMessageBox::warning(this, QStringLiteral("Detection failed"), error);
             });
@@ -314,6 +399,7 @@ void ReviewPage::closeMedia()
     if (m_analysis->isRunning())
         m_analysis->cancel();
     m_reviewPanel->setAnalysisRunning(false);
+    emit activityChanged(QString());
     m_controller->close();
     m_sequenceDirectory.clear();
     m_evidenceTrack = 0;  // track numbers belong to the media they came from
@@ -589,29 +675,64 @@ bool ReviewPage::hasUnsavedAnnotations() const
 
 bool ReviewPage::maybeSaveAnnotations()
 {
+    // Edits are saved automatically; anything still pending (the autosave
+    // waits for a pause in editing) is saved now, without asking.
     if (!hasUnsavedAnnotations())
         return true;
-    const auto choice = QMessageBox::warning(
-        this, QStringLiteral("Unsaved annotation edits"),
-        QStringLiteral("You have unsaved annotation edits for %1. Save them before continuing?")
-            .arg(QString::fromStdString(m_annotationController->videoId())),
-        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
-    if (choice == QMessageBox::Cancel)
-        return false;
-    if (choice == QMessageBox::Save) {
-        QString error;
-        if (!m_annotationController->save(&error)) {
-            QMessageBox::warning(this, QStringLiteral("Save annotations failed"), error);
-            return false;
-        }
+    m_autosave->stop();
+    QString error;
+    if (m_annotationController->save(&error)) {
         refreshHistoryState();
-    } else {
-        // Discard means discard: go back to what the store holds, so the
-        // edits cannot resurface if the same project or sequence stays open.
-        startAnnotationSession();
-        annotationsEdited();
+        return true;
     }
+    // Only a failed save needs the reviewer: keep the edits, or let them go.
+    const auto choice = QMessageBox::warning(
+        this, QStringLiteral("Could not save annotation edits"),
+        QStringLiteral("Your edits to %1 could not be saved:\n%2\n\nDiscard them and continue, or "
+                       "cancel and stay here?")
+            .arg(QString::fromStdString(m_annotationController->videoId()), error),
+        QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
+    if (choice != QMessageBox::Discard)
+        return false;
+    // Discard means discard: go back to what the store holds, so the edits
+    // cannot resurface if the same project or sequence stays open.
+    startAnnotationSession();
+    annotationsEdited();
     return true;
+}
+
+void ReviewPage::autosave()
+{
+    if (!hasUnsavedAnnotations())
+        return;
+    // Show it first: the write runs on this thread and a large store takes
+    // a moment, so let the status bar paint before it starts.
+    emit activityChanged(QStringLiteral("Saving edits…"));
+    QTimer::singleShot(30, this, [this] { writeEdits(); });
+}
+
+void ReviewPage::writeEdits()
+{
+    if (!hasUnsavedAnnotations()) {
+        emit activityChanged(QString());
+        return;
+    }
+    QString error;
+    const bool saved = m_annotationController->save(&error);
+    emit activityChanged(QString());
+    if (saved) {
+        m_autosaveFailed = false;
+    } else if (!m_autosaveFailed) {
+        // Said once per failure, not on every later edit; Save now retries.
+        m_autosaveFailed = true;
+        m_reviewPanel->activityLog()->append(
+            QStringLiteral("Could not save edits automatically: %1").arg(error), LogView::Kind::Error);
+        QMessageBox::warning(this, QStringLiteral("Could not save annotation edits"),
+                             QStringLiteral("%1\n\nYour edits are kept; AquaTrack will try again "
+                                            "with your next edit, or use Save now.")
+                                 .arg(error));
+    }
+    refreshHistoryState();
 }
 
 void ReviewPage::startAnnotationSession()
@@ -642,10 +763,12 @@ void ReviewPage::startAnnotationSession()
         QMessageBox::warning(this, QStringLiteral("Could not open annotations"),
                              QString::fromUtf8(failure.what()));
         m_insightPanel->setEditingEnabled(false);
+        m_reviewPanel->sequenceView()->setEditable(false);
         rebuildFrameIndex();
         return;
     }
     m_insightPanel->setEditingEnabled(true);
+    m_reviewPanel->sequenceView()->setEditable(true);
     rebuildFrameIndex();
 }
 
@@ -669,6 +792,10 @@ void ReviewPage::annotationsEdited()
         refreshFrameDetail();
     rebuildAnalytics();
     refreshHeader();
+    // Saved shortly after the last edit, so a run of quick verdicts costs
+    // one write, not one each.
+    if (hasUnsavedAnnotations())
+        m_autosave->start();
     emit observationsChanged();
 }
 
@@ -868,6 +995,7 @@ void ReviewPage::searchForReusableAnalysis()
     const QString store = m_storePath;
     const QStringList others = m_otherProjects;
     const QString preferred = m_preferredModelId;
+    emit activityChanged(QStringLiteral("Looking for earlier analysis of this footage…"));
     m_reusePool.start([guard, current, generation, target, media, store, others, preferred] {
         // This project first: its store read afresh, so the UI's open copy is
         // never touched from this thread.
@@ -902,7 +1030,7 @@ void ReviewPage::searchForReusableAnalysis()
                     QStringLiteral("project “%1” › ").arg(project.name)),
                 preferred);
         }
-        if (!guard || plan.empty())
+        if (!guard)
             return;
         QMetaObject::invokeMethod(
             guard.data(),
@@ -910,6 +1038,9 @@ void ReviewPage::searchForReusableAnalysis()
                 if (!guard || current->load() != generation)
                     return;
                 auto* page = guard.data();
+                emit page->activityChanged(QString());  // the search is over
+                if (plan.empty())
+                    return;
                 // Still the same media, and still nothing of its own?
                 if (page->m_videoId != page->m_reuseVideoId || !page->m_repository ||
                     page->m_repository->containsVideo(page->m_videoId))
@@ -968,6 +1099,164 @@ void ReviewPage::applyReuse()
     m_reviewPanel->activityLog()->append(note, LogView::Kind::Success);
     emit statusMessage(note);
     emit observationsChanged();
+}
+
+void ReviewPage::decideTracks(const QList<qint64>& tracks, bool accept)
+{
+    if (!m_annotationController || tracks.isEmpty())
+        return;
+    int boxes = 0;
+    for (const qint64 track : tracks)
+        boxes += m_trackQuality.value(track).boxes;
+    const std::vector<domain::LocalTrackId> ids(tracks.cbegin(), tracks.cend());
+    if (!(accept ? m_annotationController->verifyTracks(ids) : m_annotationController->eraseTracks(ids)))
+        return;
+    const QString which = tracks.size() == 1 ? QStringLiteral("track %1").arg(tracks.first())
+                                             : QStringLiteral("%1 tracks").arg(tracks.size());
+    m_reviewPanel->activityLog()->append(
+        accept ? QStringLiteral("Accepted %1: %2 boxes verified").arg(which).arg(boxes)
+               : QStringLiteral("Rejected %1: %2 boxes deleted").arg(which).arg(boxes),
+        accept ? LogView::Kind::Success : LogView::Kind::Info);
+    annotationsEdited();
+}
+
+void ReviewPage::showCanvasMenu(const QPoint& globalPosition, int track)
+{
+    auto* view = m_reviewPanel->sequenceView();
+    const bool editable = m_annotationController && m_annotationController->hasSession();
+    QMenu menu(this);
+    if (track > 0) {
+        // Right-click on a fish outside the selection picks just that fish.
+        QList<qint64> tracks = m_insightPanel->selectedFrameTracks();
+        if (!tracks.contains(track)) {
+            selectFish(track);
+            tracks = {track};
+        }
+        const bool single = tracks.size() == 1;
+        const QString what = single ? QStringLiteral("track %1").arg(track)
+                                    : QStringLiteral("%1 selected tracks").arg(tracks.size());
+        auto* accept = menu.addAction(QStringLiteral("Accept %1\tA").arg(what));
+        auto* reject = menu.addAction(QStringLiteral("Reject %1\tR").arg(what));
+        accept->setEnabled(editable);
+        reject->setEnabled(editable);
+        connect(accept, &QAction::triggered, this, [this, tracks] { decideTracks(tracks, true); });
+        connect(reject, &QAction::triggered, this, [this, tracks] { decideTracks(tracks, false); });
+        if (single) {
+            // The fish's box on this frame, for the single-box actions.
+            QString boxId;
+            for (const auto& observation : m_currentObservations)
+                if (observation.localTrackId == track)
+                    boxId = QString::fromStdString(observation.id);
+            menu.addSeparator();
+            auto* relabel = menu.addAction(QStringLiteral("Relabel species…"));
+            auto* removeBox = menu.addAction(QStringLiteral("Delete this box only"));
+            auto* split = menu.addAction(QStringLiteral("Split track here (a different fish from this frame on)"));
+            relabel->setEnabled(editable && !boxId.isEmpty());
+            removeBox->setEnabled(editable && !boxId.isEmpty());
+            split->setEnabled(editable);
+            connect(relabel, &QAction::triggered, this,
+                    [this, boxId] { emit m_insightPanel->relabelRequested(boxId); });
+            connect(removeBox, &QAction::triggered, this,
+                    [this, boxId] { emit m_insightPanel->deleteRequested(boxId); });
+            connect(split, &QAction::triggered, this, [this, track] {
+                qint64 replacement = 0;
+                for (const auto& observation : allObservations())
+                    replacement = std::max<qint64>(replacement, observation.localTrackId);
+                ++replacement;
+                if (!m_annotationController->splitTrack(track, replacement, m_currentFrame))
+                    return;
+                m_reviewPanel->activityLog()->append(
+                    QStringLiteral("Split track %1 at frame %2: from here on it is track %3")
+                        .arg(track)
+                        .arg(m_currentFrame)
+                        .arg(replacement),
+                    LogView::Kind::Info);
+                annotationsEdited();
+                selectFish(replacement);
+            });
+            auto* best = menu.addAction(QStringLiteral("Go to its best frame"));
+            connect(best, &QAction::triggered, this,
+                    [this, track] { emit m_insightPanel->trackRequested(track); });
+        }
+        menu.addSeparator();
+    } else {
+        auto* draw = menu.addAction(QStringLiteral("Draw a box here\tB"));
+        draw->setEnabled(editable);
+        connect(draw, &QAction::triggered, this,
+                [view] { view->setTool(SequenceView::Tool::Draw); });
+        auto* clearSelection = menu.addAction(QStringLiteral("Clear selection"));
+        clearSelection->setEnabled(!m_insightPanel->selectedFrameTracks().isEmpty());
+        connect(clearSelection, &QAction::triggered, this, [this] { selectFish(0); });
+        menu.addSeparator();
+        auto* detect = menu.addAction(QStringLiteral("Detect && track…"));
+        connect(detect, &QAction::triggered, this, &ReviewPage::analyzeRequested);
+        auto* snapshot = menu.addAction(QStringLiteral("Save a snapshot of this frame"));
+        connect(snapshot, &QAction::triggered, m_reviewPanel, &ReviewPanel::snapshotRequested);
+        menu.addSeparator();
+    }
+    auto* selectTool = menu.addAction(QStringLiteral("Select tool\tV"));
+    auto* drawTool = menu.addAction(QStringLiteral("Draw box tool\tB"));
+    selectTool->setCheckable(true);
+    drawTool->setCheckable(true);
+    selectTool->setChecked(view->tool() == SequenceView::Tool::Select);
+    drawTool->setChecked(view->tool() == SequenceView::Tool::Draw);
+    connect(selectTool, &QAction::triggered, this, [view] { view->setTool(SequenceView::Tool::Select); });
+    connect(drawTool, &QAction::triggered, this, [view] { view->setTool(SequenceView::Tool::Draw); });
+    menu.exec(globalPosition);
+}
+
+void ReviewPage::selectFish(qint64 track)
+{
+    m_evidenceTrack = track;
+    m_reviewPanel->sequenceView()->setSelectedTrack(int(track));
+    m_reviewPanel->sequenceView()->setSelectedTracks(track > 0 ? QSet<int>{int(track)} : QSet<int>{});
+    m_insightPanel->selectTrack(track);
+    sendTrackEvidence();
+}
+
+void ReviewPage::addDrawnBox(QRectF box)
+{
+    if (!m_annotationController || !m_annotationController->hasSession() || m_currentFrame < 1)
+        return;
+    const auto& all = allObservations();
+    // The selected fish, if it has no box on this frame (it was missed
+    // here); otherwise a new fish.
+    qint64 track = 0;
+    std::string species = "Fish";
+    if (m_evidenceTrack > 0) {
+        bool boxedHere = false;
+        for (const auto& observation : all)
+            if (observation.localTrackId == m_evidenceTrack) {
+                species = observation.className;
+                boxedHere = boxedHere || observation.frameIndex == m_currentFrame;
+            }
+        if (!boxedHere)
+            track = m_evidenceTrack;
+    }
+    const bool continuing = track > 0;
+    if (!continuing) {
+        species = "Fish";
+        for (const auto& observation : all)
+            track = std::max<qint64>(track, observation.localTrackId);
+        ++track;
+    }
+    domain::Observation drawn;
+    drawn.id = m_annotationController->videoId() + ":" + std::to_string(m_currentFrame) + ":" +
+               std::to_string(track);
+    drawn.frameIndex = m_currentFrame;
+    drawn.timestampMs = timestampFor(m_currentFrame);
+    drawn.localTrackId = track;
+    drawn.box = {float(box.left()), float(box.top()), float(box.right()), float(box.bottom())};
+    drawn.className = species;
+    drawn.confidence = 1.0F;
+    if (!m_annotationController->add(std::move(drawn)))
+        return;
+    m_reviewPanel->activityLog()->append(
+        continuing ? QStringLiteral("Drew a box for track %1 on frame %2").arg(track).arg(m_currentFrame)
+                   : QStringLiteral("Drew a new fish, track %1, on frame %2").arg(track).arg(m_currentFrame),
+        LogView::Kind::Success);
+    annotationsEdited();
+    selectFish(track);
 }
 
 void ReviewPage::sendTrackEvidence()
@@ -1370,6 +1659,7 @@ void ReviewPage::cancelAnalysis()
 void ReviewPage::analysisFinished(const QString& resultsPath)
 {
     m_reviewPanel->setAnalysisRunning(false);
+    emit activityChanged(QString());
     aquatrack::application::AnalysisResult result;
     QString error;
     if (!aquatrack::application::AnalysisRunner::readResults(resultsPath, m_analysisMedia, result,

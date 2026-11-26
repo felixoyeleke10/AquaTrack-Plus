@@ -31,6 +31,32 @@ bool AnnotationController::relabel(const domain::ObservationId &id,
   changed();
   return true;
 }
+bool AnnotationController::add(domain::Observation observation) {
+  observation.videoId = m_videoId;
+  if (!m_session || !m_session->add(std::move(observation)))
+    return false;
+  changed();
+  return true;
+}
+bool AnnotationController::updateBox(const domain::ObservationId &id, aquatrack::BoundingBox box) {
+  if (!m_session || !m_session->updateBox(id, box))
+    return false;
+  changed();
+  return true;
+}
+bool AnnotationController::eraseTracks(const std::vector<domain::LocalTrackId> &tracks) {
+  if (!m_session || !m_session->eraseTracks(m_videoId, tracks))
+    return false;
+  changed();
+  return true;
+}
+bool AnnotationController::splitTrack(domain::LocalTrackId track, domain::LocalTrackId replacement,
+                                      std::int64_t fromFrame) {
+  if (!m_session || !m_session->splitTrack(m_videoId, track, replacement, fromFrame))
+    return false;
+  changed();
+  return true;
+}
 bool AnnotationController::erase(const domain::ObservationId &id) {
   if (!m_session || !m_session->erase(id))
     return false;
@@ -48,6 +74,12 @@ bool AnnotationController::mergeTracks(domain::LocalTrackId source,
 }
 bool AnnotationController::verifyTrack(domain::LocalTrackId track) {
   if (!m_session || !m_session->verifyTrack(m_videoId, track))
+    return false;
+  changed();
+  return true;
+}
+bool AnnotationController::verifyTracks(const std::vector<domain::LocalTrackId> &tracks) {
+  if (!m_session || !m_session->verifyTracks(m_videoId, tracks))
     return false;
   changed();
   return true;

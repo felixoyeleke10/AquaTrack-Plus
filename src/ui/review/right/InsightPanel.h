@@ -54,6 +54,12 @@ public:
     void setCurrentFrame(qint64 frame);  // marked on the evidence strip
     // Select this track in the In frame list when it next fills.
     void focusTrack(qint64 track) { m_focusTrack = track; }
+    // Select this fish in the In frame list now (0 clears the selection).
+    void selectTrack(qint64 track);
+    // Add this fish to the selection, or take it out (Shift-click on the picture).
+    void toggleTrack(qint64 track);
+    // The fish selected in the In frame list, the current one first.
+    [[nodiscard]] QList<qint64> selectedFrameTracks() const;
 
 signals:
     // The reviewer picked a fish (In frame list or review queue): show its evidence.
@@ -61,8 +67,13 @@ signals:
     // Go to the frame where this track is best seen.
     void trackRequested(qint64 track);
     // A verdict on a whole track: verify all its boxes, or delete them.
-    void acceptTrackRequested(qint64 track);
-    void rejectTrackRequested(qint64 track);
+    // (one or several: Shift/Ctrl select in the lists, Shift-click on the picture)
+    void acceptTracksRequested(QList<qint64> tracks);
+    void rejectTracksRequested(QList<qint64> tracks);
+    // The fish selected in the In frame list changed (for the picture's highlight).
+    void frameSelectionChanged(QList<qint64> tracks);
+    // Accept every unverified track at once (or only those rated Reliable).
+    void bulkAcceptRequested(bool reliableOnly);
     void relabelRequested(QString observationId);
     void deleteRequested(QString observationId);
     void undoRequested();
@@ -88,6 +99,12 @@ private:
     void showSwitch(int index);
     [[nodiscard]] QString selectedObservationId() const;
     [[nodiscard]] qint64 selectedTrack() const;
+    // The tracks of a list's selected rows (the current row if none).
+    [[nodiscard]] QList<qint64> tracksIn(const QListWidget* list) const;
+    // Accept or reject what is selected in `list`; from the queue, the next
+    // track follows.
+    void decide(QListWidget* list, bool accept);
+    void showListMenu(QListWidget* list, const QPoint& position);
 
     QHash<qint64, aquatrack::application::TrackQuality> m_trackQuality;
     double m_threshold = 0.0;
@@ -103,6 +120,9 @@ private:
     QLabel* m_queueEmpty = nullptr;
     bool m_advanceQueue = false;  // after a verdict, go on to the next track
     int m_queueRow = 0;
+    int m_reliableCount = 0;      // unverified tracks rated Reliable
+    QPushButton* m_acceptReliable = nullptr;
+    QPushButton* m_acceptAll = nullptr;
 
     // ---- Evidence for the selected fish
     QWidget* m_evidence = nullptr;
@@ -121,7 +141,6 @@ private:
     QPushButton* m_delete = nullptr;
     QPushButton* m_undo = nullptr;
     QPushButton* m_redo = nullptr;
-    QPushButton* m_save = nullptr;
 
     // ---- ID switches
     std::vector<aquatrack::analytics::IdSwitchCandidate> m_candidates;

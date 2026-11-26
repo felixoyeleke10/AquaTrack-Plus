@@ -120,6 +120,8 @@ private:
     ElidedLabel* m_detail = nullptr;
     QLabel* m_source = nullptr;
     QPushButton* m_import = nullptr;
+    QPushButton* m_selectTool = nullptr;
+    QPushButton* m_drawTool = nullptr;
     QPushButton* m_analyze = nullptr;
     QWidget* m_split = nullptr;  // Detect & track and its detector, one capsule
     QPushButton* m_detector = nullptr;

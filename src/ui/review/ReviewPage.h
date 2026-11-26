@@ -22,6 +22,7 @@
 #include <vector>
 
 class InsightPanel;
+class QTimer;
 class ReviewPanel;
 class SurveyPanel;
 
@@ -124,6 +125,9 @@ signals:
     void manageModelsRequested();
     // A short note for the status bar.
     void statusMessage(QString text);
+    // Background work for the status bar's activity indicator: what is
+    // running and how far (0-100, -1 unknown); empty text when nothing is.
+    void activityChanged(QString text, int percent = -1);
 
 private:
     void startAnnotationSession();
@@ -146,6 +150,19 @@ private:
     // other items of this project and then in recent projects; offers it.
     void searchForReusableAnalysis();
     void applyReuse();
+    // Writes pending edits to the store (run by m_autosave after a pause),
+    // shown in the status bar while it runs.
+    void autosave();
+    void writeEdits();
+    // Makes `track` the selected fish everywhere: picture, list, evidence (0 clears).
+    void selectFish(qint64 track);
+    // Accept (verify) or reject (delete) whole tracks, as one undo step.
+    void decideTracks(const QList<qint64>& tracks, bool accept);
+    // Right-click on the picture: actions for the fish there (or the selection).
+    void showCanvasMenu(const QPoint& globalPosition, int track);
+    // A box drawn on the picture: continues the selected fish if it has no
+    // box on this frame, else starts a new fish. Verified, since a person drew it.
+    void addDrawnBox(QRectF box);
     void buildFilmstrip();
     void updateSequenceNavigator();
     void rebuildFrameIndex();
@@ -211,6 +228,9 @@ private:
     QStringList m_otherProjects;
     QString m_preferredModelId;
     QThreadPool m_reusePool;
+
+    QTimer* m_autosave = nullptr;
+    bool m_autosaveFailed = false;
     std::shared_ptr<std::atomic_int> m_reuseGeneration = std::make_shared<std::atomic_int>(0);
     std::optional<aquatrack::application::ReusePlan> m_reuseOffer;
     std::string m_reuseVideoId;            // the media the offer is for

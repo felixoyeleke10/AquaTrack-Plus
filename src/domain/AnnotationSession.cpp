@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <stdexcept>
 
 namespace aquatrack::domain {
@@ -45,6 +46,14 @@ bool AnnotationSession::updateBox(const ObservationId &id, BoundingBox box) {
   value->humanVerified = true;
   return true;
 }
+bool AnnotationSession::add(Observation observation) {
+  if (observation.id.empty() || observation.box.area() <= 0 || find(observation.id))
+    return false;
+  checkpoint();
+  observation.humanVerified = true;  // a person drew it
+  m_observations.push_back(std::move(observation));
+  return true;
+}
 bool AnnotationSession::erase(const ObservationId &id) {
   if (!find(id))
     return false;
@@ -76,8 +85,13 @@ bool AnnotationSession::mergeTracks(const VideoId &videoId, LocalTrackId source,
   return true;
 }
 bool AnnotationSession::verifyTrack(const VideoId &videoId, LocalTrackId track) {
+  return verifyTracks(videoId, {track});
+}
+bool AnnotationSession::verifyTracks(const VideoId &videoId,
+                                     const std::vector<LocalTrackId> &tracks) {
+  const std::set<LocalTrackId> wanted(tracks.begin(), tracks.end());
   const auto pending = [&](const auto &value) {
-    return value.videoId == videoId && value.localTrackId == track &&
+    return value.videoId == videoId && wanted.count(value.localTrackId) &&
            !value.humanVerified;
   };
   if (std::none_of(m_observations.cbegin(), m_observations.cend(), pending))
@@ -89,8 +103,13 @@ bool AnnotationSession::verifyTrack(const VideoId &videoId, LocalTrackId track) 
   return true;
 }
 bool AnnotationSession::eraseTrack(const VideoId &videoId, LocalTrackId track) {
+  return eraseTracks(videoId, {track});
+}
+bool AnnotationSession::eraseTracks(const VideoId &videoId,
+                                    const std::vector<LocalTrackId> &tracks) {
+  const std::set<LocalTrackId> wanted(tracks.begin(), tracks.end());
   const auto inTrack = [&](const auto &value) {
-    return value.videoId == videoId && value.localTrackId == track;
+    return value.videoId == videoId && wanted.count(value.localTrackId);
   };
   if (std::none_of(m_observations.cbegin(), m_observations.cend(), inTrack))
     return false;

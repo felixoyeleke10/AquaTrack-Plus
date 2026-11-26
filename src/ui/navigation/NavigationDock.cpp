@@ -7,8 +7,12 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QFontMetrics>
+#include <QLabel>
 #include <QPainter>
+#include <QProgressBar>
 #include <QPushButton>
+
+#include <algorithm>
 
 using aquatrack::ui::Glyph;
 namespace palette = aquatrack::ui::palette;
@@ -144,10 +148,44 @@ NavigationDock::NavigationDock(QWidget* parent) : QWidget(parent)
     }
     row->addWidget(pages);
 
+    // Right: background work (saving, searching, detecting), only while it runs.
     auto* right = new QWidget(this);
     right->setProperty("role", "bare");
+    auto* rightRow = new QHBoxLayout(right);
+    rightRow->setContentsMargins(0, 0, 18, 0);
+    rightRow->setSpacing(10);
+    rightRow->addStretch(1);
+    m_activity = new QWidget(right);
+    m_activity->setProperty("role", "bare");
+    auto* activityRow = new QHBoxLayout(m_activity);
+    activityRow->setContentsMargins(0, 0, 0, 0);
+    activityRow->setSpacing(10);
+    m_activityText = new QLabel(m_activity);
+    m_activityText->setProperty("type", "dim");
+    activityRow->addWidget(m_activityText);
+    m_activityBar = new QProgressBar(m_activity);
+    m_activityBar->setObjectName(QStringLiteral("activityProgress"));
+    m_activityBar->setTextVisible(false);
+    m_activityBar->setFixedSize(140, 4);
+    activityRow->addWidget(m_activityBar, 0, Qt::AlignVCenter);
+    rightRow->addWidget(m_activity);
+    m_activity->hide();
     row->addWidget(right, 1);
     setCurrentPage(0);
+}
+
+void NavigationDock::setActivity(const QString& text, int percent)
+{
+    m_activity->setVisible(!text.isEmpty());
+    if (text.isEmpty())
+        return;
+    m_activityText->setText(text);
+    if (percent < 0) {
+        m_activityBar->setRange(0, 0);  // busy, no telling how long
+    } else {
+        m_activityBar->setRange(0, 100);
+        m_activityBar->setValue(std::clamp(percent, 0, 100));
+    }
 }
 
 void NavigationDock::setCurrentPage(int page)

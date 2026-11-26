@@ -3,6 +3,8 @@
 #include <QVector>
 #include <QWidget>
 
+class QLabel;
+class QProgressBar;
 class QPushButton;
 
 // The page bar along the bottom of the window, after the editing suites'
@@ -22,6 +24,9 @@ public:
     // Shown beside the product name; replaces a separate status bar. Empty
     // falls back to "Ready".
     void setStatusMessage(const QString& message);
+    // Background work, bottom right: what is happening and how far along
+    // (`percent` 0-100, or -1 when there is no telling). Empty text hides it.
+    void setActivity(const QString& text, int percent = -1);
 
 signals:
     void pageRequested(int page);
@@ -37,4 +42,7 @@ private:
     QVector<Entry> m_entries;
     QWidget* m_left = nullptr;
     QString m_status;
+    QWidget* m_activity = nullptr;
+    QLabel* m_activityText = nullptr;
+    QProgressBar* m_activityBar = nullptr;
 };

@@ -19,6 +19,8 @@ public:
   [[nodiscard]] bool relabel(const domain::ObservationId &id,
                              std::string className, float confidence);
   [[nodiscard]] bool erase(const domain::ObservationId &id);
+  [[nodiscard]] bool add(domain::Observation observation);
+  [[nodiscard]] bool updateBox(const domain::ObservationId &id, aquatrack::BoundingBox box);
   // Re-labels every observation of `source` from `fromFrame` onward as
   // `target`, in the open video.
   [[nodiscard]] bool mergeTracks(domain::LocalTrackId source,
@@ -27,6 +29,12 @@ public:
   // Accept (verify every box of) or reject (delete) a whole track in the
   // open video; both undoable.
   [[nodiscard]] bool verifyTrack(domain::LocalTrackId track);
+  [[nodiscard]] bool eraseTracks(const std::vector<domain::LocalTrackId> &tracks);
+  // One track that is really two fish: from `fromFrame` on it becomes
+  // `replacement`.
+  [[nodiscard]] bool splitTrack(domain::LocalTrackId track, domain::LocalTrackId replacement,
+                                std::int64_t fromFrame);
+  [[nodiscard]] bool verifyTracks(const std::vector<domain::LocalTrackId> &tracks);
   [[nodiscard]] bool eraseTrack(domain::LocalTrackId track);
   [[nodiscard]] bool hasSession() const { return m_session != nullptr; }
   [[nodiscard]] const domain::VideoId &videoId() const { return m_videoId; }
