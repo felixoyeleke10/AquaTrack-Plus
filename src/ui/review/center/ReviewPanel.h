@@ -51,6 +51,9 @@ public:
 
     // Header above the canvas: what is open, and where its boxes come from.
     void setMediaTitle(const QString& title, const QString& detail);
+    // A line offering analysis of this footage found elsewhere, with Use /
+    // Dismiss; empty hides it.
+    void setReuseOffer(const QString& text);
     // `details`: tooltip, for example which model produced the boxes.
     void setAnnotationSource(const QString& text, const QColor& accent,
                              const QString& details = {});
@@ -88,6 +91,8 @@ signals:
     void importAnnotationsRequested();
     void analyzeRequested();
     void analysisCancelRequested();
+    void reuseAccepted();
+    void reuseDismissed();
     // The reviewer dragged a panel's edge.
     void panelHeightsChanged();
     // The reviewer folded or unfolded a panel.
@@ -123,6 +128,8 @@ private:
     QString m_detectorName;
     void updateDetectorButton();
     QWidget* m_progressRow = nullptr;
+    QWidget* m_reuseRow = nullptr;
+    QLabel* m_reuseText = nullptr;
     QProgressBar* m_progress = nullptr;
     QLabel* m_progressText = nullptr;
     bool m_analysisRunning = false;

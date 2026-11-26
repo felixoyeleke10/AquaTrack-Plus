@@ -21,6 +21,9 @@ struct DetectorRun {
   // detections. Empty / 0 for runs recorded before they were stored.
   std::string tracker;
   double confidence = 0.0;
+  // Set when the boxes were copied from another media item with the same
+  // footage (a sequence's clip, another project) rather than detected here.
+  std::string source;
 };
 
 class JsonObservationRepository final : public domain::IObservationRepository {

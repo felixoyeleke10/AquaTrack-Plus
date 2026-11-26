@@ -191,6 +191,13 @@ ReviewPage::ReviewPage(QWidget* parent)
         refreshHistoryState();
     });
     connect(m_insightPanel, &InsightPanel::mergeTracksRequested, this, &ReviewPage::mergeTracks);
+    connect(m_reviewPanel, &ReviewPanel::reuseAccepted, this, &ReviewPage::applyReuse);
+    connect(m_reviewPanel, &ReviewPanel::reuseDismissed, this, [this] {
+        if (!m_reuseVideoId.empty())
+            m_reuseDismissed.insert(m_reuseVideoId);
+        m_reuseOffer.reset();
+        m_reviewPanel->setReuseOffer(QString());
+    });
     // ---- Track review: evidence, the queue's jumps, and whole-track verdicts.
     connect(m_insightPanel, &InsightPanel::trackSelected, this, [this](qint64 track) {
         m_evidenceTrack = track;
@@ -310,6 +317,9 @@ void ReviewPage::closeMedia()
     m_controller->close();
     m_sequenceDirectory.clear();
     m_evidenceTrack = 0;  // track numbers belong to the media they came from
+    m_reuseGeneration->fetch_add(1);  // an offer still being searched for is moot
+    m_reuseOffer.reset();
+    m_reviewPanel->setReuseOffer(QString());
     m_videoId.clear();
     m_groundTruth.clear();
     m_annotations.clear();
@@ -494,6 +504,9 @@ void ReviewPage::refreshHeader()
                 detector += QStringLiteral(" + ") + tracker;
                 provenance += QStringLiteral("\nTracked with %1").arg(tracker);
             }
+            if (!run->source.empty())
+                provenance += QStringLiteral("\nReused from %1, where this footage was analysed")
+                                  .arg(QString::fromStdString(run->source));
             if (run->confidence > 0.0)
                 provenance += QStringLiteral(
                                   "\nDetection threshold %1. Dashed boxes scored below it and "
@@ -618,6 +631,10 @@ void ReviewPage::startAnnotationSession()
                 QString error;
                 if (!m_annotationController->save(&error))
                     QMessageBox::warning(this, QStringLiteral("Observation storage failed"), error);
+            } else {
+                // Nothing here yet: the same footage may have been analysed
+                // as part of another item, or in another project.
+                searchForReusableAnalysis();
             }
         }
     } catch (const std::exception& failure) {
@@ -822,6 +839,135 @@ void ReviewPage::refreshFrameDetail()
     m_insightPanel->setCurrentObservations(m_currentObservations);
     m_insightPanel->setCurrentFrame(m_currentFrame);
     refreshHistoryState();
+}
+
+// ------------------------------------------------- Reusing earlier analysis
+
+void ReviewPage::setFootageContext(const QStringList& projectMedia, const QString& store,
+                                   const QStringList& otherProjects, const QString& preferredModelId)
+{
+    m_projectMedia = projectMedia;
+    m_storePath = store;
+    m_otherProjects = otherProjects;
+    m_preferredModelId = preferredModelId;
+}
+
+void ReviewPage::searchForReusableAnalysis()
+{
+    const int generation = m_reuseGeneration->fetch_add(1) + 1;
+    m_reuseOffer.reset();
+    m_reviewPanel->setReuseOffer(QString());
+    const media::MediaSource target = m_controller->source();
+    if (!target.isOpen() || m_videoId.empty() || m_reuseDismissed.count(m_videoId))
+        return;
+    m_reuseVideoId = m_videoId;
+
+    QPointer<ReviewPage> guard(this);
+    auto current = m_reuseGeneration;
+    const QStringList media = m_projectMedia;
+    const QString store = m_storePath;
+    const QStringList others = m_otherProjects;
+    const QString preferred = m_preferredModelId;
+    m_reusePool.start([guard, current, generation, target, media, store, others, preferred] {
+        // This project first: its store read afresh, so the UI's open copy is
+        // never touched from this thread.
+        aquatrack::application::ReusePlan plan;
+        if (!store.isEmpty()) {
+            aquatrack::data::JsonObservationRepository repository(store);
+            std::string error;
+            if (repository.open(error))
+                plan = aquatrack::application::planReuse(
+                    target, aquatrack::application::candidatesInStore(target, media, repository),
+                    preferred);
+        }
+        // Then recent projects, most recent first; the first that has it wins.
+        const QString ownStore = QDir::cleanPath(QFileInfo(store).absoluteFilePath());
+        for (const QString& file : others) {
+            if (!plan.empty() || current->load() != generation)
+                break;
+            aquatrack::application::ProjectFootage project;
+            if (!aquatrack::application::readProjectFootage(file, project) ||
+                QDir::cleanPath(QFileInfo(project.storePath).absoluteFilePath())
+                        .compare(ownStore, Qt::CaseInsensitive) == 0 ||
+                !QFileInfo::exists(project.storePath))
+                continue;
+            aquatrack::data::JsonObservationRepository repository(project.storePath);
+            std::string error;
+            if (!repository.open(error))
+                continue;
+            plan = aquatrack::application::planReuse(
+                target,
+                aquatrack::application::candidatesInStore(
+                    target, project.mediaPaths, repository,
+                    QStringLiteral("project “%1” › ").arg(project.name)),
+                preferred);
+        }
+        if (!guard || plan.empty())
+            return;
+        QMetaObject::invokeMethod(
+            guard.data(),
+            [guard, current, generation, plan = std::move(plan)] {
+                if (!guard || current->load() != generation)
+                    return;
+                auto* page = guard.data();
+                // Still the same media, and still nothing of its own?
+                if (page->m_videoId != page->m_reuseVideoId || !page->m_repository ||
+                    page->m_repository->containsVideo(page->m_videoId))
+                    return;
+                const QLocale locale = QLocale::system();
+                QString model;
+                if (plan.run && !plan.run->modelName.empty())
+                    model = QString::fromStdString(plan.run->modelName);
+                QString what = plan.observations.empty()
+                                   ? QStringLiteral("no fish were found")
+                                   : QStringLiteral("%1 boxes").arg(
+                                         locale.toString(qlonglong(plan.observations.size())));
+                if (plan.verified > 0)
+                    what += QStringLiteral(", %1 verified").arg(locale.toString(plan.verified));
+                if (!model.isEmpty())
+                    what += QStringLiteral(", ") + model;
+                QString text = QStringLiteral("This footage was already analysed in %1 (%2).")
+                                   .arg(plan.sources.join(QStringLiteral(", ")), what);
+                if (plan.coveredSegments < plan.totalSegments)
+                    text += QStringLiteral(" It covers %1 of this sequence's %2 clips; the rest "
+                                           "would need Detect & track.")
+                                .arg(plan.coveredSegments)
+                                .arg(plan.totalSegments);
+                page->m_reuseOffer = plan;
+                page->m_reviewPanel->setReuseOffer(text);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void ReviewPage::applyReuse()
+{
+    if (!m_reuseOffer || !m_repository || m_videoId != m_reuseVideoId)
+        return;
+    const auto plan = std::move(*m_reuseOffer);
+    m_reuseOffer.reset();
+    m_reviewPanel->setReuseOffer(QString());
+    if (m_annotationController && m_annotationController->isDirty() && !maybeSaveAnnotations())
+        return;
+    std::string message;
+    if (!m_repository->replaceObservationsForVideo(m_videoId, plan.observations, message)) {
+        QMessageBox::warning(this, QStringLiteral("Could not reuse the analysis"),
+                             QString::fromStdString(message));
+        return;
+    }
+    if (plan.run)
+        (void)m_repository->setDetector(m_videoId, *plan.run, message);
+    startAnnotationSession();
+    annotationsEdited();
+    refreshHeader();
+    refreshHistoryState();
+    const QString note = QStringLiteral("Reused %1 boxes (%2 verified) from %3")
+                             .arg(QLocale::system().toString(qlonglong(plan.observations.size())))
+                             .arg(plan.verified)
+                             .arg(plan.sources.join(QStringLiteral(", ")));
+    m_reviewPanel->activityLog()->append(note, LogView::Kind::Success);
+    emit statusMessage(note);
+    emit observationsChanged();
 }
 
 void ReviewPage::sendTrackEvidence()
@@ -1176,6 +1322,10 @@ bool ReviewPage::replaceObservations(const media::MediaSource& media,
         QMessageBox::warning(this, QStringLiteral("Could not save annotations"),
                              QString::fromStdString(message));
         return false;
+    }
+    if (videoId == m_reuseVideoId) {  // it has its own analysis now
+        m_reuseOffer.reset();
+        m_reviewPanel->setReuseOffer(QString());
     }
     if (onScreen) {
         startAnnotationSession();

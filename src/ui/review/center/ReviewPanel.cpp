@@ -656,8 +656,34 @@ QWidget* ReviewPanel::buildHeader()
     m_progressRow->hide();
     column->addWidget(m_progressRow);
 
+    // Analysis of this footage found elsewhere (a sequence it is a clip of,
+    // another project): offered, never applied without asking.
+    m_reuseRow = new QWidget(header);
+    m_reuseRow->setObjectName(QStringLiteral("reuseOffer"));
+    auto* reuseLayout = new QHBoxLayout(m_reuseRow);
+    reuseLayout->setContentsMargins(0, 2, 0, 0);
+    reuseLayout->setSpacing(8);
+    m_reuseText = typedLabel(QString(), "small", m_reuseRow);
+    m_reuseText->setWordWrap(true);
+    reuseLayout->addWidget(m_reuseText, 1);
+    auto* reuse = textButton(QStringLiteral("Use these detections"), m_reuseRow, "primary");
+    reuse->setObjectName(QStringLiteral("acceptReuse"));
+    connect(reuse, &QPushButton::clicked, this, &ReviewPanel::reuseAccepted);
+    reuseLayout->addWidget(reuse);
+    auto* dismiss = textButton(QStringLiteral("Dismiss"), m_reuseRow);
+    connect(dismiss, &QPushButton::clicked, this, &ReviewPanel::reuseDismissed);
+    reuseLayout->addWidget(dismiss);
+    m_reuseRow->hide();
+    column->addWidget(m_reuseRow);
+
     setMediaActionsEnabled(false);
     return header;
+}
+
+void ReviewPanel::setReuseOffer(const QString& text)
+{
+    m_reuseText->setText(text);
+    m_reuseRow->setVisible(!text.isEmpty());
 }
 
 void ReviewPanel::setMediaTitle(const QString& title, const QString& detail)

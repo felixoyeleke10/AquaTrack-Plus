@@ -1,5 +1,6 @@
 #include "application/AnalysisRunner.h"
 #include "application/AnnotationImporter.h"
+#include "application/FootageReuse.h"
 #include "application/MediaImporter.h"
 #include "application/ModelImporter.h"
 #include "application/ProjectLayout.h"
@@ -43,7 +44,58 @@ void usage(QTextStream &stream) {
             "  aquatrack-cli project analyze <file.aqp> <media> --model <id>\n"
             "                [--confidence <model's tuned value, else 0.35>]\n"
             "                [--tracker botsort|bytetrack|iou]\n"
-            "      Runs detection and tracking over the media and stores the tracks.\n";
+            "      Runs detection and tracking over the media and stores the tracks.\n"
+            "  aquatrack-cli project reuse <file.aqp> [--apply]\n"
+            "      For media with no analysis of its own, finds the same footage\n"
+            "      analysed in another item (a sequence's clip, a clip's sequence)\n"
+            "      and lists it; --apply stores it for those items.\n";
+}
+
+int reuse(const QString &projectFile, bool apply) {
+  QTextStream out(stdout);
+  QTextStream err(stderr);
+  aquatrack::application::ProjectFootage footage;
+  if (!aquatrack::application::readProjectFootage(projectFile, footage)) {
+    err << "error: cannot read project " << projectFile << '\n';
+    return 2;
+  }
+  aquatrack::data::JsonObservationRepository store(footage.storePath);
+  std::string error;
+  if (!store.open(error)) {
+    err << "error: " << QString::fromStdString(error) << '\n';
+    return 2;
+  }
+  const QLocale locale = QLocale::system();
+  int found = 0;
+  int applied = 0;
+  for (const QString &path : footage.mediaPaths) {
+    aquatrack::media::MediaSource target;
+    if (!target.open(path) || store.containsVideo(target.name().toStdString()))
+      continue;  // missing, or already has its own analysis
+    const auto plan = aquatrack::application::planReuse(
+        target, aquatrack::application::candidatesInStore(target, footage.mediaPaths, store));
+    if (plan.empty())
+      continue;
+    ++found;
+    out << target.name() << ": " << locale.toString(qlonglong(plan.observations.size()))
+        << " boxes (" << plan.verified << " verified) from " << plan.sources.join(QStringLiteral(", "))
+        << ", " << plan.coveredSegments << "/" << plan.totalSegments << " clips\n";
+    if (apply) {
+      if (!store.replaceObservationsForVideo(target.name().toStdString(), plan.observations, error) ||
+          (plan.run && !store.setDetector(target.name().toStdString(), *plan.run, error))) {
+        err << "error: " << QString::fromStdString(error) << '\n';
+        return 2;
+      }
+      ++applied;
+    }
+  }
+  out << found << " media item(s) can reuse earlier analysis";
+  if (apply)
+    out << "; stored for " << applied;
+  else if (found > 0)
+    out << "; run again with --apply to store it";
+  out << '\n';
+  return 0;
 }
 int datasets(const QString &root, bool json) {
   const auto result = aquatrack::data::DatasetCatalog().scan(root);
@@ -428,6 +480,8 @@ int main(int argc, char *argv[]) {
       return importAnnotations(arguments[3], arguments[4], arguments[5]);
     if (arguments[2] == QStringLiteral("analyze") && arguments.size() >= 5)
       return analyze(arguments[3], arguments[4], arguments.mid(5));
+    if (arguments[2] == QStringLiteral("reuse") && arguments.size() >= 4)
+      return reuse(arguments[3], arguments.mid(4).contains(QStringLiteral("--apply")));
     return project(arguments[2], json);
   }
   QTextStream err(stderr);

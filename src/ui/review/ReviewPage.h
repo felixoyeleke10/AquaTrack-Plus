@@ -2,6 +2,7 @@
 
 #include "analytics/SurveyAnalytics.h"
 #include "application/AnalysisRunner.h"
+#include "application/FootageReuse.h"
 #include "application/TrackQuality.h"
 #include "data/BrackishMotSequence.h"
 #include "data/media/MediaSource.h"
@@ -16,6 +17,8 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
+#include <set>
 #include <vector>
 
 class InsightPanel;
@@ -58,6 +61,11 @@ public:
     void setProjectFolders(const QString& exports, const QString& annotations,
                            const QString& snapshots);
     void setFrameCacheSize(int frames);
+    // Where earlier analysis of the same footage may be: this project's media
+    // items and store, other projects (their .aqp files), and the model the
+    // project runs (preferred when several analysed the same footage).
+    void setFootageContext(const QStringList& projectMedia, const QString& store,
+                           const QStringList& otherProjects, const QString& preferredModelId);
     // Closes whatever is on screen (used when another project opens: its
     // media and annotations belong to the project that was closed).
     void closeMedia();
@@ -134,6 +142,10 @@ private:
     [[nodiscard]] aquatrack::data::DetectorRun detectionRun() const;
     // Every box of the fish shown in the evidence card, to the right rail.
     void sendTrackEvidence();
+    // Looks, off the UI thread, for analysis of the open media's footage in
+    // other items of this project and then in recent projects; offers it.
+    void searchForReusableAnalysis();
+    void applyReuse();
     void buildFilmstrip();
     void updateSequenceNavigator();
     void rebuildFrameIndex();
@@ -192,4 +204,15 @@ private:
 
     QThreadPool m_thumbnailPool;
     std::shared_ptr<std::atomic_int> m_filmstripGeneration = std::make_shared<std::atomic_int>(0);
+
+    // ---- Reusing analysis of the same footage done elsewhere
+    QStringList m_projectMedia;
+    QString m_storePath;
+    QStringList m_otherProjects;
+    QString m_preferredModelId;
+    QThreadPool m_reusePool;
+    std::shared_ptr<std::atomic_int> m_reuseGeneration = std::make_shared<std::atomic_int>(0);
+    std::optional<aquatrack::application::ReusePlan> m_reuseOffer;
+    std::string m_reuseVideoId;            // the media the offer is for
+    std::set<std::string> m_reuseDismissed;  // not offered again this session
 };

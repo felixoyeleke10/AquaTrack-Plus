@@ -1704,6 +1704,9 @@ void MainWindow::refreshDashboard() {
                           m_projectController->observationStorePath(),
                           m_projectController->isDirty(), effectiveDetectorId());
   m_dashboard->setRecentProjects(recentProjects());
+  // Where Review looks for earlier analysis of the footage it opens.
+  m_review->setFootageContext(media, project ? m_projectController->observationStorePath() : QString(),
+                              recentProjects(), effectiveDetectorId());
 }
 
 void MainWindow::recordReviewSession() {

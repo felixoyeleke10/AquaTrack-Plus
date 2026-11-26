@@ -112,7 +112,8 @@ bool JsonObservationRepository::open(std::string &error) {
         object.value("modelName").toString().toStdString(),
         object.value("atMs").toInteger(),
         object.value("tracker").toString().toStdString(),
-        object.value("confidence").toDouble(0.0)};
+        object.value("confidence").toDouble(0.0),
+        object.value("source").toString().toStdString()};
   }
   return true;
 }
@@ -260,6 +261,8 @@ bool JsonObservationRepository::persist(std::string &error) const {
       entry.insert("tracker", QString::fromStdString(run.tracker));
     if (run.confidence > 0.0)
       entry.insert("confidence", run.confidence);
+    if (!run.source.empty())
+      entry.insert("source", QString::fromStdString(run.source));
     detectors.insert(QString::fromStdString(id), entry);
   }
   QJsonObject root{{"version", 1},

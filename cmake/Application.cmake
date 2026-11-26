@@ -13,6 +13,8 @@ add_library(aquatrack-application
     src/application/ModelImporter.h
     src/application/ProjectLayout.cpp
     src/application/ProjectLayout.h
+    src/application/FootageReuse.cpp
+    src/application/FootageReuse.h
     src/application/ProjectSummary.cpp
     src/application/ProjectSummary.h
     src/application/ReviewSession.cpp
