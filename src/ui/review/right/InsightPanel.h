@@ -1,15 +1,18 @@
 #pragma once
 
 #include "analytics/SurveyAnalytics.h"
+#include "application/DuplicateTracks.h"
 #include "application/TrackQuality.h"
 #include "domain/ScientificTypes.h"
 
 #include <QHash>
 #include <QFrame>
+#include <QImage>
 #include <QVector>
 
 #include <vector>
 
+class QCheckBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
@@ -31,6 +34,14 @@ public:
     explicit InsightPanel(QWidget* parent = nullptr);
 
     void setIdSwitches(const std::vector<aquatrack::analytics::IdSwitchCandidate>& candidates);
+    // Tracks that may be one fish boxed twice, the closest first.
+    void setDuplicates(std::vector<aquatrack::application::DuplicatePair> pairs);
+    // The pair on show while its tab is open, nullptr otherwise.
+    [[nodiscard]] const aquatrack::application::DuplicatePair* shownDuplicate() const;
+    // A frame came up: the picture of the pair, if it is the one it needs.
+    // Boxes are in pixels of `sourceSize`.
+    void setFramePicture(int frame, const QImage& image, const QSize& sourceSize);
+    void showDuplicatesPage();
     void setConfidenceSeries(const QVector<double>& values, double latest);
     // Figures under the confidence chart; `observations` 0 shows none.
     void setQuality(double meanConfidence, double lowConfidenceShare, double verifiedShare,
@@ -97,6 +108,11 @@ signals:
     void redoRequested();
     void saveRequested();
     void mergeTracksRequested(qint64 source, qint64 target);
+    // The pair to look at changed: show its frame.
+    void duplicateShown();
+    // The reviewer's answer; `pair.keep` is the track whose boxes stay.
+    void sameFishRequested(aquatrack::application::DuplicatePair pair);
+    void twoFishRequested(aquatrack::application::DuplicatePair pair);
     // A moment in the sequence, as a timestamp in milliseconds.
     void frameRequested(int timestampMs);
 
@@ -106,10 +122,16 @@ protected:
 
 private:
     class EvidenceStrip;
+    class PairPicture;
 
     QWidget* buildFramePage();
     QWidget* buildQueuePage();
     QWidget* buildSwitchPage();
+    QWidget* buildDuplicatePage();
+    void fillDuplicates();
+    void showDuplicate(int row);
+    void refreshDuplicate();
+    void answerDuplicate(bool sameFish);
     QWidget* buildConfidencePage();
     QWidget* buildEvidenceCard();
     void rebuildQueue();
@@ -133,6 +155,7 @@ private:
     int m_framePage = -1;
     int m_queuePage = -1;
     int m_switchPage = -1;
+    int m_duplicatePage = -1;
     int m_confidencePage = -1;
     qint64 m_focusTrack = 0;
 
@@ -178,6 +201,21 @@ private:
     QPushButton* m_reviewClip = nullptr;
     QLabel* m_switchListTitle = nullptr;
     QListWidget* m_switchList = nullptr;
+
+    // ---- Duplicates
+    std::vector<aquatrack::application::DuplicatePair> m_pairs;  // all of them
+    aquatrack::application::DuplicatePair m_pair;                // the one on show
+    bool m_pairShown = false;
+    int m_pairsListed = 0;
+    QLabel* m_pairEmpty = nullptr;
+    QWidget* m_pairContent = nullptr;
+    PairPicture* m_pairPicture = nullptr;
+    QLabel* m_pairFacts = nullptr;
+    QPushButton* m_sameFish = nullptr;
+    QPushButton* m_twoFish = nullptr;
+    QPushButton* m_swapPair = nullptr;
+    QListWidget* m_pairList = nullptr;
+    QCheckBox* m_loosePairs = nullptr;
 
     // ---- Confidence
     aquatrack::ui::LineChart* m_confidenceChart = nullptr;

@@ -210,6 +210,18 @@ target_include_directories(aquatrack-detection-merge-tests PRIVATE tests/unit/na
 target_link_libraries(aquatrack-detection-merge-tests PRIVATE aquatrack-application)
 add_test(NAME AquaTrackDetectionMerge COMMAND aquatrack-detection-merge-tests)
 
+add_executable(aquatrack-duplicate-tracks-tests
+    tests/unit/native/DuplicateTracksTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-duplicate-tracks-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-duplicate-tracks-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackDuplicateTracks COMMAND aquatrack-duplicate-tracks-tests)
+
+add_executable(aquatrack-duplicate-review-tests
+    tests/ui/DuplicateReviewTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-duplicate-review-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-duplicate-review-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackDuplicateReview COMMAND aquatrack-duplicate-review-tests)
+
 add_executable(aquatrack-frame-complete-tests tests/ui/FrameCompleteTests.cpp tests/unit/native/TestSupport.h)
 target_include_directories(aquatrack-frame-complete-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
 target_link_libraries(aquatrack-frame-complete-tests PRIVATE aquatrack-ui)

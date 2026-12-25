@@ -6,6 +6,7 @@
 #include "ui/common/InspectorTabs.h"
 #include "ui/common/Widgets.h"
 
+#include <QCheckBox>
 #include <QLocale>
 #include <QDateTime>
 #include <QClipboard>
@@ -302,6 +303,82 @@ public:
 // score - accent where detected, dim where the tracker kept it below the
 // threshold, green where verified - and gaps where it was lost. The line
 // marks the frame on screen.
+// The two boxes of a possible duplicate, enlarged: the one that would stay is
+// solid, the one that would go is dashed.
+class InsightPanel::PairPicture final : public QWidget {
+public:
+    explicit PairPicture(QWidget* parent) : QWidget(parent)
+    {
+        setProperty("role", "bare");
+        setFixedHeight(210);
+    }
+
+    void setBoxes(const QRectF& keep, const QRectF& drop, const QColor& keepColour, const QColor& dropColour)
+    {
+        m_keep = keep;
+        m_drop = drop;
+        m_keepColour = keepColour;
+        m_dropColour = dropColour;
+        update();
+    }
+    void setImage(const QImage& image, const QSize& sourceSize)
+    {
+        m_image = image;
+        m_source = sourceSize.isEmpty() ? image.size() : sourceSize;
+        update();
+    }
+    [[nodiscard]] bool hasImage() const { return !m_image.isNull(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        QPainterPath frame;
+        frame.addRoundedRect(QRectF(rect()), 6, 6);
+        painter.setClipPath(frame);
+        painter.fillRect(rect(), palette::Sunken);
+        if (m_image.isNull() || m_keep.isEmpty()) {
+            painter.setPen(palette::TextDim);
+            painter.drawText(rect(), Qt::AlignCenter, QStringLiteral("Loading the picture\u2026"));
+            return;
+        }
+        // Both boxes with some water around them, in the shape of this widget.
+        const QRectF both = m_keep.united(m_drop);
+        const qreal shape = qreal(width()) / height();
+        const qreal tall = std::max(both.height() * 1.7, both.width() * 1.7 / shape);
+        QRectF part(0, 0, tall * shape, tall);
+        part.moveCenter(both.center());
+        // No empty margin beyond the picture for a fish at its edge.
+        const auto within = [](qreal start, qreal length, qreal limit) {
+            return length >= limit ? (limit - length) / 2 : std::clamp(start, 0.0, limit - length);
+        };
+        part.moveTo(within(part.left(), part.width(), m_source.width()),
+                    within(part.top(), part.height(), m_source.height()));
+        const qreal scale = height() / part.height();
+        painter.translate(-part.topLeft() * scale);
+        painter.drawImage(QRectF(0, 0, m_source.width() * scale, m_source.height() * scale), m_image);
+        const auto box = [&](const QRectF& area, const QColor& colour, Qt::PenStyle style) {
+            const QRectF at(area.topLeft() * scale, area.size() * scale);
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(QColor(0, 0, 0, 150), 4));
+            painter.drawRect(at);
+            painter.setPen(QPen(colour, 2, style));
+            painter.drawRect(at);
+        };
+        box(m_drop, m_dropColour, Qt::DashLine);
+        box(m_keep, m_keepColour, Qt::SolidLine);
+    }
+
+private:
+    QImage m_image;
+    QSize m_source;
+    QRectF m_keep;
+    QRectF m_drop;
+    QColor m_keepColour;
+    QColor m_dropColour;
+};
+
 class InsightPanel::EvidenceStrip final : public QWidget {
 public:
     explicit EvidenceStrip(QWidget* parent) : QWidget(parent)
@@ -390,17 +467,26 @@ InsightPanel::InsightPanel(QWidget* parent) : QFrame(parent)
     m_queuePage = m_tabs->addPage(QStringLiteral("To check"), buildQueuePage(),
                                   QStringLiteral("Unverified tracks, most doubtful first: A accepts, "
                                                  "R rejects"));
-    m_switchPage = m_tabs->addPage(QStringLiteral("ID switches"), buildSwitchPage(),
+    m_switchPage = m_tabs->addPage(QStringLiteral("Switches"), buildSwitchPage(),
                                    QStringLiteral("Tracks that are probably the same animal"));
-    m_confidencePage = m_tabs->addPage(QStringLiteral("Confidence"),
+    m_duplicatePage = m_tabs->addPage(QStringLiteral("Duplicates"), buildDuplicatePage(),
+                                      QStringLiteral("Fish that may have been boxed twice"));
+    m_confidencePage = m_tabs->addPage(QStringLiteral("Scores"),
                                        buildConfidencePage(),
                                        QStringLiteral("How sure the detector was, over time"));
+    connect(m_tabs, &InspectorTabs::currentPageChanged, this, [this](int page) {
+        if (page != m_duplicatePage)
+            return;
+        m_pairList->setFocus();
+        emit duplicateShown();
+    });
     outer->addWidget(panel, 1);
     outer->addWidget(buildEvidenceCard());
 
     setEditingEnabled(false);
     setCurrentObservations({});
     setIdSwitches({});
+    setDuplicates({});
     setConfidenceSeries({}, 0.0);
     setQuality(0, 0, 0, 0);
 }
@@ -598,6 +684,200 @@ void InsightPanel::showSwitch(int index)
     m_switchBadge->setText(strong ? QStringLiteral("Likely") : QStringLiteral("Worth a look"));
     m_switchBadge->setAccent(strong ? palette::Warning : palette::TextSecondary);
 }
+
+// ------------------------------------------------------------- Duplicates
+
+QWidget* InsightPanel::buildDuplicatePage()
+{
+    auto* page = bare(nullptr);
+    auto* column = new QVBoxLayout(page);
+    column->setContentsMargins(12, 12, 12, 8);
+    column->setSpacing(8);
+
+    m_pairEmpty = typedLabel(QString(), "dim", page);
+    m_pairEmpty->setWordWrap(true);
+    m_pairEmpty->setContentsMargins(4, 0, 4, 0);
+    column->addWidget(m_pairEmpty);
+
+    m_pairContent = bare(page);
+    auto* body = new QVBoxLayout(m_pairContent);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(8);
+    m_pairPicture = new PairPicture(m_pairContent);
+    body->addWidget(m_pairPicture);
+    m_pairFacts = typedLabel(QString(), "dim", m_pairContent);
+    m_pairFacts->setObjectName(QStringLiteral("duplicateFacts"));
+    m_pairFacts->setWordWrap(true);
+    m_pairFacts->setTextFormat(Qt::RichText);
+    body->addWidget(m_pairFacts);
+
+    auto* answers = new QHBoxLayout;
+    answers->setContentsMargins(0, 0, 0, 0);
+    answers->setSpacing(8);
+    m_sameFish = textButton(QStringLiteral("Same fish"), m_pairContent, "primary");
+    m_sameFish->setObjectName(QStringLiteral("sameFish"));
+    m_twoFish = textButton(QStringLiteral("Two fish"), m_pairContent);
+    m_twoFish->setObjectName(QStringLiteral("twoFish"));
+    m_twoFish->setToolTip(QStringLiteral("Keep both, and do not ask again (D)"));
+    answers->addWidget(m_sameFish, 1);
+    answers->addWidget(m_twoFish, 1);
+    body->addLayout(answers);
+    m_swapPair = textButton(QStringLiteral("Keep the other box instead"), m_pairContent, "ghost");
+    m_swapPair->setObjectName(QStringLiteral("swapDuplicate"));
+    m_swapPair->setToolTip(QStringLiteral("Swap which of the two boxes stays (X)"));
+    body->addWidget(m_swapPair);
+    column->addWidget(m_pairContent);
+
+    m_pairList = rowList(QStringLiteral("duplicatePairs"), page);
+    m_pairList->setItemDelegate(new SwitchDelegate(m_pairList));
+    m_pairList->installEventFilter(this);
+    column->addWidget(m_pairList, 1);
+    column->addStretch();
+    m_loosePairs = new QCheckBox(page);
+    m_loosePairs->setObjectName(QStringLiteral("loosePairs"));
+    m_loosePairs->setToolTip(QStringLiteral("Pairs whose boxes match by less than half. More of these are two fish."));
+    column->addWidget(m_loosePairs);
+
+    connect(m_sameFish, &QPushButton::clicked, this, [this] { answerDuplicate(true); });
+    connect(m_twoFish, &QPushButton::clicked, this, [this] { answerDuplicate(false); });
+    connect(m_swapPair, &QPushButton::clicked, this, [this] {
+        std::swap(m_pair.keep, m_pair.drop);
+        std::swap(m_pair.keepBoxes, m_pair.dropBoxes);
+        std::swap(m_pair.keepBox, m_pair.dropBox);
+        refreshDuplicate();
+        m_pairList->setFocus();
+    });
+    connect(m_pairList, &QListWidget::currentRowChanged, this, &InsightPanel::showDuplicate);
+    // Clicking the pair on show goes back to its frame.
+    connect(m_pairList, &QListWidget::itemClicked, this, [this] { emit duplicateShown(); });
+    connect(m_loosePairs, &QCheckBox::toggled, this, [this] { fillDuplicates(); });
+    return page;
+}
+
+void InsightPanel::setDuplicates(std::vector<aquatrack::application::DuplicatePair> pairs)
+{
+    m_pairs = std::move(pairs);
+    fillDuplicates();
+}
+
+void InsightPanel::fillDuplicates()
+{
+    const int close = int(std::count_if(m_pairs.begin(), m_pairs.end(), [](const auto& pair) { return pair.close(); }));
+    const int loose = int(m_pairs.size()) - close;
+    m_pairsListed = m_loosePairs->isChecked() ? int(m_pairs.size()) : close;
+    const QLocale locale = QLocale::system();
+    m_loosePairs->setText(QStringLiteral("Include %1 looser matches").arg(locale.toString(loose)));
+    m_loosePairs->setVisible(loose > 0);
+    m_tabs->setPageCount(m_duplicatePage, close);
+
+    // Stay on the pair on show, or else at the same place in the list: after
+    // an answer that is the next pair.
+    int row = std::max(0, m_pairList->currentRow());
+    for (int index = 0; index < m_pairsListed && m_pairShown; ++index) {
+        const auto& pair = m_pairs[std::size_t(index)];
+        if ((pair.keep == m_pair.keep && pair.drop == m_pair.drop) ||
+            (pair.keep == m_pair.drop && pair.drop == m_pair.keep)) {
+            row = index;
+            break;
+        }
+    }
+    {
+        const QSignalBlocker blocker(m_pairList);
+        m_pairList->clear();
+        for (int index = 0; index < m_pairsListed; ++index) {
+            const auto& pair = m_pairs[std::size_t(index)];
+            auto* item = new QListWidgetItem(QStringLiteral("Tracks %1 and %2").arg(pair.keep).arg(pair.drop), m_pairList);
+            item->setData(kTrailingRole, QStringLiteral("%1   %2")
+                                             .arg(pair.overlapFrames == 1 ? QStringLiteral("1 frame")
+                                                                          : QStringLiteral("%1 frames").arg(pair.overlapFrames),
+                                                  percent(pair.meanOverlap)));
+        }
+    }
+    const bool any = m_pairsListed > 0;
+    m_pairContent->setVisible(any);
+    m_pairList->setVisible(any);
+    m_pairEmpty->setVisible(!any);
+    m_pairEmpty->setText(loose > 0 ? QStringLiteral("No close matches left. The looser ones below are more often two "
+                                                    "fish side by side.")
+                                   : QStringLiteral("No fish looks boxed twice."));
+    if (!any) {
+        m_pairShown = false;
+        return;
+    }
+    row = std::min(row, m_pairsListed - 1);
+    m_pairList->setCurrentRow(row);
+    showDuplicate(row);  // the row may be the same and the pair another
+}
+
+void InsightPanel::showDuplicate(int row)
+{
+    if (row < 0 || row >= m_pairsListed)
+        return;
+    const auto& pair = m_pairs[std::size_t(row)];
+    const bool swapped = m_pairShown && pair.keep == m_pair.drop && pair.drop == m_pair.keep;
+    const bool same = m_pairShown && pair.bestFrame == m_pair.bestFrame &&
+                      (swapped || (pair.keep == m_pair.keep && pair.drop == m_pair.drop));
+    if (same)
+        return;
+    m_pair = pair;
+    m_pairShown = true;
+    m_pairPicture->setImage({}, {});
+    refreshDuplicate();
+    if (shownDuplicate())
+        emit duplicateShown();
+}
+
+void InsightPanel::refreshDuplicate()
+{
+    const auto area = [](const aquatrack::BoundingBox& box) {
+        return QRectF(QPointF(box.x1, box.y1), QPointF(box.x2, box.y2));
+    };
+    const QColor keep = trackColor(int(m_pair.keep));
+    // Two tracks can share a colour; the dashes alone are easy to miss.
+    QColor drop = trackColor(int(m_pair.drop));
+    if (std::abs(keep.hslHue() - drop.hslHue()) < 25)
+        drop = palette::Danger;
+    m_pairPicture->setBoxes(area(m_pair.keepBox), area(m_pair.dropBox), keep, drop);
+    m_pairFacts->setText(
+        QStringLiteral("<span style='color:%1'>\u2501\u2501</span> Track %2 stays &nbsp;&nbsp; "
+                       "<span style='color:%3'>\u2505\u2505</span> Track %4 goes<br>"
+                       "On each other in %5 of the %6 frames both are in")
+            .arg(keep.name())
+            .arg(m_pair.keep)
+            .arg(drop.name())
+            .arg(m_pair.drop)
+            .arg(m_pair.overlapFrames)
+            .arg(m_pair.sharedFrames));
+    m_sameFish->setToolTip(QStringLiteral("Remove the double boxes; any others of track %1 join track %2 (S)")
+                               .arg(m_pair.drop)
+                               .arg(m_pair.keep));
+}
+
+void InsightPanel::answerDuplicate(bool sameFish)
+{
+    // Not before the picture is there to judge by.
+    if (!m_editingEnabled || !shownDuplicate() || !m_pairPicture->hasImage())
+        return;
+    const auto pair = m_pair;
+    if (sameFish)
+        emit sameFishRequested(pair);
+    else
+        emit twoFishRequested(pair);
+    m_pairList->setFocus();
+}
+
+const aquatrack::application::DuplicatePair* InsightPanel::shownDuplicate() const
+{
+    return m_pairShown && m_tabs->currentPage() == m_duplicatePage ? &m_pair : nullptr;
+}
+
+void InsightPanel::setFramePicture(int frame, const QImage& image, const QSize& sourceSize)
+{
+    if (shownDuplicate() && frame == m_pair.bestFrame)
+        m_pairPicture->setImage(image, sourceSize);
+}
+
+void InsightPanel::showDuplicatesPage() { m_tabs->setCurrentPage(m_duplicatePage); }
 
 // ------------------------------------------------------------- Confidence
 
@@ -874,6 +1154,22 @@ void InsightPanel::decide(QListWidget* list, bool accept)
 
 bool InsightPanel::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == m_pairList &&
+        (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride)) {
+        auto* press = static_cast<QKeyEvent*>(event);
+        auto* button = press->modifiers() != Qt::NoModifier ? nullptr
+                       : press->key() == Qt::Key_S          ? m_sameFish
+                       : press->key() == Qt::Key_D          ? m_twoFish
+                       : press->key() == Qt::Key_X          ? m_swapPair
+                                                            : nullptr;
+        if (button) {
+            // A held key must not answer for pairs nobody has looked at.
+            if (event->type() == QEvent::KeyPress && !press->isAutoRepeat())
+                button->click();
+            event->accept();
+            return true;
+        }
+    }
     if (event->type() == QEvent::KeyPress && (watched == m_queue || watched == m_observations)) {
         // A and R are window shortcuts (ReviewPage -> decideSelection);
         // Delete in the queue rejects too.
@@ -1198,6 +1494,8 @@ void InsightPanel::setEditingEnabled(bool enabled)
     m_merge->setEnabled(enabled);
     m_merge->setToolTip(enabled ? QStringLiteral("Join the two tracks into one")
                                 : QStringLiteral("Create or open a project to edit tracks"));
+    m_sameFish->setEnabled(enabled);
+    m_twoFish->setEnabled(enabled);
     m_observations->setEnabled(enabled);
     m_editHint->setVisible(!enabled);
 }

@@ -2,6 +2,7 @@
 
 #include "ui/review/left/SurveyPanel.h"
 #include "analytics/SurveyAnalytics.h"
+#include "application/DuplicateTracks.h"
 #include "application/ProjectHistory.h"
 #include "application/AnalysisRunner.h"
 #include "application/FootageReuse.h"
@@ -112,6 +113,7 @@ public:
     void redoEdit();
     void saveEdits();
     void selectAllInFrame();
+    void showDuplicates();  // the Duplicates tab
     void clearFishSelection();
     void stepDoubtful(int delta);
     void importAnnotationsFromFile();
@@ -209,8 +211,15 @@ private:
     void startAnnotationSession();
     // What an edit touched. Verdicts only say who checked a box: tracks,
     // species and timing are as before, so their charts are left alone.
-    enum class Edited { Boxes, VerdictsOnly };
+    // Duplicate: boxes changed, but the next pair is waiting for an answer, so
+    // the charts and totals follow once the reviewer pauses.
+    enum class Edited { Boxes, VerdictsOnly, Duplicate };
     void annotationsEdited(Edited what = Edited::Boxes);
+    // The answers to "are these two tracks one fish?".
+    void joinDuplicate(const aquatrack::application::DuplicatePair& pair);
+    void keepBothFish(const aquatrack::application::DuplicatePair& pair);
+    void refreshDuplicates();
+    void showDuplicate();
     void mergeTracks(qint64 endingTrack, qint64 startingTrack);
     void applyFilters();
     void displayFrame(const QImage& image, QVector<aquatrack::GroundTruth> annotations, int frame,
@@ -306,6 +315,8 @@ private:
     std::vector<aquatrack::domain::Observation> m_groundTruth;
     std::vector<aquatrack::domain::Observation> m_currentObservations;
     std::vector<aquatrack::analytics::IdSwitchCandidate> m_idSwitches;
+    aquatrack::application::DuplicateAnswers m_duplicateAnswers;
+    QTimer* m_analyticsLater = nullptr;
     // frame -> indices into allObservations(); rebuilt whenever it changes.
     QHash<int, QVector<int>> m_frameIndex;
 

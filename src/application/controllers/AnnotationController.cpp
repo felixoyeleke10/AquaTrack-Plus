@@ -62,6 +62,13 @@ bool AnnotationController::eraseTracks(const std::vector<domain::LocalTrackId> &
   changed();
   return true;
 }
+bool AnnotationController::joinDuplicate(domain::LocalTrackId keep, domain::LocalTrackId drop,
+                                         const std::set<domain::ObservationId> &duplicates) {
+  if (!m_session || !m_session->joinDuplicate(m_videoId, keep, drop, duplicates))
+    return false;
+  changed();
+  return true;
+}
 bool AnnotationController::splitTrack(domain::LocalTrackId track, domain::LocalTrackId replacement,
                                       std::int64_t fromFrame) {
   if (!m_session || !m_session->splitTrack(m_videoId, track, replacement, fromFrame))

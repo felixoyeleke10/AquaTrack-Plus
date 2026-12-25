@@ -17,6 +17,7 @@ namespace aquatrack::ui {
 namespace {
 
 constexpr int kBarHeight = 44;
+constexpr int kTabGap = 10;   // the least between two tabs
 constexpr int kCountGap = 5;  // between a tab's name and its count
 
 QString countText(int count)
@@ -80,7 +81,7 @@ protected:
             }
 
             const QFont& named = current ? strong : label;
-            const QString count = tab.enabled ? countText(tab.count) : QString();
+            const QString count = countShown(index);
             const int nameWidth = QFontMetrics(named).horizontalAdvance(tab.label);
             const int countWidth =
                 count.isEmpty() ? 0 : kCountGap + QFontMetrics(label).horizontalAdvance(count);
@@ -190,6 +191,22 @@ private:
         return result;
     }
 
+    // The count to draw on a tab. With no room for them all, only the chosen
+    // tab shows its count, so that the names stay apart.
+    QString countShown(int index) const
+    {
+        const auto& tabs = m_owner->m_tabs;
+        const QFontMetrics metrics(tabFont(true));
+        qreal total = 0;
+        for (const auto& tab : tabs) {
+            const QString count = tab.enabled ? countText(tab.count) : QString();
+            total += metrics.horizontalAdvance(tab.label) + kTabGap +
+                     (count.isEmpty() ? 0 : kCountGap + metrics.horizontalAdvance(count));
+        }
+        const auto& tab = tabs[index];
+        return tab.enabled && (total <= width() || index == m_owner->m_current) ? countText(tab.count) : QString();
+    }
+
     // Each tab is as wide as its words, and the spare width is shared out
     // equally. Measured in the heavier face, so choosing a tab moves nothing.
     QRectF slotRect(int index) const
@@ -200,7 +217,7 @@ private:
         qreal own = 0;
         qreal total = 0;
         for (int at = 0; at < tabs.size(); ++at) {
-            const QString count = countText(tabs[at].count);
+            const QString count = countShown(at);
             const qreal width = metrics.horizontalAdvance(tabs[at].label) +
                                 (count.isEmpty() ? 0 : kCountGap + metrics.horizontalAdvance(count));
             if (at < index)

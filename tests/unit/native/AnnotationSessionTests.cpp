@@ -104,6 +104,21 @@ int main() {
   step(history.updateBox("drawn", {5, 5, 9, 9}));
   step(history.erase(history.observations()[0].id));
   step(history.mergeTracks("video-1", 4, 2, 1));
+  {
+    // Track 3 boxed the same fish as track 9 on frame 3, and went on alone.
+    step(history.add(observation("d3", 3, 7)));
+    step(history.add(observation("d4", 4, 7)));
+    step(history.add(observation("d5", 3, 8)));
+    requireTest(!history.joinDuplicate("video-1", 9, 7, {"nothing"}), "nothing to remove, nothing done");
+    step(history.joinDuplicate("video-1", 9, 7, {"d3"}));
+    int moved = 0;
+    for (const auto &value : history.observations()) {
+      requireTest(value.id != "d3" && value.localTrackId != 7, "the double box is gone");
+      moved += value.id == "d4" && value.localTrackId == 9;
+      requireTest(value.id != "d5" || value.localTrackId == 8, "other tracks are left alone");
+    }
+    requireTest(moved == 1, "the rest carries on as the kept fish");
+  }
   step(history.verifyTracks("video-1", {2, 9}) || history.erase("drawn"));
   for (int pass = 0; pass < 2; ++pass) {
     for (std::size_t i = states.size() - 1; i-- > 0;)

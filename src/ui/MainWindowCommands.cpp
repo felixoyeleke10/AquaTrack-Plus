@@ -159,6 +159,8 @@ void MainWindow::buildCommands() {
                             Glyph::Species, QStringLiteral("Ctrl+A"), [this] { m_review->selectAllInFrame(); });
   auto *clearSelection = command(QStringLiteral("clearSelection"), QStringLiteral("Clear selection"),
                                  Glyph::Close, {}, [this] { m_review->clearFishSelection(); });
+  auto *duplicates = command(QStringLiteral("findDuplicates"), QStringLiteral("Find duplicate boxes"),
+                             Glyph::Merge, QString(), [this] { m_review->showDuplicates(); });
   auto *nextDoubtful = command(QStringLiteral("nextDoubtful"), QStringLiteral("Next doubtful track"),
                                Glyph::ArrowRight, QStringLiteral("N"), [this] { m_review->stepDoubtful(1); });
   auto *previousDoubtful =
@@ -276,7 +278,7 @@ void MainWindow::buildCommands() {
   selection->addSeparator();
   selection->addActions({selectAll, clearSelection});
   selection->addSeparator();
-  selection->addActions({nextDoubtful, previousDoubtful});
+  selection->addActions({nextDoubtful, previousDoubtful, duplicates});
   auto *view = bar->addMenu(QStringLiteral("View"));
   view->addAction(search);
   view->addSeparator();
@@ -364,6 +366,7 @@ void MainWindow::refreshCommandState() {
   enable("drawTool", editing);
   enable("selectAll", onReview && state.mediaOpen);
   enable("clearSelection", onReview && state.selected > 0);
+  enable("findDuplicates", onReview && m_review->hasObservations());
   enable("nextDoubtful", onReview && (state.queue > 0 || state.unchecked));
   enable("previousDoubtful", onReview && state.queue > 0);
   enable("detect", onReview && state.mediaOpen);

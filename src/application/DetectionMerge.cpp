@@ -9,10 +9,8 @@
 #include <unordered_set>
 
 namespace aquatrack::application {
-namespace {
 
-// How surely two boxes are one fish: 0 when they are not, else their IoU.
-float sameFish(const aquatrack::BoundingBox& a, const aquatrack::BoundingBox& b)
+float sameFishOverlap(const aquatrack::BoundingBox& a, const aquatrack::BoundingBox& b)
 {
     const float iou = aquatrack::intersectionOverUnion(a, b);
     if (iou >= 0.3F)
@@ -24,8 +22,6 @@ float sameFish(const aquatrack::BoundingBox& a, const aquatrack::BoundingBox& b)
     const float smaller = std::min((a.x2 - a.x1) * (a.y2 - a.y1), (b.x2 - b.x1) * (b.y2 - b.y1));
     return iou >= 0.15F && width * height > 0.8F * smaller ? iou : 0.0F;
 }
-
-}  // namespace
 
 DetectionMerge mergeDetections(const std::vector<domain::Observation>& existing,
                                std::vector<domain::Observation> detections, const MergeScope& scope)
@@ -63,7 +59,7 @@ DetectionMerge mergeDetections(const std::vector<domain::Observation>& existing,
         if (const auto found = verifiedByFrame.find(detection.frameIndex);
             found != verifiedByFrame.end()) {
             for (const auto* verified : found->second) {
-                const float value = sameFish(verified->box, detection.box);
+                const float value = sameFishOverlap(verified->box, detection.box);
                 if (value > bestOverlap) {
                     bestOverlap = value;
                     best = verified;

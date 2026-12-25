@@ -266,6 +266,13 @@ ReviewPage::ReviewPage(QWidget* parent)
         writeEdits();              // at once: asked for, not waited for
     });
     connect(m_insightPanel, &InsightPanel::mergeTracksRequested, this, &ReviewPage::mergeTracks);
+    m_analyticsLater = new QTimer(this);
+    m_analyticsLater->setSingleShot(true);
+    m_analyticsLater->setInterval(3000);
+    connect(m_analyticsLater, &QTimer::timeout, this, &ReviewPage::rebuildAnalytics);
+    connect(m_insightPanel, &InsightPanel::duplicateShown, this, &ReviewPage::showDuplicate);
+    connect(m_insightPanel, &InsightPanel::sameFishRequested, this, &ReviewPage::joinDuplicate);
+    connect(m_insightPanel, &InsightPanel::twoFishRequested, this, &ReviewPage::keepBothFish);
     connect(m_reviewPanel, &ReviewPanel::reuseAccepted, this, &ReviewPage::applyReuse);
     connect(m_reviewPanel, &ReviewPanel::reuseDismissed, this, [this] {
         if (!m_reuseVideoId.empty())
@@ -923,7 +930,7 @@ void ReviewPage::annotationsEdited(Edited what)
 {
     ++m_edits;
     aquatrack::ui::NoticeCenter::instance().retire(QStringLiteral("edit"));
-    if (what == Edited::Boxes) {
+    if (what != Edited::VerdictsOnly) {
         rebuildFrameIndex();
         if (m_repository && !m_videoId.empty() && !m_repository->completeFrames(m_videoId).empty())
             syncTraining();  // a rejected track may have had boxes on complete frames
@@ -936,6 +943,9 @@ void ReviewPage::annotationsEdited(Edited what)
         refreshFrameDetail();
     if (what == Edited::Boxes) {
         rebuildAnalytics();
+    } else if (what == Edited::Duplicate) {
+        refreshDuplicates();
+        m_analyticsLater->start();
     } else {
         refreshTrackQuality();
         refreshProgress();
@@ -948,6 +958,62 @@ void ReviewPage::annotationsEdited(Edited what)
     emit observationsChanged();
 }
 
+void ReviewPage::refreshDuplicates()
+{
+    m_insightPanel->setDuplicates(aquatrack::application::findDuplicateTracks(allObservations(), m_duplicateAnswers));
+}
+void ReviewPage::showDuplicate()
+{
+    const auto* pair = m_insightPanel->shownDuplicate();
+    if (!pair)
+        return;
+    selectFish(0);  // so that no other verdict (A, R) has a target left over
+    if (m_currentFrame != pair->bestFrame)
+        goToFrame(int(pair->bestFrame));  // the rest follows with the picture
+    else if (!m_currentImage.isNull())
+        displayFrame(m_currentImage, m_annotations, m_currentFrame, m_sequenceFrames);
+}
+void ReviewPage::joinDuplicate(const aquatrack::application::DuplicatePair& pair)
+{
+    if (!m_annotationController || !m_annotationController->joinDuplicate(pair.keep, pair.drop, pair.dropBoxes))
+        return;
+    // Boxes of the removed track where both were in the picture but apart.
+    const auto& all = allObservations();
+    const auto left = std::count_if(all.begin(), all.end(),
+                                    [&pair](const auto& item) { return item.localTrackId == pair.drop; });
+    QString what = QStringLiteral("Track %1 was the same fish as track %2: %3 double %4 removed")
+                       .arg(pair.drop)
+                       .arg(pair.keep)
+                       .arg(pair.dropBoxes.size())
+                       .arg(pair.dropBoxes.size() == 1 ? QStringLiteral("box") : QStringLiteral("boxes"));
+    if (left > 0)
+        what += QStringLiteral("; %1 elsewhere in the picture kept as track %2").arg(left).arg(pair.drop);
+    remember(QStringLiteral("Duplicate removed"), what);
+    m_reviewPanel->activityLog()->append(what, LogView::Kind::Success);
+    aquatrack::ui::NoticeCenter::instance().retire(QStringLiteral("two-fish"));
+    annotationsEdited(Edited::Duplicate);
+    offerUndo(QStringLiteral("Duplicate removed"), what + QLatin1Char('.'));
+}
+void ReviewPage::keepBothFish(const aquatrack::application::DuplicatePair& pair)
+{
+    QString error;
+    if (!m_duplicateAnswers.setTwoFish(m_videoId, pair, true, &error)) {
+        aquatrack::ui::notify::warning(this, QStringLiteral("Could not save your answer"), error);
+        return;
+    }
+    m_reviewPanel->activityLog()->append(
+        QStringLiteral("Tracks %1 and %2 are two fish: both kept").arg(pair.keep).arg(pair.drop), LogView::Kind::Info);
+    refreshDuplicates();
+    aquatrack::ui::NoticeCenter::instance().retire(QStringLiteral("two-fish"));
+    aquatrack::ui::notify::offer(
+        this, aquatrack::ui::NoticeKind::Info, QStringLiteral("Two fish"),
+        QStringLiteral("Tracks %1 and %2 are both kept.").arg(pair.keep).arg(pair.drop), QStringLiteral("Undo"),
+        [this, pair, video = m_videoId] {
+            if (m_duplicateAnswers.setTwoFish(video, pair, false))
+                refreshDuplicates();
+        },
+        QStringLiteral("two-fish"));
+}
 void ReviewPage::mergeTracks(qint64 endingTrack, qint64 startingTrack)
 {
     if (!m_annotationController || !m_annotationController->hasSession()) {
@@ -1001,6 +1067,7 @@ bool ReviewPage::setObservationStore(const QString& path, QString* error)
     }
     m_annotationController.reset();
     m_repository = std::move(repository);
+    m_duplicateAnswers.open(QFileInfo(path).dir().filePath(QStringLiteral("not_duplicates.json")));
     m_annotationController =
         std::make_unique<aquatrack::application::AnnotationController>(*m_repository);
     m_annotationController->setReviewer(m_reviewer.toStdString());
@@ -1110,6 +1177,9 @@ void ReviewPage::displayFrame(const QImage& image, QVector<aquatrack::GroundTrut
     m_reviewPanel->sequenceView()->setTrails(trailsFor(frame));
     m_surveyPanel->setCurrentFrame(frame);
     refreshFrameDetail();
+    m_insightPanel->setFramePicture(frame, image, m_controller->source().frameSizeAt(frame));
+    if (const auto* pair = m_insightPanel->shownDuplicate(); pair && pair->bestFrame == frame)
+        m_reviewPanel->sequenceView()->setSelectedTracks({int(pair->keep), int(pair->drop)});
 }
 
 void ReviewPage::refreshFrameDetail()
@@ -1662,6 +1732,7 @@ void ReviewPage::undoEdit() { emit m_insightPanel->undoRequested(); }
 void ReviewPage::redoEdit() { emit m_insightPanel->redoRequested(); }
 void ReviewPage::saveEdits() { emit m_insightPanel->saveRequested(); }
 void ReviewPage::selectAllInFrame() { m_insightPanel->selectAllInFrame(); }
+void ReviewPage::showDuplicates() { m_insightPanel->showDuplicatesPage(); }
 void ReviewPage::clearFishSelection() { selectFish(0); }
 void ReviewPage::stepDoubtful(int delta)
 {
@@ -2027,6 +2098,7 @@ void ReviewPage::refreshProgress()
 
 void ReviewPage::rebuildAnalytics()
 {
+    m_analyticsLater->stop();
     const auto& all = allObservations();
     if (all.empty()) {
         m_idSwitches.clear();
@@ -2037,6 +2109,7 @@ void ReviewPage::rebuildAnalytics()
         m_insightPanel->setConfidenceSeries({}, 0.0);
         m_insightPanel->setQuality(0, 0, 0, 0);
         m_insightPanel->setIdSwitches({});
+        m_insightPanel->setDuplicates({});
         m_trackQuality.clear();
         m_insightPanel->setTrackQuality({}, 0.0);
         m_insightPanel->setTrackEvidence(0, {});
@@ -2144,6 +2217,7 @@ void ReviewPage::rebuildAnalytics()
     m_reviewPanel->timeline()->setMarkers(std::move(markers));
 
     m_insightPanel->setIdSwitches(m_idSwitches);
+    refreshDuplicates();
 
     // Mean confidence per bin.
     std::map<std::size_t, std::pair<double, std::size_t>> perBin;

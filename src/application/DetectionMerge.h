@@ -8,6 +8,12 @@
 
 namespace aquatrack::application {
 
+// How surely two boxes on one frame are the same fish, going by where they
+// are: 0 when they are not, else their IoU. Detectors draw looser or tighter
+// boxes than each other: overlapping by IoU 0.3, or lying mostly inside, is
+// enough.
+[[nodiscard]] float sameFishOverlap(const aquatrack::BoundingBox& a, const aquatrack::BoundingBox& b);
+
 // The outcome of running a detector again over media that has been reviewed.
 struct DetectionMerge {
     std::vector<domain::Observation> observations;  // by frame, then track
