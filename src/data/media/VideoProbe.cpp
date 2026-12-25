@@ -2,6 +2,10 @@
 
 #include "data/media/MediaTools.h"
 
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
@@ -10,6 +14,8 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QProcess>
+#include <QSaveFile>
+#include <QStandardPaths>
 
 #include <algorithm>
 #include <cmath>
@@ -125,6 +131,54 @@ FrameTiming readFrameTiming(const QString& path)
     return timing;
 }
 
+// What a file was found to hold, kept between runs: starting ffprobe for every
+// video of a project takes seconds. A changed file has another key.
+QString probeCacheFile(const QFileInfo& file)
+{
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (base.isEmpty())
+        return {};
+    const QString key = QStringLiteral("v1|%1|%2|%3")
+                            .arg(QDir::cleanPath(file.absoluteFilePath()).toLower())
+                            .arg(file.size())
+                            .arg(file.lastModified().toMSecsSinceEpoch());
+    return base + QStringLiteral("/probes/") +
+           QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha1).toHex()) +
+           QStringLiteral(".json");
+}
+
+bool readProbe(const QString& cache, VideoInfo& probed)
+{
+    QFile file(cache);
+    if (cache.isEmpty() || !file.open(QIODevice::ReadOnly))
+        return false;
+    const auto saved = QJsonDocument::fromJson(file.readAll()).object();
+    probed.codec = saved.value(QStringLiteral("codec")).toString();
+    probed.width = saved.value(QStringLiteral("width")).toInt();
+    probed.height = saved.value(QStringLiteral("height")).toInt();
+    probed.frameRate = saved.value(QStringLiteral("frameRate")).toDouble();
+    probed.frameCount = saved.value(QStringLiteral("frameCount")).toInt();
+    probed.durationMs = saved.value(QStringLiteral("durationMs")).toInteger();
+    return probed.isValid();
+}
+
+void writeProbe(const QString& cache, const VideoInfo& probed)
+{
+    if (cache.isEmpty() || !QDir().mkpath(QFileInfo(cache).absolutePath()))
+        return;
+    QSaveFile file(cache);
+    if (!file.open(QIODevice::WriteOnly))
+        return;  // only a convenience
+    file.write(QJsonDocument(QJsonObject{{QStringLiteral("codec"), probed.codec},
+                                         {QStringLiteral("width"), probed.width},
+                                         {QStringLiteral("height"), probed.height},
+                                         {QStringLiteral("frameRate"), probed.frameRate},
+                                         {QStringLiteral("frameCount"), probed.frameCount},
+                                         {QStringLiteral("durationMs"), probed.durationMs}})
+                   .toJson(QJsonDocument::Compact));
+    file.commit();
+}
+
 }  // namespace
 
 bool probeVideo(const QString& path, VideoInfo& info, QString* error)
@@ -133,6 +187,15 @@ bool probeVideo(const QString& path, VideoInfo& info, QString* error)
     if (!file.isFile()) {
         setError(error, QStringLiteral("%1 does not exist").arg(path));
         return false;
+    }
+
+    const QString cache = probeCacheFile(file);
+    if (VideoInfo saved; readProbe(cache, saved)) {
+        saved.path = file.absoluteFilePath();
+        saved.bytes = file.size();
+        saved.modified = file.lastModified();
+        info = std::move(saved);
+        return true;
     }
 
     QJsonObject result;
@@ -207,6 +270,7 @@ bool probeVideo(const QString& path, VideoInfo& info, QString* error)
                             .arg(file.fileName()));
         return false;
     }
+    writeProbe(cache, probed);
     info = std::move(probed);
     return true;
 }

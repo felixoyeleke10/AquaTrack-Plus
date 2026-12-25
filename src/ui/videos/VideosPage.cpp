@@ -1,6 +1,7 @@
 #include "ui/videos/VideosPage.h"
 
 #include "data/BrackishMotSequence.h"
+#include "data/media/ThumbnailCache.h"
 #include "data/media/FrameDecoder.h"
 #include "data/media/VideoProbe.h"
 #include "data/media/VideoSequenceManifest.h"
@@ -660,7 +661,7 @@ void VideosPage::requestMetadata(const MediaEntry& entry)
             }
         }
         const QImage thumbnail =
-            metadata.error.isEmpty() ? media::mediaThumbnail(path, kThumbnailWidth * 2) : QImage();
+            metadata.error.isEmpty() ? media::cachedMediaThumbnail(path, kThumbnailWidth * 2) : QImage();
         if (!guard)
             return;
         QMetaObject::invokeMethod(
