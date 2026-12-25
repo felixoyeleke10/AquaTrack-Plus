@@ -65,7 +65,7 @@ private:
     QLabel* m_subtitle = nullptr;  // the header's detail: subtitle, or summary when folded
     QString m_subtitleText;
     QString m_summaryText;
-    QList<QWidget*> m_tiles;
+    QList<QWidget*> m_figures;
     bool m_folded = false;
     void showFoldState();
     QLabel* m_totalValue = nullptr;
@@ -77,7 +77,6 @@ private:
     aquatrack::ui::TrackLanes* m_lanes = nullptr;
     QWidget* m_legend = nullptr;
     QLabel* m_buckets = nullptr;
-    QList<QLabel*> m_captions;
     QWidget* m_lowLabel = nullptr;
     QWidget* m_highLabel = nullptr;
     bool m_compact = false;

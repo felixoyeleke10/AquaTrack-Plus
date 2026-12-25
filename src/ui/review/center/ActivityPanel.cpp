@@ -1,7 +1,6 @@
 #include "ui/review/center/ActivityPanel.h"
 
 #include "ui/AppTheme.h"
-#include "ui/common/Glyphs.h"
 #include "ui/common/SectionHeader.h"
 #include "ui/common/Widgets.h"
 
@@ -360,29 +359,19 @@ protected:
     }
 };
 
-// Icon, caption and figure in a small framed tile.
-QFrame* statTile(Glyph glyph, const QString& caption, QLabel*& value, QWidget* parent,
-                 QList<QLabel*>& captions)
+// A name and its figure on one line, as plain text.
+QWidget* figure(const QString& name, QLabel*& value, QWidget* parent)
 {
-    auto* tile = card(parent, "cardFlat");
-    auto* row = new QHBoxLayout(tile);
-    row->setContentsMargins(12, 8, 12, 8);
-    row->setSpacing(8);
-    auto* icon = new QLabel(tile);
-    icon->setPixmap(glyphPixmap(glyph, 18, palette::AccentHover, GlyphStyle::Duotone));
-    row->addWidget(icon);
-    auto* column = new QVBoxLayout;
-    column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(0);
-    auto* captionLabel = typedLabel(caption, "dim", tile);
-    captions << captionLabel;
-    column->addWidget(captionLabel);
-    tile->setToolTip(caption);
-    value = typedLabel(QStringLiteral("—"), "body", tile);
-    value->setStyleSheet(QStringLiteral("font-weight:700;font-size:13px"));
-    column->addWidget(value);
-    row->addLayout(column);
-    return tile;
+    auto* pair = new QWidget(parent);
+    pair->setProperty("role", "bare");
+    auto* row = new QHBoxLayout(pair);
+    row->setContentsMargins(0, 0, 12, 0);
+    row->setSpacing(4);
+    row->addWidget(typedLabel(name, "dim", pair));
+    value = typedLabel(QStringLiteral("—"), "small", pair);
+    value->setStyleSheet(QStringLiteral("font-weight:600;color:%1").arg(palette::TextPrimary.name()));
+    row->addWidget(value);
+    return pair;
 }
 
 }  // namespace
@@ -412,11 +401,11 @@ ActivityPanel::ActivityPanel(QWidget* parent) : QWidget(parent)
         emit foldToggled(m_folded);
     });
     head->addWidget(m_header, 1, Qt::AlignVCenter);
-    m_tiles << statTile(Glyph::Tracks, QStringLiteral("Total tracks"), m_totalValue, this, m_captions)
-            << statTile(Glyph::Analytics, QStringLiteral("Peak activity"), m_peakValue, this, m_captions)
-            << statTile(Glyph::Events, QStringLiteral("Avg. activity"), m_averageValue, this, m_captions);
-    for (QWidget* tile : m_tiles)
-        head->addWidget(tile);
+    m_figures << figure(QStringLiteral("Total tracks"), m_totalValue, this)
+              << figure(QStringLiteral("Peak"), m_peakValue, this)
+              << figure(QStringLiteral("Average"), m_averageValue, this);
+    for (QWidget* figure : m_figures)
+        head->addWidget(figure, 0, Qt::AlignVCenter);
     m_mode = new QComboBox(this);
     m_mode->setObjectName(QStringLiteral("activityMode"));
     m_mode->addItem(QStringLiteral("Detection density"));
@@ -475,8 +464,8 @@ void ActivityPanel::showFoldState()
     m_subtitle->setText(m_summaryText);
     m_subtitle->setVisible(m_folded);
     m_mode->setToolTip(m_subtitleText);
-    for (QWidget* tile : m_tiles)
-        tile->setVisible(!m_folded && !m_compact);
+    for (QWidget* figure : m_figures)
+        figure->setVisible(!m_folded && !m_compact);
     m_mode->setVisible(!m_folded);
     m_views->setVisible(!m_folded);
     m_legend->setVisible(!m_folded && m_mode->currentIndex() != 2);
@@ -494,9 +483,9 @@ void ActivityPanel::setCompact(bool compact)
         return;
     m_compact = compact;
     m_subtitle->setVisible(m_folded);
-    // Numbers with no captions say nothing; they are in the summary too.
-    for (QWidget* tile : m_tiles)
-        tile->setVisible(!m_folded && !compact);
+    // No room for them here; the folded header's summary has them too.
+    for (QWidget* figure : m_figures)
+        figure->setVisible(!m_folded && !compact);
     m_buckets->setVisible(!compact);
     static_cast<QLabel*>(m_lowLabel)->setText(compact ? QStringLiteral("Low") : QStringLiteral("Low activity"));
     static_cast<QLabel*>(m_highLabel)->setText(compact ? QStringLiteral("High") : QStringLiteral("High activity"));
@@ -563,16 +552,16 @@ void ActivityPanel::applyMode()
         series.isEmpty() ? 0.0 : std::accumulate(series.cbegin(), series.cend(), 0.0) / series.size();
     const bool any = peak > 0;
     m_totalValue->setText(m_totalTracks > 0 ? locale.toString(m_totalTracks) : QStringLiteral("—"));
-    m_peakValue->setText(any ? locale.toString(peak) : QStringLiteral("—"));
-    m_averageValue->setText(any ? locale.toString(int(std::round(average))) : QStringLiteral("—"));
+    m_peakValue->setText(any ? QStringLiteral("%1/s").arg(locale.toString(peak)) : QStringLiteral("—"));
+    m_averageValue->setText(any ? QStringLiteral("%1/s").arg(locale.toString(int(std::round(average)))) : QStringLiteral("—"));
     m_summaryText = m_totalTracks > 0 || any
                         ? QStringLiteral("%1 tracks  ·  peak %2  ·  avg %3 %4")
                               .arg(locale.toString(m_totalTracks), locale.toString(peak),
                                    locale.toString(int(std::round(average))), unit)
                         : QStringLiteral("No activity yet");
     showFoldState();
-    m_peakValue->setToolTip(QStringLiteral("Most %1 in any one second").arg(unit));
-    m_averageValue->setToolTip(QStringLiteral("Average %1 across the sequence").arg(unit));
+    m_peakValue->parentWidget()->setToolTip(QStringLiteral("Most %1 in any one second").arg(unit));
+    m_averageValue->parentWidget()->setToolTip(QStringLiteral("Average %1 across the sequence").arg(unit));
 
     // Legend buckets: the strip's colour bands, in its unit.
     QString text;
