@@ -133,8 +133,8 @@ void MainWindow::buildCommands() {
               QStringLiteral("F"), [this] { m_review->toggleFrameComplete(); });
   frameComplete->setCheckable(true);
   frameComplete->setToolTip(QStringLiteral("Frame complete (F): every fish in this frame is boxed "
-                                           "and checked; its boxes are verified and it becomes "
-                                           "training data. Again to unmark."));
+                                           "and checked; its boxes are verified and its picture "
+                                           "is saved for training. Again to unmark."));
   auto *exportTraining =
       command(QStringLiteral("exportTraining"), QStringLiteral("Export for retraining…"), Glyph::TrainingSet,
               {}, [this] { m_review->exportForRetraining(); });
@@ -393,11 +393,11 @@ void MainWindow::showShortcuts() {
           "Space or K play / pause &nbsp;·&nbsp; ← → one frame &nbsp;·&nbsp; "
           "Shift+← → one second &nbsp;·&nbsp; Home / End<br><br>"
           "<b>Review: fish</b><br>"
-          "V select tool &nbsp;·&nbsp; B draw box tool &nbsp;·&nbsp; Esc cancel a drag<br>"
+          "V select tool &nbsp;·&nbsp; B draw box tool (each box is a new fish) &nbsp;·&nbsp; Esc cancel a drag<br>"
           "Click a fish to select it; Shift or Ctrl+click to add or remove one<br>"
           "A accept &nbsp;·&nbsp; R reject (the selection) &nbsp;·&nbsp; Delete rejects in the queue<br>"
           "N / Shift+N next / previous doubtful track &nbsp;·&nbsp; Ctrl+A select every fish in frame<br>"
-          "F frame complete (every fish boxed and checked: training data)<br>"
+          "F frame complete (every fish boxed and checked: its picture is saved for training)<br>"
           "Ctrl+Z undo &nbsp;·&nbsp; Ctrl+Y redo &nbsp;·&nbsp; Ctrl+S save now (edits also save "
           "themselves)<br>"
           "Right-click a fish, the picture or a list for more"));

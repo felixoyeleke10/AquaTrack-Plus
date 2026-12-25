@@ -182,10 +182,8 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     summaryBody->addWidget(figureRow(QStringLiteral("Most in one frame"), m_peakCount, summaryCard));
     summaryBody->addWidget(figureRow(QStringLiteral("Species"), m_speciesCount, summaryCard));
     summaryBody->addWidget(figureRow(QStringLiteral("Events"), m_eventCount, summaryCard));
-    auto* complete = figureRow(QStringLiteral("Complete frames"), m_completeCount, summaryCard);
-    complete->setToolTip(QStringLiteral("Frames marked complete with F: every fish boxed and "
-                                        "checked, ready to export for retraining"));
-    summaryBody->addWidget(complete);
+    summaryBody->addWidget(figureRow(QStringLiteral("Ready for training"), m_trainingReady, summaryCard));
+    m_trainingReady->setObjectName(QStringLiteral("trainingReady"));
     addSection(QStringLiteral("summary"), QStringLiteral("Summary"), summaryCard, column, content);
 
     // ---- What is drawn ---------------------------------------------------
@@ -257,6 +255,32 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     outer->addWidget(rail);
     clearSequence();
     setTotals({});
+    setTrainingReady(0, 0, 0);
+}
+
+void SurveyPanel::setTrainingReady(int frames, int videos, int here)
+{
+    const QLocale locale = QLocale::system();
+    m_trainingReady->setText(frames == 0 ? QStringLiteral("No frames yet")
+                                         : QStringLiteral("%1 %2, %3 %4")
+                                               .arg(locale.toString(frames),
+                                                    frames == 1 ? QStringLiteral("frame") : QStringLiteral("frames"),
+                                                    locale.toString(videos),
+                                                    videos == 1 ? QStringLiteral("video") : QStringLiteral("videos")));
+    QString tip = QStringLiteral("Frames in this project marked complete with F: every fish boxed and "
+                                 "checked. %1 of them are in what is open now.")
+                      .arg(locale.toString(here));
+    if (videos < 2)
+        tip += QStringLiteral("\n\nMark frames in at least two videos: one is held back to measure "
+                              "whether the retrained detector is better.");
+    m_trainingReady->parentWidget()->setToolTip(tip);
+}
+
+void SurveyPanel::showEveryBox()
+{
+    m_species->setCurrentIndex(0);
+    m_confidence->setValue(0);
+    m_showDetections->setChecked(true);
 }
 
 void SurveyPanel::setSequence(const QString& name, const QString& location, const QString& detail,
@@ -336,9 +360,6 @@ void SurveyPanel::setTotals(const Totals& totals)
                            : QString());
     m_progress->setRatio(totals.annotations > 0 ? double(totals.verified) / totals.annotations : 0.0,
                          left > 0 ? palette::Accent : palette::Success);
-    // "0" rather than a dash once there are boxes: none complete is a fact.
-    m_completeCount->setText(totals.annotations > 0 ? locale.toString(totals.completeFrames)
-                                                    : QStringLiteral("—"));
     figure(m_trackCount, totals.tracks);
     figure(m_peakCount, totals.peakInFrame);
     figure(m_eventCount, totals.events);

@@ -1,6 +1,7 @@
 #include "TestSupport.h"
 
 #include "application/TrainingExport.h"
+#include "application/TrainingPictures.h"
 #include "data/media/MediaTools.h"
 #include "data/media/VideoSequenceManifest.h"
 
@@ -108,7 +109,8 @@ int main(int argc, char* argv[])
                 "complete frames");
 
     const auto plan = aquatrack::application::planTrainingExport({a, b}, store);
-    requireTest(plan.mediaItems == 2 && plan.frames == 3 && plan.boxes == 3, "the plan counts what is ready");
+    requireTest(plan.mediaItems == 2 && plan.frames == 3 && plan.boxes == 3 && plan.videos == 2 &&
+                    plan.unreachable.isEmpty(), "the plan counts what is ready");
 
     const QString out = root.filePath(QStringLiteral("export"));
     aquatrack::application::TrainingExportResult result;
@@ -181,9 +183,22 @@ int main(int argc, char* argv[])
                                                                result, &message),
                     "export");
         const bool aHeld = result.validationItems.contains(QStringLiteral("a"));
-        requireTest(aHeld == result.validationItems.contains(QStringLiteral("Transect")) &&
-                        aHeld != result.validationItems.contains(QStringLiteral("numbered")),
+        requireTest(result.validationItems.size() == 1 && result.valFrames == (aHeld ? 2 : 1) &&
+                        result.trainFrames == (aHeld ? 1 : 2),
                     "the clip and its sequence go to the same side");
+
+        // ---- A sequence of several videos can validate itself -------------
+        media::VideoInfo second;
+        requireTest(media::probeVideo(b, second), "probe");
+        manifest.name = QStringLiteral("Both");
+        manifest.clips = {info, second};  // frames 1-10, 11-22
+        const QString both = root.filePath(QStringLiteral("Both"));
+        requireTest(manifest.save(both), "sequence of two videos");
+        markComplete(shared, "Both", {2, 13});
+        requireTest(aquatrack::application::exportTrainingSet({both}, shared, root.filePath(QStringLiteral("both")),
+                                                               0.2, {}, result, &message) &&
+                        result.trainFrames == 1 && result.valFrames == 1 && result.validationItems.size() == 1,
+                    "one of its videos is held out");
     }
 
     // ---- Names that differ only in punctuation do not overwrite each other --
@@ -206,6 +221,40 @@ int main(int argc, char* argv[])
         const auto names = QDir(folder + QStringLiteral("/images/train")).entryList(QDir::Files) +
                            QDir(folder + QStringLiteral("/images/val")).entryList(QDir::Files);
         requireTest(QSet<QString>(names.begin(), names.end()).size() == 4, "and no name is used twice");
+    }
+
+    // ---- Pictures kept in the project outlive the video ---------------------
+    {
+        const QString moving = root.filePath(QStringLiteral("moving.mp4"));
+        requireTest(makeNumbered(moving), "a video that will move");
+        aquatrack::data::JsonObservationRepository kept(root.filePath(QStringLiteral("kept.json")));
+        requireTest(kept.open(error), "store");
+        markComplete(kept, "moving", {7, 20});
+        const QString folder = root.filePath(QStringLiteral("training"));
+        const aquatrack::application::TrainingPictures pictures(folder);
+        media::MediaSource source;
+        requireTest(source.open(moving), "open");
+        requireTest(pictures.pictureOf(source, 7).isEmpty() && pictures.save(source, 7, {box("moving", 7, 1)}) &&
+                        numberIn(QImage(pictures.pictureOf(source, 7))) == 7,
+                    "the picture is the frame that was marked");
+        requireTest(QFile::rename(moving, root.filePath(QStringLiteral("elsewhere.mp4"))), "move the video");
+        const auto left = aquatrack::application::planTrainingExport({moving}, kept, folder);
+        requireTest(left.frames == 1 && left.boxes == 1 && left.unreachable == QStringList{QStringLiteral("moving")},
+                    "one frame is still there, and the other is reported");
+        const QString out = root.filePath(QStringLiteral("outlived"));
+        requireTest(aquatrack::application::exportTrainingSet({moving}, kept, out, 0.2, {}, result, &message, folder) &&
+                        result.frames == 1 && result.skipped.size() == 1,
+                    "the saved picture is exported without its video");
+        requireTest(numberIn(QImage(out + QStringLiteral("/images/train/moving_000007.jpg"))) == 7, "the same frame");
+        QFile text(out + QStringLiteral("/labels/train/moving_000007.txt"));
+        requireTest(text.open(QIODevice::ReadOnly) && text.readAll().startsWith("0 0.093750 0.125000"),
+                    "with its box in fractions of the frame");
+        const auto without = aquatrack::application::planTrainingExport({moving}, kept);
+        requireTest(without.frames == 0 && !without.unreachable.isEmpty(),
+                    "a missing video is not mistaken for no complete frames");
+        requireTest(QFile::rename(root.filePath(QStringLiteral("elsewhere.mp4")), moving), "put it back");
+        pictures.remove(source, 7);
+        requireTest(pictures.savedFor("moving").empty(), "a reopened frame loses its picture");
     }
 
     // Nothing marked: a clear message, nothing written.

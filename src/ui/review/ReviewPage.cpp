@@ -5,6 +5,7 @@
 #include "application/ProjectLayout.h"
 #include "application/TrackQuality.h"
 #include "application/TrainingExport.h"
+#include "application/TrainingPictures.h"
 #include "application/controllers/AnnotationController.h"
 #include "application/controllers/ReviewController.h"
 #include "data/media/FrameDecoder.h"
@@ -41,6 +42,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <iterator>
 #include <map>
 #include <set>
 #include <tuple>
@@ -85,6 +87,7 @@ ReviewPage::ReviewPage(QWidget* parent)
       m_analysis(new aquatrack::application::AnalysisRunner(this))
 {
     m_thumbnailPool.setMaxThreadCount(1);
+    m_trainingPool.setMaxThreadCount(1);
     m_autosave = new QTimer(this);
     m_autosave->setSingleShot(true);
     m_autosave->setInterval(1500);
@@ -201,11 +204,16 @@ ReviewPage::ReviewPage(QWidget* parent)
                         LogView::Kind::Info);
                     remember(QStringLiteral("Box adjusted"),
                              QStringLiteral("track %1, frame %2").arg(track).arg(m_currentFrame));
+                    reopenFrame();
                     annotationsEdited();
                 }
                 return;
             }
     });
+    connect(view, &SequenceView::toolChanged, this, &ReviewPage::refreshDrawHint);
+    connect(m_reviewPanel, &ReviewPanel::frameCompleteRequested, this, &ReviewPage::toggleFrameComplete);
+    connect(m_reviewPanel, &ReviewPanel::drawTrackActionRequested, this,
+            [this] { continueTrack(m_continueTrack > 0 ? 0 : m_evidenceTrack); });
 
     // ---- Right rail ---------------------------------------------------
     connect(m_insightPanel, &InsightPanel::relabelRequested, this, [this](const QString& id) {
@@ -237,6 +245,7 @@ ReviewPage::ReviewPage(QWidget* parent)
         if (m_annotationController && m_annotationController->erase(id.toStdString())) {
             const QString where = QStringLiteral("frame %1").arg(m_currentFrame);
             remember(QStringLiteral("Box deleted"), where);
+            reopenFrame();
             annotationsEdited();
             offerUndo(QStringLiteral("Box deleted"), QStringLiteral("One box on %1.").arg(where));
         }
@@ -268,6 +277,7 @@ ReviewPage::ReviewPage(QWidget* parent)
         m_evidenceTrack = track;
         m_reviewPanel->sequenceView()->setSelectedTrack(int(track));
         sendTrackEvidence();
+        refreshDrawHint();
     });
     connect(m_insightPanel, &InsightPanel::nextUncheckedRequested, this, &ReviewPage::goToNextUnchecked);
     connect(m_insightPanel, &InsightPanel::trackRequested, this, [this](qint64 track) {
@@ -356,6 +366,9 @@ ReviewPage::ReviewPage(QWidget* parent)
                 const auto& source = m_controller->source();
                 m_sequenceDirectory = source.path();
                 m_videoId = name.toStdString();
+                m_evidenceTrack = 0;  // track numbers belong to the media they came from
+                m_continueTrack = 0;
+                m_unfinished.clear();
                 m_sequenceFrames = frames;
                 m_frameRate = std::max(1, frameRate);
                 m_imageWidth = width;
@@ -414,6 +427,8 @@ ReviewPage::~ReviewPage()
     m_filmstripGeneration->fetch_add(1);
     m_thumbnailPool.clear();
     m_thumbnailPool.waitForDone();
+    m_closing->store(true);  // a picture still missing is saved next time
+    m_trainingPool.waitForDone();
 }
 
 const media::MediaSource& ReviewPage::source() const
@@ -502,6 +517,8 @@ void ReviewPage::closeMedia()
     m_controller->close();
     m_sequenceDirectory.clear();
     m_evidenceTrack = 0;  // track numbers belong to the media they came from
+    m_continueTrack = 0;
+    m_unfinished.clear();
     m_reuseGeneration->fetch_add(1);  // an offer still being searched for is moot
     m_reuseOffer.reset();
     m_reviewPanel->setReuseOffer(QString());
@@ -774,11 +791,12 @@ void ReviewPage::updateSequenceNavigator()
 }
 
 void ReviewPage::setProjectFolders(const QString& exports, const QString& annotations,
-                                   const QString& snapshots)
+                                   const QString& snapshots, const QString& training)
 {
     m_exportsFolder = exports;
     m_annotationsFolder = annotations;
     m_snapshotsFolder = snapshots;
+    m_trainingFolder = training;
 }
 
 bool ReviewPage::hasUnsavedAnnotations() const
@@ -888,6 +906,7 @@ void ReviewPage::startAnnotationSession()
     m_insightPanel->setEditingEnabled(true);
     m_reviewPanel->sequenceView()->setEditable(true);
     rebuildFrameIndex();
+    syncTraining();
 }
 
 void ReviewPage::rebuildFrameIndex()
@@ -903,8 +922,11 @@ void ReviewPage::annotationsEdited(Edited what)
 {
     ++m_edits;
     aquatrack::ui::NoticeCenter::instance().retire(QStringLiteral("edit"));
-    if (what == Edited::Boxes)
+    if (what == Edited::Boxes) {
         rebuildFrameIndex();
+        if (m_repository && !m_videoId.empty() && !m_repository->completeFrames(m_videoId).empty())
+            syncTraining();  // a rejected track may have had boxes on complete frames
+    }
     // Redraw the current frame so a deleted or relabelled box changes on
     // screen immediately, then recompute everything derived from the set.
     if (!m_currentImage.isNull())
@@ -993,6 +1015,8 @@ bool ReviewPage::setObservationStore(const QString& path, QString* error)
             displayFrame(m_currentImage, {}, m_currentFrame, m_sequenceFrames);
         rebuildAnalytics();
         refreshHeader();
+    } else {
+        syncTraining();  // what this project has ready
     }
     refreshHistoryState();
     emit observationsChanged();
@@ -1106,6 +1130,7 @@ void ReviewPage::refreshFrameDetail()
     m_insightPanel->setCurrentObservations(m_currentObservations);
     m_insightPanel->setCurrentFrame(m_currentFrame);
     refreshHistoryState();
+    refreshDrawHint();
 }
 
 // ------------------------------------------------- Reusing earlier analysis
@@ -1117,6 +1142,9 @@ void ReviewPage::setFootageContext(const QStringList& projectMedia, const QStrin
     m_storePath = store;
     m_otherProjects = otherProjects;
     m_preferredModelId = preferredModelId;
+    // Only the count: while projects are being switched, the media on screen
+    // still belongs to the old one, and its pictures not in the new folder.
+    syncTraining({}, true);
 }
 
 void ReviewPage::searchForReusableAnalysis()
@@ -1221,6 +1249,7 @@ void ReviewPage::applyReuse()
     if (m_annotationController && m_annotationController->isDirty() && !maybeSaveAnnotations())
         return;
     std::string message;
+    syncTraining(m_repository->completeFrames(m_videoId));
     (void)m_repository->clearCompleteFrames(m_videoId, message);
     if (!m_repository->replaceObservationsForVideo(m_videoId, plan.observations, message)) {
         aquatrack::ui::notify::warning(this, QStringLiteral("Could not reuse the analysis"),
@@ -1309,16 +1338,106 @@ bool ReviewPage::setCompleteMarks(const std::set<std::int64_t>& frames, std::str
     // here, and a mark never reaches it without the boxes it vouches for.
     // Media the store does not know yet is written at once instead, so that
     // saving no boxes does not record it as analysed.
+    const auto before = m_repository->completeFrames(m_videoId);
     const bool withEdits = hasUnsavedAnnotations() || m_repository->containsVideo(m_videoId);
     if (withEdits && !m_marksBeforeEdits)
-        m_marksBeforeEdits = m_repository->completeFrames(m_videoId);
+        m_marksBeforeEdits = before;
     if (!m_repository->setCompleteFrames(m_videoId, frames, error, !withEdits))
         return false;
     if (withEdits) {
         m_annotationController->needsSaving();
         m_autosave->start();
     }
+    std::set<std::int64_t> reopened;
+    std::set_difference(before.begin(), before.end(), frames.begin(), frames.end(),
+                        std::inserter(reopened, reopened.end()));
+    syncTraining(reopened);
     return true;
+}
+
+void ReviewPage::syncTraining(const std::set<std::int64_t>& reopened, bool countOnly)
+{
+    if (!m_repository) {
+        m_surveyPanel->setTrainingReady(0, 0, 0);
+        return;
+    }
+    struct Frame {
+        int number = 0;
+        std::vector<domain::Observation> boxes;
+    };
+    std::vector<Frame> frames;
+    const media::MediaSource source = m_controller->source();
+    const bool open = source.isOpen() && !m_videoId.empty() && source.name().toStdString() == m_videoId;
+    const auto marks = open ? m_repository->completeFrames(m_videoId) : std::set<std::int64_t>{};
+    if (open && !countOnly && !m_trainingFolder.isEmpty() && !marks.empty()) {
+        // Not from m_frameIndex: an edit may have just moved what it points at.
+        std::map<std::int64_t, std::vector<domain::Observation>> boxes;
+        for (const std::int64_t frame : marks)
+            if (!reopened.contains(frame))
+                boxes[frame];
+        for (const auto& observation : allObservations())
+            if (const auto found = boxes.find(observation.frameIndex); found != boxes.end())
+                found->second.push_back(observation);
+        for (auto& [frame, onIt] : boxes)
+            frames.push_back({int(frame), std::move(onIt)});
+    }
+    QPointer<ReviewPage> guard(this);
+    m_trainingPool.start([guard, closing = m_closing, source, frames = std::move(frames),
+                          reopened = open ? reopened : std::set<std::int64_t>{}, folder = m_trainingFolder,
+                          media = m_projectMedia, all = m_repository->completeFrames(), here = int(marks.size()),
+                          request = m_trainingRequest->fetch_add(1) + 1, latest = m_trainingRequest] {
+        const aquatrack::application::TrainingPictures pictures(folder);
+        for (const std::int64_t frame : reopened)
+            pictures.remove(source, int(frame));
+        QString problem;
+        for (const auto& frame : frames) {
+            if (closing->load())
+                return;
+            QString error;
+            if (!pictures.save(source, frame.number, frame.boxes, &error) && problem.isEmpty())
+                problem = error;
+        }
+        if (problem.isEmpty() && latest->load() != request)
+            return;  // a newer request counts again
+        const auto ready = aquatrack::application::planTrainingFrames(media, all, folder);
+        if (closing->load() || !guard)
+            return;
+        QMetaObject::invokeMethod(
+            guard.data(),
+            [guard, ready, here, request, problem] {
+                if (!guard)
+                    return;
+                if (request == guard->m_trainingRequest->load())
+                    guard->m_surveyPanel->setTrainingReady(ready.frames, ready.videos, here);
+                if (!problem.isEmpty())
+                    guard->m_reviewPanel->activityLog()->append(
+                        QStringLiteral("A training picture was not saved: %1. The export will read the frame "
+                                       "from the video instead.").arg(problem),
+                        LogView::Kind::Warning);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void ReviewPage::reopenFrame()
+{
+    if (!m_repository || m_videoId.empty())
+        return;
+    auto marks = m_repository->completeFrames(m_videoId);
+    if (marks.erase(m_currentFrame) == 0)
+        return;
+    std::string error;
+    if (!setCompleteMarks(marks, error)) {
+        aquatrack::ui::notify::warning(this, QStringLiteral("Could not reopen the frame"),
+                                       QString::fromStdString(error));
+        return;
+    }
+    m_unfinished.insert(m_currentFrame);
+    m_reviewPanel->sequenceView()->setFrameComplete(false);
+    m_reviewPanel->activityLog()->append(
+        QStringLiteral("Frame %1 is no longer complete: its boxes changed. Check it and press F again.")
+            .arg(m_currentFrame),
+        LogView::Kind::Info);
 }
 
 void ReviewPage::toggleFrameComplete()
@@ -1328,6 +1447,23 @@ void ReviewPage::toggleFrameComplete()
         return;
     auto marks = m_repository->completeFrames(m_videoId);
     const bool complete = marks.insert(m_currentFrame).second;
+    if (complete) {
+        // Nobody can vouch for a box they were not shown.
+        const auto filters = m_surveyPanel->filters();
+        const int boxes = int(m_frameIndex.value(m_currentFrame).size());
+        const int hidden = filters.showDetections ? boxes - int(m_currentObservations.size()) : boxes;
+        if (hidden > 0) {
+            m_surveyPanel->showEveryBox();
+            aquatrack::ui::notify::information(
+                this, QStringLiteral("Check the hidden boxes first"),
+                QStringLiteral("The Display filters were hiding %1 of this frame's %2 boxes. They are shown "
+                               "now: check them, then press F again.")
+                    .arg(hidden)
+                    .arg(boxes));
+            emit commandStateChanged();  // the button unchecks again
+            return;
+        }
+    }
     if (!complete)
         marks.erase(m_currentFrame);
     // Complete means every box on it is right: confirm them (one undo step).
@@ -1337,6 +1473,7 @@ void ReviewPage::toggleFrameComplete()
         aquatrack::ui::notify::warning(this, QStringLiteral("Could not mark the frame"), QString::fromStdString(error));
         return;
     }
+    m_unfinished.erase(m_currentFrame);
     const int total = int(marks.size());
     m_reviewPanel->activityLog()->append(
         complete ? QStringLiteral("Frame %1 complete: %2 frames of this media ready for training")
@@ -1351,6 +1488,7 @@ void ReviewPage::toggleFrameComplete()
         annotationsEdited(Edited::VerdictsOnly);
     else
         refreshProgress();  // the left rail's count
+    refreshDrawHint();
     emit commandStateChanged();
 }
 
@@ -1363,7 +1501,16 @@ void ReviewPage::exportForRetraining()
     }
     if (!maybeSaveAnnotations())
         return;
-    const auto plan = aquatrack::application::planTrainingExport(m_projectMedia, *m_repository);
+    const auto plan = aquatrack::application::planTrainingExport(m_projectMedia, *m_repository, m_trainingFolder);
+    if (plan.frames == 0 && !plan.unreachable.isEmpty()) {
+        aquatrack::ui::notify::warning(
+            this, QStringLiteral("Export for retraining"),
+            QStringLiteral("The complete frames are in media that can no longer be opened: %1.\n\nIt may have "
+                           "been moved, or its drive disconnected. Put it back, or remove it and add it again "
+                           "from where it is now.")
+                .arg(plan.unreachable.join(QStringLiteral(", "))));
+        return;
+    }
     if (plan.frames == 0) {
         aquatrack::ui::notify::information(
             this, QStringLiteral("Export for retraining"),
@@ -1383,11 +1530,19 @@ void ReviewPage::exportForRetraining()
     const QLocale locale = QLocale::system();
     if (QMessageBox::question(
             this, QStringLiteral("Export for retraining"),
-            QStringLiteral("Export %1 complete frames (%2 boxes) from %3 media items to\n%4?\n\nWhole "
-                           "media items go to training or to validation, never both; items that "
-                           "share footage stay together.")
+            QStringLiteral("Export %1 complete frames (%2 boxes) to\n%3?\n\n%4%5")
                 .arg(locale.toString(plan.frames), locale.toString(plan.boxes),
-                     locale.toString(plan.mediaItems), QDir::toNativeSeparators(folder))) !=
+                     QDir::toNativeSeparators(folder),
+                     plan.videos < 2
+                         ? QStringLiteral("They all come from one video, so none can be held back to measure "
+                                          "whether the retrained detector is better. Mark frames in a second "
+                                          "video for that.")
+                         : QStringLiteral("They come from %1 videos. Whole videos go to training or to "
+                                          "validation, never both.").arg(locale.toString(plan.videos)),
+                     plan.unreachable.isEmpty()
+                         ? QString()
+                         : QStringLiteral("\n\nSome frames will be left out because their media cannot be "
+                                          "opened: %1.").arg(plan.unreachable.join(QStringLiteral(", "))))) !=
         QMessageBox::Yes)
         return;
 
@@ -1397,7 +1552,7 @@ void ReviewPage::exportForRetraining()
     const QStringList media = m_projectMedia;
     const QString store = m_storePath;
     emit activityChanged(QStringLiteral("Exporting training frames…"), 0);
-    m_reusePool.start([guard, media, store, folder] {
+    m_reusePool.start([guard, media, store, folder, pictures = m_trainingFolder] {
         aquatrack::data::JsonObservationRepository repository(store);
         std::string openError;
         aquatrack::application::TrainingExportResult result;
@@ -1423,7 +1578,7 @@ void ReviewPage::exportForRetraining()
                             Qt::QueuedConnection);
                     return bool(guard);
                 },
-                result, &error);
+                result, &error, pictures);
         }
         if (!guard)
             return;
@@ -1439,18 +1594,20 @@ void ReviewPage::exportForRetraining()
                 }
                 const QLocale locale = QLocale::system();
                 QString text = QStringLiteral("Exported %1 frames (%2 boxes) from %3 media items: %4 for "
-                                              "training, %5 for validation (%6).\n\n%7")
+                                              "training, %5 for validation%6.\n\n%7")
                                    .arg(locale.toString(result.frames), locale.toString(result.boxes),
                                         locale.toString(result.mediaItems), locale.toString(result.trainFrames),
                                         locale.toString(result.valFrames),
-                                        result.validationItems.join(QStringLiteral(", ")),
+                                        result.validationItems.isEmpty()
+                                            ? QString()
+                                            : QStringLiteral(" (%1)").arg(result.validationItems.join(QStringLiteral(", "))),
                                         QDir::toNativeSeparators(folder));
                 if (!result.skipped.isEmpty())
                     text += QStringLiteral("\n\n%1 frames could not be read and were skipped.")
                                 .arg(result.skipped.size());
                 if (result.valFrames == 0)
                     text += QStringLiteral("\n\nNothing is held out for validation: that needs complete "
-                                           "frames from at least two separate pieces of footage.");
+                                           "frames from at least two videos.");
                 text += QStringLiteral("\n\nTo train on it with the other datasets, add it as a source "
                                        "in tools/build_mixed_dataset.py (weighted up: it is your footage).");
                 guard->m_reviewPanel->activityLog()->append(
@@ -1597,6 +1754,13 @@ void ReviewPage::showCanvasMenu(const QPoint& globalPosition, int track)
                 selectFish(track);
                 splitSelectedTrackHere();
             });
+            auto* further = menu.addAction(QStringLiteral("Continue this fish on another frame"));
+            further->setEnabled(editable);
+            connect(further, &QAction::triggered, this, [this, view, track] {
+                selectFish(track);
+                view->setTool(SequenceView::Tool::Draw);
+                continueTrack(track);
+            });
             auto* best = menu.addAction(QStringLiteral("Go to its best frame"));
             connect(best, &QAction::triggered, this,
                     [this, track] { emit m_insightPanel->trackRequested(track); });
@@ -1635,7 +1799,52 @@ void ReviewPage::selectFish(qint64 track)
     m_reviewPanel->sequenceView()->setSelectedTracks(track > 0 ? QSet<int>{int(track)} : QSet<int>{});
     m_insightPanel->selectTrack(track);
     sendTrackEvidence();
+    refreshDrawHint();
     emit commandStateChanged();
+}
+
+bool ReviewPage::boxedHere(qint64 track) const
+{
+    const auto& all = allObservations();
+    for (const int index : m_frameIndex.value(m_currentFrame))
+        if (all[std::size_t(index)].localTrackId == track)
+            return true;
+    return false;
+}
+
+void ReviewPage::continueTrack(qint64 track)
+{
+    m_continueTrack = track;
+    refreshDrawHint();
+}
+
+void ReviewPage::refreshDrawHint()
+{
+    ReviewPanel::DrawHint hint;
+    const bool editable = m_annotationController && m_annotationController->hasSession() && m_currentFrame > 0;
+    const bool drawing =
+        editable && m_reviewPanel->sequenceView()->tool() == SequenceView::Tool::Draw;
+    const bool unfinished = editable && m_unfinished.contains(m_currentFrame);
+    if (drawing || unfinished) {
+        const bool complete = m_repository && m_repository->completeFrames(m_videoId).contains(m_currentFrame);
+        hint.canComplete = unfinished && !complete;
+        if (drawing && m_continueTrack > 0) {
+            hint.text = boxedHere(m_continueTrack)
+                            ? QStringLiteral("Track %1 is already boxed here. Go to a frame where it was missed.")
+                                  .arg(m_continueTrack)
+                            : QStringLiteral("The next box continues track %1.").arg(m_continueTrack);
+            hint.trackAction = QStringLiteral("Draw a new fish");
+        } else {
+            hint.text = complete ? QStringLiteral("This frame is ready for training. Changing a box means "
+                                                  "checking it again.")
+                        : unfinished
+                            ? QStringLiteral("Box every fish in this frame, then press F to use it for training.")
+                            : QStringLiteral("Draw a box around each missed fish. Each box is a new fish.");
+            if (drawing && m_evidenceTrack > 0 && !boxedHere(m_evidenceTrack))
+                hint.trackAction = QStringLiteral("Continue track %1").arg(m_evidenceTrack);
+        }
+    }
+    m_reviewPanel->setDrawHint(hint);
 }
 
 void ReviewPage::addDrawnBox(QRectF box)
@@ -1643,23 +1852,19 @@ void ReviewPage::addDrawnBox(QRectF box)
     if (!m_annotationController || !m_annotationController->hasSession() || m_currentFrame < 1)
         return;
     const auto& all = allObservations();
-    // The selected fish, if it has no box on this frame (it was missed
-    // here); otherwise a new fish.
+    // A new fish, unless the reviewer asked to continue one that was missed
+    // here. Asked for one box at a time: the next may be a different fish.
     qint64 track = 0;
     std::string species = "Fish";
-    if (m_evidenceTrack > 0) {
-        bool boxedHere = false;
+    if (m_continueTrack > 0 && !boxedHere(m_continueTrack))
         for (const auto& observation : all)
-            if (observation.localTrackId == m_evidenceTrack) {
+            if (observation.localTrackId == m_continueTrack) {
                 species = observation.className;
-                boxedHere = boxedHere || observation.frameIndex == m_currentFrame;
+                track = m_continueTrack;
+                break;
             }
-        if (!boxedHere)
-            track = m_evidenceTrack;
-    }
     const bool continuing = track > 0;
     if (!continuing) {
-        species = "Fish";
         for (const auto& observation : all)
             track = std::max<qint64>(track, observation.localTrackId);
         ++track;
@@ -1680,6 +1885,9 @@ void ReviewPage::addDrawnBox(QRectF box)
                    : QStringLiteral("Drew a new fish, track %1, on frame %2").arg(track).arg(m_currentFrame),
         LogView::Kind::Success);
     remember(QStringLiteral("Box drawn"), QStringLiteral("track %1, frame %2").arg(track).arg(m_currentFrame));
+    m_continueTrack = 0;
+    m_unfinished.insert(m_currentFrame);
+    reopenFrame();
     annotationsEdited();
     selectFish(track);
 }
@@ -1792,9 +2000,6 @@ void ReviewPage::refreshProgress()
     m_insightPanel->setQuality(confidenceSum / count, double(weak) / count,
                                double(verified) / count, int(all.size()));
     m_totals.verified = int(verified);
-    m_totals.completeFrames = m_repository && !m_videoId.empty()
-                                  ? int(m_repository->completeFrames(m_videoId).size())
-                                  : 0;
     m_surveyPanel->setTotals(m_totals);
 }
 
@@ -2054,6 +2259,8 @@ bool ReviewPage::replaceObservations(const media::MediaSource& media,
     }
     // New boxes: frames checked against the old ones are no longer known to
     // be complete.
+    if (onScreen)
+        syncTraining(m_repository->completeFrames(videoId));
     (void)m_repository->clearCompleteFrames(videoId, message);
     if (videoId == m_reuseVideoId) {  // it has its own analysis now
         m_reuseOffer.reset();

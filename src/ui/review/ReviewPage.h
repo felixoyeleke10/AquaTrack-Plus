@@ -64,7 +64,7 @@ public:
     // Where exports and snapshots start inside the open project; empty
     // strings when no project is open.
     void setProjectFolders(const QString& exports, const QString& annotations,
-                           const QString& snapshots);
+                           const QString& snapshots, const QString& training);
     void setFrameCacheSize(int frames);
     // Who is checking: put on verified boxes from here on.
     void setReviewer(const QString& name);
@@ -230,9 +230,20 @@ private:
     void decideTracks(const QList<qint64>& tracks, bool accept);
     // Right-click on the picture: actions for the fish there (or the selection).
     void showCanvasMenu(const QPoint& globalPosition, int track);
-    // A box drawn on the picture: continues the selected fish if it has no
-    // box on this frame, else starts a new fish. Verified, since a person drew it.
+    // A box drawn on the picture: a new fish, unless the reviewer asked to
+    // continue one. Verified, since a person drew it.
     void addDrawnBox(QRectF box);
+    [[nodiscard]] bool boxedHere(qint64 track) const;
+    // The next box drawn is `track` again (0: a new fish).
+    void continueTrack(qint64 track);
+    void refreshDrawHint();
+    // A box on the frame on screen was drawn, moved or deleted by hand: if it
+    // was marked complete, it has to be checked again.
+    void reopenFrame();
+    // Keeps the training folder in step with the open media's complete
+    // frames, off the UI thread; `reopened` frames lose their picture. Then
+    // counts what the project has ready.
+    void syncTraining(const std::set<std::int64_t>& reopened = {}, bool countOnly = false);
     void buildFilmstrip();
     void updateSequenceNavigator();
     void rebuildFrameIndex();
@@ -271,6 +282,8 @@ private:
     double m_analysisConfidence = 0.0;
     QHash<qint64, aquatrack::application::TrackQuality> m_trackQuality;
     qint64 m_evidenceTrack = 0;  // the fish in the evidence card
+    qint64 m_continueTrack = 0;  // the fish the next drawn box belongs to; 0: a new one
+    std::set<std::int64_t> m_unfinished;  // frames drawn on, not yet complete
 
     SurveyPanel* m_surveyPanel = nullptr;
     ReviewPanel* m_reviewPanel = nullptr;
@@ -287,6 +300,7 @@ private:
     QString m_exportsFolder;
     QString m_annotationsFolder;
     QString m_snapshotsFolder;
+    QString m_trainingFolder;
     std::string m_videoId;
     QImage m_currentImage;
     int m_currentFrame = 0;
@@ -304,6 +318,11 @@ private:
     QStringList m_otherProjects;
     QString m_preferredModelId;
     QThreadPool m_reusePool;
+
+    // One thread, so that saving and removing a picture happen in order.
+    std::shared_ptr<std::atomic_bool> m_closing = std::make_shared<std::atomic_bool>(false);
+    std::shared_ptr<std::atomic_int> m_trainingRequest = std::make_shared<std::atomic_int>(0);
+    QThreadPool m_trainingPool;
 
     const aquatrack::application::ProjectHistory* m_history = nullptr;
     QString m_reviewer;

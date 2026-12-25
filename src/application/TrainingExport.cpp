@@ -1,6 +1,6 @@
 #include "application/TrainingExport.h"
 
-#include "data/media/FrameDecoder.h"
+#include "application/TrainingPictures.h"
 #include "data/media/MediaSource.h"
 
 #include <QCryptographicHash>
@@ -19,142 +19,152 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
-#include <numeric>
 
 namespace aquatrack::application {
 namespace {
 
 struct Item {
-    media::MediaSource source;
+    QString path;
+    media::MediaSource source;  // not open if the media can no longer be read
     std::string id;
     std::set<std::int64_t> frames;
+    std::map<std::int64_t, TrainingPictures::Saved> saved;  // only when it cannot
     std::map<std::int64_t, std::vector<domain::Observation>> boxes;  // per complete frame
+
+    // Which video the frame is from; empty if there is no telling.
+    [[nodiscard]] QString footage(std::int64_t frame) const
+    {
+        if (source.isOpen())
+            return footageAt(source, int(frame));
+        const auto found = saved.find(frame);
+        return found == saved.end() ? QString() : found->second.footage;
+    }
+    [[nodiscard]] QString videoName(std::int64_t frame) const
+    {
+        const int clip = source.isOpen() ? source.clipIndexForFrame(int(frame)) : -1;
+        return clip >= 0 ? QFileInfo(source.clips().at(clip).path).completeBaseName()
+                         : QString::fromStdString(id);
+    }
 };
 
-std::vector<Item> itemsWithCompleteFrames(const QStringList& mediaPaths,
-                                          const data::JsonObservationRepository& store)
+std::vector<Item> itemsWithCompleteFrames(const QStringList& mediaPaths, const CompleteFrames& marks,
+                                          const QString& picturesFolder)
 {
     std::vector<Item> items;
     for (const QString& path : mediaPaths) {
         // Cheap check first: only media with marked frames is opened
         // (opening a video runs ffprobe).
-        if (store.completeFrames(media::MediaSource::reviewIdFor(path).toStdString()).empty())
-            continue;
+        const auto marksFor = [&marks](const QString& name) {
+            const auto found = marks.find(name.toStdString());
+            return found == marks.end() ? std::set<std::int64_t>{} : found->second;
+        };
         Item item;
-        if (!item.source.open(path))
-            continue;
-        item.id = item.source.name().toStdString();
-        item.frames = store.completeFrames(item.id);
+        item.path = path;
+        // Missing media has no kind to name it by: a file or a folder.
+        for (const QString& name : {media::MediaSource::reviewIdFor(path), QFileInfo(path).completeBaseName(),
+                                    QFileInfo(path).fileName()}) {
+            item.id = name.toStdString();
+            item.frames = marksFor(name);
+            if (!item.frames.empty())
+                break;
+        }
         if (item.frames.empty())
             continue;
-        for (auto& observation : store.observationsForVideo(item.id))
-            if (item.frames.contains(observation.frameIndex))
-                item.boxes[observation.frameIndex].push_back(std::move(observation));
+        if (item.source.open(path)) {
+            item.id = item.source.name().toStdString();
+            item.frames = marksFor(item.source.name());
+            if (item.frames.empty())
+                continue;
+        } else {
+            item.saved = TrainingPictures(picturesFolder).savedFor(item.id);
+        }
         items.push_back(std::move(item));
     }
     return items;
 }
 
-// The picture of one frame, exactly: an image sequence's file, or the
-// decoded video frame Review shows under that number.
-QImage frameImage(const media::MediaSource& source, int frame)
+std::vector<Item> itemsWithBoxes(const QStringList& mediaPaths, const data::JsonObservationRepository& store,
+                                 const QString& picturesFolder)
 {
-    if (source.kind() == media::MediaKind::ImageSequence)
-        return QImage(source.imagePath(frame));
-    const int clipIndex = source.clipIndexForFrame(frame);
-    if (clipIndex < 0)
-        return {};
-    const auto& clip = source.clips().at(clipIndex);
-    return media::grabClipFrame(clip, frame - clip.firstFrame + 1, clip.size.width());
+    auto items = itemsWithCompleteFrames(mediaPaths, store.completeFrames(), picturesFolder);
+    for (auto& item : items)
+        for (auto& observation : store.observationsForVideo(item.id))
+            if (item.frames.contains(observation.frameIndex))
+                item.boxes[observation.frameIndex].push_back(std::move(observation));
+    return items;
 }
 
-// Deterministic order for the validation hold-out: by a hash of the name,
-// so the same items stay held out from one export to the next.
-QByteArray holdOutKey(const std::string& id)
+TrainingExportPlan planFor(const std::vector<Item>& items)
 {
-    return QCryptographicHash::hash(QByteArray::fromStdString(id), QCryptographicHash::Sha1);
-}
-
-// The pieces of footage in an item. By size and length, not name: a copy in
-// the project folder may have been renamed, and is still the same fish.
-QStringList footageIn(const media::MediaSource& source)
-{
-    QStringList pieces;
-    for (const auto& clip : source.clips())
-        pieces << QStringLiteral("%1:%2").arg(QFileInfo(clip.path).size()).arg(clip.frameCount);
-    if (pieces.isEmpty())
-        pieces << QStringLiteral("%1#%2").arg(QDir(source.path()).dirName().toLower()).arg(source.frameCount());
-    return pieces;
-}
-
-// Items that share footage (a video, and a sequence it is a clip of), as
-// lists of indices: each group goes to one side of the split as a whole, or
-// the detector would be validated on frames it trained on.
-std::vector<std::vector<std::size_t>> footageGroups(const std::vector<Item>& items)
-{
-    std::vector<std::size_t> parent(items.size());
-    std::iota(parent.begin(), parent.end(), std::size_t(0));
-    const auto rootOf = [&parent](std::size_t index) {
-        while (parent[index] != index)
-            index = parent[index];
-        return index;
-    };
-    std::map<QString, std::size_t> firstWith;
-    for (std::size_t index = 0; index < items.size(); ++index)
-        for (const QString& piece : footageIn(items[index].source)) {
-            const auto [found, added] = firstWith.try_emplace(piece, index);
-            if (!added)
-                parent[std::max(rootOf(index), rootOf(found->second))] =
-                    std::min(rootOf(index), rootOf(found->second));
+    TrainingExportPlan plan;
+    std::set<QString> videos;
+    for (const auto& item : items) {
+        int readable = 0;
+        for (const std::int64_t frame : item.frames) {
+            const QString footage = item.footage(frame);
+            if (footage.isEmpty())
+                continue;
+            ++readable;
+            videos.insert(footage);
+            if (const auto boxes = item.boxes.find(frame); boxes != item.boxes.end())
+                plan.boxes += int(boxes->second.size());
         }
-    // Items arrive in hold-out order, so groups come out in it too.
-    std::map<std::size_t, std::vector<std::size_t>> byRoot;
-    for (std::size_t index = 0; index < items.size(); ++index)
-        byRoot[rootOf(index)].push_back(index);
-    std::vector<std::vector<std::size_t>> groups;
-    for (auto& [root, members] : byRoot)
-        groups.push_back(std::move(members));
-    return groups;
+        plan.frames += readable;
+        plan.mediaItems += readable > 0 ? 1 : 0;
+        if (readable < int(item.frames.size()))
+            plan.unreachable << QString::fromStdString(item.id);
+    }
+    plan.videos = int(videos.size());
+    return plan;
+}
+
+// Deterministic order for the validation hold-out: by a hash of the footage,
+// so the same videos stay held out from one export to the next.
+QByteArray holdOutKey(const QString& footage)
+{
+    return QCryptographicHash::hash(footage.toUtf8(), QCryptographicHash::Sha1);
 }
 
 }  // namespace
 
 TrainingExportPlan planTrainingExport(const QStringList& mediaPaths,
-                                      const data::JsonObservationRepository& store)
+                                      const data::JsonObservationRepository& store,
+                                      const QString& picturesFolder)
 {
-    TrainingExportPlan plan;
-    for (const auto& item : itemsWithCompleteFrames(mediaPaths, store)) {
-        ++plan.mediaItems;
-        plan.frames += int(item.frames.size());
-        for (const auto& [frame, boxes] : item.boxes)
-            plan.boxes += int(boxes.size());
-    }
-    return plan;
+    return planFor(itemsWithBoxes(mediaPaths, store, picturesFolder));
+}
+
+TrainingExportPlan planTrainingFrames(const QStringList& mediaPaths, const CompleteFrames& marks,
+                                      const QString& picturesFolder)
+{
+    return planFor(itemsWithCompleteFrames(mediaPaths, marks, picturesFolder));
 }
 
 bool exportTrainingSet(const QStringList& mediaPaths, const data::JsonObservationRepository& store,
                        const QString& outputFolder, double validationFraction,
                        const std::function<bool(int, int)>& progress, TrainingExportResult& result,
-                       QString* error)
+                       QString* error, const QString& picturesFolder)
 {
     result = {};
-    auto items = itemsWithCompleteFrames(mediaPaths, store);
+    const auto items = itemsWithBoxes(mediaPaths, store, picturesFolder);
+    const TrainingPictures pictures(picturesFolder);
     if (items.empty()) {
         if (error)
             *error = QStringLiteral("No frames are marked complete yet: mark checked frames with F "
                                     "in Review first.");
         return false;
     }
-    std::sort(items.begin(), items.end(),
-              [](const Item& left, const Item& right) { return holdOutKey(left.id) < holdOutKey(right.id); });
-    const auto groups = footageGroups(items);
-    const int held = groups.size() < 2 ? 0
-                                       : std::clamp(int(std::ceil(groups.size() * validationFraction)), 1,
-                                                    int(groups.size()) - 1);
-    std::vector<bool> heldOut(items.size(), false);
-    for (int group = 0; group < held; ++group)
-        for (const std::size_t index : groups[std::size_t(group)])
-            heldOut[index] = true;
+    std::map<QByteArray, std::pair<QString, QString>> videos;  // in hold-out order: footage, name
+    for (const auto& item : items)
+        for (const std::int64_t frame : item.frames)
+            if (const QString footage = item.footage(frame); !footage.isEmpty())
+                videos.try_emplace(holdOutKey(footage), footage, item.videoName(frame));
+    const int held = videos.size() < 2 ? 0
+                                       : std::clamp(int(std::ceil(videos.size() * validationFraction)), 1,
+                                                    int(videos.size()) - 1);
+    std::map<QString, QString> heldOut;  // footage -> name
+    for (auto video = videos.cbegin(); int(heldOut.size()) < held; ++video)
+        heldOut.insert(video->second);
     const QDir root(outputFolder);
     for (const char* split : {"train", "val"})
         if (!root.mkpath(QStringLiteral("images/%1").arg(QLatin1String(split))) ||
@@ -170,10 +180,8 @@ bool exportTrainingSet(const QStringList& mediaPaths, const data::JsonObservatio
     int done = 0;
     QJsonArray manifestItems;
     QSet<QString> stems;  // file names in use; Windows ignores case
-    for (std::size_t index = 0; index < items.size(); ++index) {
-        const auto& item = items[index];
-        const bool validation = heldOut[index];
-        const QString split = validation ? QStringLiteral("val") : QStringLiteral("train");
+    std::set<QString> validated;
+    for (const auto& item : items) {
         const QString base = QString::fromStdString(item.id).replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_-]")),
                                                                      QStringLiteral("_"));
         // "a b" and "a_b" both become a_b: number the second.
@@ -181,7 +189,8 @@ bool exportTrainingSet(const QStringList& mediaPaths, const data::JsonObservatio
         for (int number = 2; stems.contains(stem.toLower()); ++number)
             stem = QStringLiteral("%1-%2").arg(base).arg(number);
         stems.insert(stem.toLower());
-        int written = 0;
+        int trained = 0;
+        int validating = 0;
         for (const std::int64_t frame : item.frames) {
             if (progress && !progress(done, total)) {
                 if (error)
@@ -189,20 +198,34 @@ bool exportTrainingSet(const QStringList& mediaPaths, const data::JsonObservatio
                 return false;
             }
             ++done;
-            const QImage image = frameImage(item.source, int(frame));
+            // The picture kept when the frame was marked; else from the media.
+            const bool open = item.source.isOpen();
+            const auto kept = item.saved.find(frame);
+            const QString picture = open ? pictures.pictureOf(item.source, int(frame))
+                                    : kept != item.saved.end() ? kept->second.picture
+                                                               : QString();
+            const QImage image = !picture.isEmpty() ? QImage(picture)
+                                 : open             ? frameImage(item.source, int(frame))
+                                                    : QImage();
             if (image.isNull()) {
                 result.skipped << QStringLiteral("%1 frame %2").arg(QString::fromStdString(item.id)).arg(frame);
                 continue;
             }
             // Boxes are in source pixels; the frame may have been decoded
             // at that size or the source's own.
-            const QSize space = item.source.frameSizeAt(int(frame)).isValid()
-                                    ? item.source.frameSizeAt(int(frame))
-                                    : image.size();
+            QSize space = open ? item.source.frameSizeAt(int(frame)) : kept->second.size;
+            if (!space.isValid() || space.isEmpty())
+                space = image.size();
+            const auto holdOut = heldOut.find(item.footage(frame));
+            const bool validation = holdOut != heldOut.end();
+            const QString split = validation ? QStringLiteral("val") : QStringLiteral("train");
             const QString name = QStringLiteral("%1_%2").arg(stem).arg(frame, 6, 10, QLatin1Char('0'));
             QFile labels(root.filePath(QStringLiteral("labels/%1/%2.txt").arg(split, name)));
-            if (!image.save(root.filePath(QStringLiteral("images/%1/%2.jpg").arg(split, name)), "JPG", 95) ||
-                !labels.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            const QString target = root.filePath(QStringLiteral("images/%1/%2.jpg").arg(split, name));
+            // Copied as it is: a second JPEG round would only lose detail.
+            QFile::remove(target);
+            const bool wrote = picture.isEmpty() ? image.save(target, "JPG", 95) : QFile::copy(picture, target);
+            if (!wrote || !labels.open(QIODevice::WriteOnly | QIODevice::Text)) {
                 if (error)
                     *error = QStringLiteral("Cannot write into %1").arg(outputFolder);
                 return false;
@@ -225,19 +248,20 @@ bool exportTrainingSet(const QStringList& mediaPaths, const data::JsonObservatio
                         << QString::number((y2 - y1) / space.height(), 'f', 6) << '\n';
                     ++result.boxes;
                 }
-            ++written;
+            if (validation)
+                validated.insert(holdOut->second);
+            ++(validation ? validating : trained);
             ++result.frames;
             (validation ? result.valFrames : result.trainFrames) += 1;
         }
-        ++result.mediaItems;
-        if (validation)
-            result.validationItems << QString::fromStdString(item.id);
-        manifestItems.append(QJsonObject{{"media", item.source.path()},
+        result.mediaItems += trained + validating > 0 ? 1 : 0;
+        manifestItems.append(QJsonObject{{"media", item.path},
                                          {"name", QString::fromStdString(item.id)},
                                          {"files", stem},
-                                         {"split", split},
-                                         {"frames", written}});
+                                         {"train", trained},
+                                         {"val", validating}});
     }
+    result.validationItems = QStringList(validated.cbegin(), validated.cend());
 
     QFile yaml(root.filePath(QStringLiteral("dataset.yaml")));
     if (yaml.open(QIODevice::WriteOnly | QIODevice::Text)) {
@@ -252,6 +276,7 @@ bool exportTrainingSet(const QStringList& mediaPaths, const data::JsonObservatio
                                          {"exported", QDateTime::currentDateTime().toString(Qt::ISODate)},
                                          {"frames", result.frames},
                                          {"boxes", result.boxes},
+                                         {"validation", QJsonArray::fromStringList(result.validationItems)},
                                          {"note", "Frames marked complete in AquaTrack Review: every fish "
                                                   "boxed and checked. Single class 'fish'."},
                                          {"items", manifestItems}})
@@ -261,7 +286,8 @@ bool exportTrainingSet(const QStringList& mediaPaths, const data::JsonObservatio
         progress(total, total);
     if (result.frames == 0) {
         if (error)
-            *error = QStringLiteral("None of the complete frames could be read from their media.");
+            *error = QStringLiteral("None of the complete frames could be read: their videos cannot be "
+                                    "opened and no pictures of them were saved.");
         return false;
     }
     return true;

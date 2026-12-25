@@ -1638,13 +1638,14 @@ QStringList MainWindow::copyIntoProject(const QStringList &sources) {
 void MainWindow::applyProjectFolders() {
   if (!m_projectController->project()) {
     m_history.setFile({});
-    m_review->setProjectFolders({}, {}, {});
+    m_review->setProjectFolders({}, {}, {}, {});
     m_export->setDefaultFolders({}, {});
     return;
   }
   const aquatrack::application::ProjectLayout layout(m_projectController->projectPath());
   m_history.setFile(QDir(layout.root()).filePath(QStringLiteral("history.jsonl")));
-  m_review->setProjectFolders(layout.exports(), layout.annotations(), layout.snapshots());
+  m_review->setProjectFolders(layout.exports(), layout.annotations(), layout.snapshots(),
+                              layout.training());
   m_export->setDefaultFolders(layout.exports(), layout.annotations());
   // The project's models folder is its registry, replacing the previous
   // project's; a registry the reviewer opened elsewhere is left alone.

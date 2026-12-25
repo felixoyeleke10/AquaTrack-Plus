@@ -27,6 +27,9 @@ const char* const kReadme =
     "                Models page lists whatever is here.\n"
     "exports/        CSV and MOTChallenge exports.\n"
     "snapshots/      Frame snapshots saved from Review.\n"
+    "training/       The picture and boxes of every frame marked complete, kept\n"
+    "                for retraining the detector. Review > Export for retraining\n"
+    "                turns them into a training set.\n"
     "\n"
     "Add, rename and reorder media from inside AquaTrack+ (Dashboard or Videos\n"
     "page) rather than in this folder: annotations are stored by media name.\n"
@@ -68,6 +71,7 @@ QString ProjectLayout::annotations() const { return m_root + QStringLiteral("/an
 QString ProjectLayout::models() const { return m_root + QStringLiteral("/models"); }
 QString ProjectLayout::exports() const { return m_root + QStringLiteral("/exports"); }
 QString ProjectLayout::snapshots() const { return m_root + QStringLiteral("/snapshots"); }
+QString ProjectLayout::training() const { return m_root + QStringLiteral("/training"); }
 
 bool ProjectLayout::create(QString* error) const
 {

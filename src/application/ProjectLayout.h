@@ -17,6 +17,8 @@ namespace aquatrack::application {
 //     models/         detector weights and model.json manifests
 //     exports/        CSV and other exports
 //     snapshots/      frame snapshots from Review
+//     training/       pictures and boxes of frames marked complete (made
+//                     when the first one is)
 //
 // Built from the .aqp path, so projects created before this layout existed
 // still resolve: their folders are created when first needed.
@@ -35,6 +37,7 @@ public:
     [[nodiscard]] QString models() const;
     [[nodiscard]] QString exports() const;
     [[nodiscard]] QString snapshots() const;
+    [[nodiscard]] QString training() const;
 
     // A project name made safe as a Windows folder and file name: reserved
     // characters become '_', trailing dots and spaces go.

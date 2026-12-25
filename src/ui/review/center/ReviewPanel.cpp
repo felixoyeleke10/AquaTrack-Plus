@@ -698,6 +698,31 @@ QWidget* ReviewPanel::buildHeader()
     m_reuseRow->hide();
     column->addWidget(m_reuseRow);
 
+    m_drawRow = new QWidget(header);
+    m_drawRow->setObjectName(QStringLiteral("drawHint"));
+    m_drawRow->setProperty("role", "bare");
+    m_drawRow->setFixedHeight(36);  // with or without buttons: the picture must not jump
+    auto* drawLayout = new QHBoxLayout(m_drawRow);
+    drawLayout->setContentsMargins(0, 2, 0, 0);
+    drawLayout->setSpacing(8);
+    m_drawText = typedLabel(QString(), "small", m_drawRow);
+    m_drawText->setObjectName(QStringLiteral("drawHintText"));
+    m_drawText->setWordWrap(true);
+    drawLayout->addWidget(m_drawText, 1);
+    m_drawTrack = textButton(QString(), m_drawRow);
+    m_drawTrack->setObjectName(QStringLiteral("drawTrackAction"));
+    connect(m_drawTrack, &QPushButton::clicked, this, &ReviewPanel::drawTrackActionRequested);
+    drawLayout->addWidget(m_drawTrack);
+    m_drawComplete = textButton(QStringLiteral("Frame complete (F)"), m_drawRow, "primary");
+    m_drawComplete->setObjectName(QStringLiteral("drawFrameComplete"));
+    connect(m_drawComplete, &QPushButton::clicked, this, &ReviewPanel::frameCompleteRequested);
+    drawLayout->addWidget(m_drawComplete);
+    // The keys (F, B, Space…) stay with the page after a click here.
+    m_drawTrack->setFocusPolicy(Qt::TabFocus);
+    m_drawComplete->setFocusPolicy(Qt::TabFocus);
+    m_drawRow->hide();
+    column->addWidget(m_drawRow);
+
     setMediaActionsEnabled(false);
     return header;
 }
@@ -706,6 +731,18 @@ void ReviewPanel::setReuseOffer(const QString& text)
 {
     m_reuseText->setText(text);
     m_reuseRow->setVisible(!text.isEmpty());
+}
+
+void ReviewPanel::setDrawHint(const DrawHint& hint)
+{
+    if (hint == m_drawHint)  // asked on every frame of playback
+        return;
+    m_drawHint = hint;
+    m_drawText->setText(hint.text);
+    m_drawTrack->setText(hint.trackAction);
+    m_drawTrack->setVisible(!hint.trackAction.isEmpty());
+    m_drawComplete->setVisible(hint.canComplete);
+    m_drawRow->setVisible(!hint.text.isEmpty());
 }
 
 void ReviewPanel::setMediaTitle(const QString& title, const QString& detail)

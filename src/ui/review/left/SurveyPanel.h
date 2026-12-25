@@ -45,7 +45,6 @@ public:
     struct Totals {
         int annotations = 0;  // boxes, model and reviewed alike
         int verified = 0;     // boxes a reviewer confirmed
-        int completeFrames = 0;  // frames marked complete (training data)
         int tracks = 0;
         int peakInFrame = 0;
         int species = 0;
@@ -62,9 +61,14 @@ public:
     // Highlights the file (or clip) the playhead is in.
     void setCurrentFrame(int frame);
     void setTotals(const Totals& totals);
+    // Frames marked complete, ready to train a detector on: in the whole
+    // project, from how many separate videos, and in the open media.
+    void setTrainingReady(int frames, int videos, int here);
     void setSpecies(const QVector<QPair<int, QString>>& species);
 
     [[nodiscard]] Filters filters() const;
+    // Lifts every filter that keeps a box off the picture.
+    void showEveryBox();
 
     // Folded sections ("sequence", "summary", "display"), remembered
     // between sessions.
@@ -97,7 +101,7 @@ private:
     QLabel* m_checked = nullptr;  // "99% checked"
     QLabel* m_left = nullptr;     // "53 left"
     aquatrack::ui::RatioBar* m_progress = nullptr;
-    QLabel* m_completeCount = nullptr;
+    QLabel* m_trainingReady = nullptr;
     QLabel* m_trackCount = nullptr;
     QLabel* m_peakCount = nullptr;
     QLabel* m_speciesCount = nullptr;

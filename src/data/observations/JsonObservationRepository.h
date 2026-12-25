@@ -60,6 +60,9 @@ public:
                         bool complete, std::string &error);
   [[nodiscard]] std::set<std::int64_t>
   completeFrames(const domain::VideoId &id) const;
+  // Of every video.
+  [[nodiscard]] const std::map<domain::VideoId, std::set<std::int64_t>> &
+  completeFrames() const { return m_completeFrames; }
   // The whole set for one video, in one write. With `writeNow` false it is
   // written with the next change: the caller is about to save the boxes too.
   bool setCompleteFrames(const domain::VideoId &id,

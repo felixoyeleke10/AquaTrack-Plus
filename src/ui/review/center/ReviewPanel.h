@@ -54,6 +54,15 @@ public:
     // A line offering analysis of this footage found elsewhere, with Use /
     // Dismiss; empty hides it.
     void setReuseOffer(const QString& text);
+    // The line above the picture while boxes are being drawn: what the next
+    // box will be, and what is left before the frame can train a detector.
+    struct DrawHint {
+        QString text;          // empty hides the line
+        QString trackAction;   // whose fish the next box is; empty for no choice
+        bool canComplete = false;
+        bool operator==(const DrawHint&) const = default;
+    };
+    void setDrawHint(const DrawHint& hint);
     // `details`: tooltip, for example which model produced the boxes.
     void setAnnotationSource(const QString& text, const QColor& accent,
                              const QString& details = {});
@@ -93,6 +102,8 @@ signals:
     void analysisCancelRequested();
     void reuseAccepted();
     void reuseDismissed();
+    void drawTrackActionRequested();
+    void frameCompleteRequested();
     // The reviewer dragged a panel's edge.
     void panelHeightsChanged();
     // The reviewer folded or unfolded a panel.
@@ -129,6 +140,11 @@ private:
     QWidget* m_progressRow = nullptr;
     QWidget* m_reuseRow = nullptr;
     QLabel* m_reuseText = nullptr;
+    QWidget* m_drawRow = nullptr;
+    QLabel* m_drawText = nullptr;
+    QPushButton* m_drawTrack = nullptr;
+    QPushButton* m_drawComplete = nullptr;
+    DrawHint m_drawHint;
     QProgressBar* m_progress = nullptr;
     QLabel* m_progressText = nullptr;
     bool m_analysisRunning = false;
