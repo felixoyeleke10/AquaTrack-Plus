@@ -31,3 +31,6 @@ build/
 # Per-machine review state kept inside project folders.
 .aquatrack/
 /build_dev/
+
+# Pictures of complete frames, saved by the app for retraining
+/demo_projects/*/training/
