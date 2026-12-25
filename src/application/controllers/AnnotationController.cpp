@@ -7,6 +7,11 @@ const std::vector<domain::Observation> EmptyObservations;
 AnnotationController::AnnotationController(
     domain::IObservationRepository &repository, QObject *parent)
     : QObject(parent), m_repository(repository) {}
+void AnnotationController::setReviewer(const std::string &name) {
+  m_reviewer = name;
+  if (m_session)
+    m_session->setReviewer(name);
+}
 void AnnotationController::open(const domain::VideoId &videoId) {
   begin(videoId, m_repository.observationsForVideo(videoId));
 }
@@ -16,6 +21,7 @@ void AnnotationController::begin(
   m_videoId = videoId;
   m_session =
       std::make_unique<domain::AnnotationSession>(std::move(observations));
+  m_session->setReviewer(m_reviewer);
   m_dirty = false;
   emit annotationsChanged();
   emit dirtyChanged(false);

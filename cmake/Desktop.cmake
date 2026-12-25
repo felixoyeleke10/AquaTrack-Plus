@@ -6,6 +6,7 @@ add_library(aquatrack-ui
     src/ui/AppTheme.h
     src/ui/AppStyle.cpp
     src/ui/AppStyle.h
+    src/ui/assets/ui.qrc
     src/ui/common/Charts.cpp
     src/ui/common/Charts.h
     src/ui/common/GlyphArtwork.cpp
@@ -22,6 +23,14 @@ add_library(aquatrack-ui
     src/ui/common/Glyphs.h
     src/ui/common/Widgets.cpp
     src/ui/common/Widgets.h
+    src/ui/common/Notices.cpp
+    src/ui/common/Notices.h
+    src/ui/common/TableKit.cpp
+    src/ui/common/TableKit.h
+    src/ui/common/CommandPalette.cpp
+    src/ui/common/CommandPalette.h
+    src/ui/common/HistoryDialog.cpp
+    src/ui/common/HistoryDialog.h
     src/ui/dashboard/DashboardPage.cpp
     src/ui/dashboard/DashboardPage.h
     src/ui/dashboard/DashboardCards.cpp
@@ -36,6 +45,8 @@ add_library(aquatrack-ui
     src/ui/datasets/DatasetInspector.h
     src/ui/export/ExportPage.cpp
     src/ui/export/ExportPage.h
+    src/ui/export/SurveyReport.cpp
+    src/ui/export/SurveyReport.h
     src/ui/navigation/AppHeader.cpp
     src/ui/navigation/AppHeader.h
     src/ui/navigation/CommandBar.cpp

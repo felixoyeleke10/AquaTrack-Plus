@@ -8,27 +8,22 @@
 #include <QApplication>
 #include <QFontMetrics>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QStyle>
-#include <QVBoxLayout>
 #include <QWindow>
-
-#include <algorithm>
 
 using aquatrack::ui::Badge;
 using aquatrack::ui::Glyph;
 using aquatrack::ui::glyphIcon;
-using aquatrack::ui::glyphPixmap;
-using aquatrack::ui::typedLabel;
 namespace palette = aquatrack::ui::palette;
 
 namespace {
 
 constexpr int kBarHeight = 54;
 constexpr int kTitleMaxText = 260;  // px of project name before it is elided
+constexpr int kTitlePadding = 14;   // the style sheet's 12, and room for its border
 
 }  // namespace
 
@@ -60,22 +55,26 @@ AppHeader::AppHeader(QWidget* parent) : QFrame(parent)
         row->addWidget(button, 0, Qt::AlignVCenter);
         return button;
     };
+    auto* search = tool(Glyph::Search, QStringLiteral("Search everything  (Ctrl+K)"));
+    search->setObjectName(QStringLiteral("searchButton"));
+    connect(search, &QPushButton::clicked, this, &AppHeader::searchRequested);
+    row->addSpacing(4);
     m_settings = tool(Glyph::Settings, QStringLiteral("Settings"));
     m_settings->setObjectName(QStringLiteral("settingsButton"));
     connect(m_settings, &QPushButton::clicked, this, &AppHeader::settingsRequested);
-    row->addSpacing(2);
+    row->addSpacing(4);
     auto* help = tool(Glyph::Help, QStringLiteral("Help"));
     help->setObjectName(QStringLiteral("helpButton"));
     connect(help, &QPushButton::clicked, this, &AppHeader::helpRequested);
-    row->addSpacing(2);
-    auto* bell = tool(Glyph::Bell, QStringLiteral("Validation warnings"));
+    row->addSpacing(4);
+    auto* bell = tool(Glyph::Bell, QStringLiteral("Activity and warnings"));
     bell->setObjectName(QStringLiteral("warningsButton"));
     connect(bell, &QPushButton::clicked, this, &AppHeader::warningsRequested);
     // The count rides on the bell's corner instead of widening the row.
     m_notifications = new Badge(bell);
     m_notifications->setAccent(palette::Warning);
     m_notifications->hide();
-    row->addSpacing(10);
+    row->addSpacing(8);
 
     // ---- Window caption buttons --------------------------------------
     const auto caption = [this, row](Glyph glyph, const QString& tip, const char* role,
@@ -98,7 +97,7 @@ AppHeader::AppHeader(QWidget* parent) : QFrame(parent)
                          palette::TextPrimary);
     m_maximize->setObjectName(QStringLiteral("captionMaximize"));
     connect(m_maximize, &QPushButton::clicked, this, &AppHeader::toggleMaximized);
-    auto* close = caption(Glyph::Close, QStringLiteral("Close"), "captionClose", Qt::white);
+    auto* close = caption(Glyph::Close, QStringLiteral("Close"), "captionClose", palette::OnAccent);
     close->setObjectName(QStringLiteral("captionClose"));
     connect(close, &QPushButton::clicked, this, [this] { window()->close(); });
 
@@ -109,34 +108,10 @@ AppHeader::AppHeader(QWidget* parent) : QFrame(parent)
     m_projectChip->setObjectName(QStringLiteral("projectChip"));
     m_projectChip->setProperty("role", "projectChip");
     m_projectChip->setCursor(Qt::PointingHandCursor);
-    m_projectChip->setFixedHeight(40);
+    m_projectChip->setFixedHeight(32);
     aquatrack::ui::attachHoverHint(m_projectChip, QStringLiteral("Project home"),
                                    aquatrack::ui::HintPlacement::Below);
     connect(m_projectChip, &QPushButton::clicked, this, &AppHeader::projectRequested);
-    auto* chipRow = new QHBoxLayout(m_projectChip);
-    chipRow->setContentsMargins(5, 5, 14, 5);
-    chipRow->setSpacing(10);
-    m_avatar = new QLabel(m_projectChip);
-    m_avatar->setFixedSize(30, 30);
-    m_avatar->setAlignment(Qt::AlignCenter);
-    m_avatar->setAttribute(Qt::WA_TransparentForMouseEvents);
-    chipRow->addWidget(m_avatar);
-    auto* chipText = new QVBoxLayout;
-    chipText->setContentsMargins(0, 0, 0, 0);
-    chipText->setSpacing(0);
-    m_projectLabel = new QLabel(m_projectChip);
-    m_projectLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-    m_projectLabel->setStyleSheet(
-        QStringLiteral("font-size:13px;font-weight:600;color:%1").arg(palette::TextPrimary.name()));
-    m_projectCaption = new QLabel(m_projectChip);
-    m_projectCaption->setAttribute(Qt::WA_TransparentForMouseEvents);
-    m_projectCaption->setStyleSheet(
-        QStringLiteral("font-size:11px;color:%1").arg(palette::TextDim.name()));
-    chipText->addStretch();
-    chipText->addWidget(m_projectLabel);
-    chipText->addWidget(m_projectCaption);
-    chipText->addStretch();
-    chipRow->addLayout(chipText, 1);
     setProjectName(QString());
 }
 
@@ -148,37 +123,19 @@ void AppHeader::setMenuBar(QMenuBar* menuBar)
 
 void AppHeader::setProjectName(const QString& name)
 {
+    m_projectName = name;
     const bool open = !name.isEmpty();
+    // Just the name, like a window title: quieter when nothing is open.
+    m_projectChip->setProperty("empty", !open);
+    m_projectChip->style()->unpolish(m_projectChip);
+    m_projectChip->style()->polish(m_projectChip);
     const QString title = open ? name : QStringLiteral("No project open");
-    const QString caption = open ? QStringLiteral("Active project")
-                                 : QStringLiteral("Create or open a project");
     // Long names are elided so the title never runs into the tools.
-    const QFontMetrics titleMetrics(m_projectLabel->font());
-    const QString shown = titleMetrics.elidedText(title, Qt::ElideRight, kTitleMaxText);
-    m_projectLabel->setText(shown);
-    m_projectCaption->setText(caption);
+    const QFontMetrics metrics(m_projectChip->font());
+    QString shown = metrics.elidedText(title, Qt::ElideRight, kTitleMaxText);
+    m_projectChip->setFixedWidth(metrics.horizontalAdvance(shown) + 2 * kTitlePadding);
+    m_projectChip->setText(shown.replace(QLatin1Char('&'), QStringLiteral("&&")));
     m_projectChip->setAccessibleName(open ? QStringLiteral("Project %1").arg(name) : title);
-
-    if (open) {
-        // The project's initial on the brand gradient.
-        m_avatar->setPixmap({});
-        m_avatar->setText(name.trimmed().left(1).toUpper());
-        m_avatar->setStyleSheet(
-            QStringLiteral("background:qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 %1, stop:1 %2);"
-                           "border-radius:15px;color:white;font-weight:700;font-size:13px")
-                .arg(palette::AccentHover.name(), palette::AccentSunken.name()));
-    } else {
-        m_avatar->setText(QString());
-        m_avatar->setPixmap(glyphPixmap(Glyph::User, 16, palette::TextSecondary));
-        m_avatar->setStyleSheet(QStringLiteral("background:%1;border:1px solid %2;border-radius:15px")
-                                    .arg(palette::SurfaceHover.name(), palette::Line.name()));
-    }
-
-    // Size the title to its text: avatar, gap, the wider of the two lines.
-    const int textWidth =
-        std::max(titleMetrics.horizontalAdvance(shown),
-                 QFontMetrics(m_projectCaption->font()).horizontalAdvance(caption));
-    m_projectChip->setFixedWidth(5 + 30 + 10 + textWidth + 14 + 4);
     centreProjectTitle();
 }
 
@@ -193,6 +150,13 @@ void AppHeader::resizeEvent(QResizeEvent* event)
 {
     QFrame::resizeEvent(event);
     centreProjectTitle();
+}
+
+void AppHeader::showEvent(QShowEvent* event)
+{
+    QFrame::showEvent(event);
+    // The style sheet's font is only in effect now; measure the title again.
+    setProjectName(m_projectName);
 }
 
 void AppHeader::setWindowMaximized(bool maximized)

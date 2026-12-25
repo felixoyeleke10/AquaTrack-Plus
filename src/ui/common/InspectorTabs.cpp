@@ -16,8 +16,13 @@
 namespace aquatrack::ui {
 namespace {
 
-constexpr int kBarHeight = 56;
-constexpr int kIconSize = 18;
+constexpr int kBarHeight = 44;
+constexpr int kCountGap = 5;  // between a tab's name and its count
+
+QString countText(int count)
+{
+    return count > 999 ? QStringLiteral("999+") : count > 0 ? QString::number(count) : QString();
+}
 
 QColor withAlpha(QColor colour, int alpha)
 {
@@ -50,12 +55,8 @@ protected:
         if (tabs.isEmpty())
             return;
 
-        QFont label = font();
-        label.setPixelSize(11);
-        QFont badgeFont = font();
-        badgeFont.setPixelSize(9);
-        badgeFont.setBold(true);
-
+        const QFont label = tabFont(false);
+        const QFont strong = tabFont(true);
         for (int index = 0; index < tabs.size(); ++index) {
             const auto& tab = tabs[index];
             const QRectF slot = slotRect(index);
@@ -69,7 +70,7 @@ protected:
             if (hovered) {
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(palette::Surface);
-                painter.drawRoundedRect(slot.adjusted(2, 4, -2, -4), 7, 7);
+                painter.drawRoundedRect(slot.adjusted(2, 4, -2, -4), 8, 8);
             }
             if (current) {
                 painter.setPen(Qt::NoPen);
@@ -78,35 +79,28 @@ protected:
                                         1.2, 1.2);
             }
 
-            const QRectF icon(slot.center().x() - kIconSize / 2.0, 9, kIconSize, kIconSize);
-            // The open tab's icon is duotone: outline over a soft tint.
-            paintGlyph(painter, tab.glyph, icon, current ? palette::AccentHover : tone,
-                       current ? GlyphStyle::Duotone : GlyphStyle::Regular);
-
-            painter.setFont(label);
+            const QFont& named = current ? strong : label;
+            const QString count = tab.enabled ? countText(tab.count) : QString();
+            const int nameWidth = QFontMetrics(named).horizontalAdvance(tab.label);
+            const int countWidth =
+                count.isEmpty() ? 0 : kCountGap + QFontMetrics(label).horizontalAdvance(count);
+            QRectF text(slot.center().x() - (nameWidth + countWidth) / 2.0, 0, nameWidth + 2, height() - 1);
+            painter.setFont(named);
             painter.setPen(tone);
-            const QRectF text(slot.left() + 2, icon.bottom() + 5, slot.width() - 4, 15);
-            painter.drawText(text, Qt::AlignHCenter | Qt::AlignVCenter,
-                             QFontMetrics(label).elidedText(tab.label, Qt::ElideRight,
-                                                            int(text.width())));
-
-            if (tab.count > 0 && tab.enabled) {
-                const QString number = tab.count > 99 ? QStringLiteral("99+") : QString::number(tab.count);
-                const qreal width = std::max<qreal>(15, QFontMetrics(badgeFont).horizontalAdvance(number) + 8);
-                const QRectF badge(icon.right() - 3, icon.top() - 5, width, 14);
-                painter.setPen(QPen(palette::Chrome, 1.5));
-                painter.setBrush(current ? palette::Accent : palette::SurfaceHover);
-                painter.drawRoundedRect(badge, 7, 7);
-                painter.setFont(badgeFont);
-                painter.setPen(current ? QColor(Qt::white) : palette::TextPrimary);
-                painter.drawText(badge, Qt::AlignCenter, number);
+            painter.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, tab.label);
+            if (!count.isEmpty()) {
+                text.translate(nameWidth + kCountGap, 0);
+                text.setWidth(countWidth + 2);
+                painter.setFont(label);
+                painter.setPen(current ? palette::AccentHover : palette::TextDim);
+                painter.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, count);
             }
         }
 
         if (m_keyboardFocus && hasFocus() && m_owner->m_current >= 0) {
             painter.setPen(QPen(palette::Accent, 1));
             painter.setBrush(Qt::NoBrush);
-            painter.drawRoundedRect(slotRect(m_owner->m_current).adjusted(2.5, 3.5, -2.5, -4.5), 7, 7);
+            painter.drawRoundedRect(slotRect(m_owner->m_current).adjusted(2.5, 3.5, -2.5, -4.5), 8, 8);
         }
     }
 
@@ -188,18 +182,43 @@ protected:
     }
 
 private:
+    QFont tabFont(bool current) const
+    {
+        QFont result = font();
+        result.setPixelSize(12);
+        result.setWeight(current ? QFont::DemiBold : QFont::Normal);
+        return result;
+    }
+
+    // Each tab is as wide as its words, and the spare width is shared out
+    // equally. Measured in the heavier face, so choosing a tab moves nothing.
     QRectF slotRect(int index) const
     {
-        const qreal each = qreal(width()) / std::max<int>(1, int(m_owner->m_tabs.size()));
-        return {index * each, 0, each, qreal(height())};
+        const auto& tabs = m_owner->m_tabs;
+        const QFontMetrics metrics(tabFont(true));
+        qreal left = 0;
+        qreal own = 0;
+        qreal total = 0;
+        for (int at = 0; at < tabs.size(); ++at) {
+            const QString count = countText(tabs[at].count);
+            const qreal width = metrics.horizontalAdvance(tabs[at].label) +
+                                (count.isEmpty() ? 0 : kCountGap + metrics.horizontalAdvance(count));
+            if (at < index)
+                left += width;
+            if (at == index)
+                own = width;
+            total += width;
+        }
+        const qreal spare = (width() - total) / std::max<qreal>(1, qreal(tabs.size()));
+        return {left + index * spare, 0, own + spare, qreal(height())};
     }
 
     int indexAt(const QPoint& point) const
     {
-        const auto count = int(m_owner->m_tabs.size());
-        if (count == 0 || !rect().contains(point))
-            return -1;
-        return std::clamp(int(point.x() * count / std::max(1, width())), 0, count - 1);
+        for (int index = 0; index < m_owner->m_tabs.size(); ++index)
+            if (slotRect(index).contains(point))
+                return index;
+        return -1;
     }
 
     InspectorTabs* m_owner;
@@ -212,7 +231,7 @@ InspectorTabs::InspectorTabs(QWidget* parent) : QWidget(parent)
     setProperty("role", "bare");
     auto* column = new QVBoxLayout(this);
     column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(10);
+    column->setSpacing(0);
     m_bar = new TabBar(this);
     column->addWidget(m_bar);
     m_stack = new QStackedWidget(this);
@@ -220,9 +239,9 @@ InspectorTabs::InspectorTabs(QWidget* parent) : QWidget(parent)
     column->addWidget(m_stack, 1);
 }
 
-int InspectorTabs::addPage(Glyph glyph, const QString& label, QWidget* page, const QString& tooltip)
+int InspectorTabs::addPage(const QString& label, QWidget* page, const QString& tooltip)
 {
-    m_tabs.push_back({glyph, label, tooltip});
+    m_tabs.push_back({label, tooltip});
     m_stack->addWidget(page);
     const int index = int(m_tabs.size()) - 1;
     if (m_current < 0)

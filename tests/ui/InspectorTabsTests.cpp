@@ -6,7 +6,6 @@
 #include <QLabel>
 #include <QStackedWidget>
 
-using aquatrack::ui::Glyph;
 using aquatrack::ui::InspectorTabs;
 
 int main(int argc, char* argv[])
@@ -19,9 +18,9 @@ int main(int argc, char* argv[])
     auto* frame = new QLabel(QStringLiteral("frame"));
     auto* switches = new QLabel(QStringLiteral("switches"));
     auto* confidence = new QLabel(QStringLiteral("confidence"));
-    const int framePage = tabs.addPage(Glyph::Annotations, QStringLiteral("In frame"), frame);
-    const int switchPage = tabs.addPage(Glyph::Merge, QStringLiteral("ID switches"), switches);
-    const int confidencePage = tabs.addPage(Glyph::Analytics, QStringLiteral("Confidence"), confidence);
+    const int framePage = tabs.addPage(QStringLiteral("In frame"), frame);
+    const int switchPage = tabs.addPage(QStringLiteral("ID switches"), switches);
+    const int confidencePage = tabs.addPage(QStringLiteral("Confidence"), confidence);
     auto* stack = tabs.findChild<QStackedWidget*>();
 
     requireTest(framePage == 0 && switchPage == 1 && confidencePage == 2 && tabs.pageCount() == 3,

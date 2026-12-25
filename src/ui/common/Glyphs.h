@@ -13,6 +13,8 @@ class QPainter;
 // as the current page or the open inspector tab. The artwork is embedded as
 // SVG text by tools/generate_glyph_artwork.py, so the build ships no binary
 // assets, and colour is chosen at render time.
+class QAbstractButton;
+
 namespace aquatrack::ui {
 
 enum class Glyph {
@@ -82,6 +84,19 @@ enum class Glyph {
     FrameDone,
     Detect,
     Train,
+    AddFolder,
+    NewSequence,
+    SequenceFolder,
+    Relabel,
+    TrainingSet,
+    ArrowLeft,
+    ArrowRight,
+    Keyboard,
+    // Tables, history, reports, saved filters.
+    Columns,
+    History,
+    Report,
+    Bookmark,
 };
 
 enum class GlyphStyle {
@@ -102,5 +117,13 @@ void paintGlyph(QPainter& painter, Glyph glyph, const QRectF& box, const QColor&
 // Builds a two-state icon so buttons dim when inactive and light up on hover.
 [[nodiscard]] QIcon glyphIcon(Glyph glyph, int size, const QColor& normal, const QColor& active,
                               GlyphStyle style = GlyphStyle::Regular);
+
+// The same icon with clear space on its right, for a button that also has
+// words: styled buttons put the text hard against the icon otherwise.
+constexpr int kLabelIconGap = 5;
+[[nodiscard]] QIcon labelGlyphIcon(Glyph glyph, int size, const QColor& normal,
+                                   const QColor& active);
+void setLabelIcon(QAbstractButton* button, Glyph glyph, int size, const QColor& normal,
+                  const QColor& active);
 
 }  // namespace aquatrack::ui

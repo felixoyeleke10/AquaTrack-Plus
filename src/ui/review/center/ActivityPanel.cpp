@@ -259,7 +259,7 @@ protected:
             bubble.moveLeft(std::clamp(bubble.left(), 0.0, double(this->width()) - width));
             painter.setPen(Qt::NoPen);
             painter.setBrush(palette::Accent);
-            painter.drawRoundedRect(bubble, 6, 6);
+            painter.drawRoundedRect(bubble, 8, 8);
             painter.setFont(bubbleFont);
             painter.setPen(Qt::white);
             painter.drawText(bubble, Qt::AlignCenter, text);
@@ -366,8 +366,8 @@ QFrame* statTile(Glyph glyph, const QString& caption, QLabel*& value, QWidget* p
 {
     auto* tile = card(parent, "cardFlat");
     auto* row = new QHBoxLayout(tile);
-    row->setContentsMargins(10, 6, 12, 6);
-    row->setSpacing(9);
+    row->setContentsMargins(12, 8, 12, 8);
+    row->setSpacing(8);
     auto* icon = new QLabel(tile);
     icon->setPixmap(glyphPixmap(glyph, 18, palette::AccentHover, GlyphStyle::Duotone));
     row->addWidget(icon);
@@ -379,7 +379,7 @@ QFrame* statTile(Glyph glyph, const QString& caption, QLabel*& value, QWidget* p
     column->addWidget(captionLabel);
     tile->setToolTip(caption);
     value = typedLabel(QStringLiteral("—"), "body", tile);
-    value->setStyleSheet(QStringLiteral("font-weight:700;font-size:14px"));
+    value->setStyleSheet(QStringLiteral("font-weight:700;font-size:13px"));
     column->addWidget(value);
     row->addLayout(column);
     return tile;
@@ -399,7 +399,7 @@ ActivityPanel::ActivityPanel(QWidget* parent) : QWidget(parent)
     // ---- Heading, figures and mode.
     auto* head = new QHBoxLayout;
     head->setContentsMargins(0, 0, 0, 0);
-    head->setSpacing(10);
+    head->setSpacing(8);
     // The header folds the panel, VS Code style; the subtitle sits after
     // the title, and becomes a one-line summary when folded.
     m_header = new SectionHeader(QStringLiteral("Fish activity"), this);
@@ -424,6 +424,7 @@ ActivityPanel::ActivityPanel(QWidget* parent) : QWidget(parent)
     m_mode->addItem(QStringLiteral("Track lanes"));
     m_mode->setToolTip(QStringLiteral("What the timeline shows"));
     connect(m_mode, &QComboBox::currentIndexChanged, this, &ActivityPanel::applyMode);
+    m_mode->setMinimumWidth(180);
     head->addWidget(m_mode, 0, Qt::AlignVCenter);
     column->addLayout(head);
 
@@ -475,7 +476,7 @@ void ActivityPanel::showFoldState()
     m_subtitle->setVisible(m_folded);
     m_mode->setToolTip(m_subtitleText);
     for (QWidget* tile : m_tiles)
-        tile->setVisible(!m_folded);
+        tile->setVisible(!m_folded && !m_compact);
     m_mode->setVisible(!m_folded);
     m_views->setVisible(!m_folded);
     m_legend->setVisible(!m_folded && m_mode->currentIndex() != 2);
@@ -493,8 +494,9 @@ void ActivityPanel::setCompact(bool compact)
         return;
     m_compact = compact;
     m_subtitle->setVisible(m_folded);
-    for (auto* caption : m_captions)
-        caption->setVisible(!compact);
+    // Numbers with no captions say nothing; they are in the summary too.
+    for (QWidget* tile : m_tiles)
+        tile->setVisible(!m_folded && !compact);
     m_buckets->setVisible(!compact);
     static_cast<QLabel*>(m_lowLabel)->setText(compact ? QStringLiteral("Low") : QStringLiteral("Low activity"));
     static_cast<QLabel*>(m_highLabel)->setText(compact ? QStringLiteral("High") : QStringLiteral("High activity"));

@@ -131,7 +131,7 @@ protected:
             painter.fillPath(shape, QColor(255, 255, 255, isDown() || open ? 34 : 24));
         }
         const QColor ink = isEnabled() ? QColor(255, 255, 255, underMouse() || open ? 255 : 220)
-                                       : QColor(0x3a, 0x42, 0x52);
+                                       : palette::TextDisabled;
         if (!text().isEmpty()) {
             painter.setPen(ink);
             painter.setFont(font());
@@ -206,6 +206,7 @@ protected:
 
 constexpr int kDefaultActivityHeight = 200;
 constexpr int kDefaultLogHeight = 200;
+constexpr int kRoomForLog = 760;  // panel height that fits picture, activity and log
 constexpr int kLogMinimum = 96;  // the tab strip and a few lines
 
 // HH:MM:SS:FF, the frame within its second, as editing software shows it.
@@ -309,7 +310,7 @@ ReviewPanel::ReviewPanel(QWidget* parent) : QWidget(parent)
     auto* timelineCard = card(split);
     timelineCard->setObjectName(QStringLiteral("activityCard"));
     auto* timelineBody = new QVBoxLayout(timelineCard);
-    timelineBody->setContentsMargins(14, 10, 14, 8);
+    timelineBody->setContentsMargins(16, 12, 16, 8);
     timelineBody->setSpacing(4);
 
     // Fish activity across the sequence as a heat strip, with the track
@@ -330,7 +331,7 @@ ReviewPanel::ReviewPanel(QWidget* parent) : QWidget(parent)
     // ---- Log and events ----------------------------------------------
     auto* tabCard = card(split);
     auto* tabBody = new QVBoxLayout(tabCard);
-    tabBody->setContentsMargins(10, 6, 10, 10);
+    tabBody->setContentsMargins(12, 8, 12, 12);
     // The strip is built from parts rather than a QTabWidget: a tab widget
     // with a corner widget draws its own light rule across the corner,
     // which no style sheet reaches.
@@ -338,7 +339,7 @@ ReviewPanel::ReviewPanel(QWidget* parent) : QWidget(parent)
     strip->setProperty("role", "bare");
     auto* stripRow = new QHBoxLayout(strip);
     stripRow->setContentsMargins(0, 0, 0, 0);
-    stripRow->setSpacing(2);
+    stripRow->setSpacing(4);
     // Folds the log to its tab strip, VS Code style.
     m_logFold = new SectionHeader(QString(), strip);
     m_logFold->setObjectName(QStringLiteral("fold_log"));
@@ -353,6 +354,7 @@ ReviewPanel::ReviewPanel(QWidget* parent) : QWidget(parent)
     stripRow->addWidget(m_tabs, 0, Qt::AlignBottom);
     stripRow->addStretch(1);
     m_tabPages = new QStackedWidget(tabCard);
+    m_tabPages->setObjectName(QStringLiteral("reviewLowerPages"));
     m_tabPages->setProperty("role", "bare");
 
     // The log first: what the app is doing, Detect & track runs in full.
@@ -363,7 +365,13 @@ ReviewPanel::ReviewPanel(QWidget* parent) : QWidget(parent)
     m_tabPages->addWidget(m_log);
     stripRow->addWidget(m_log->tools(), 0, Qt::AlignVCenter);
     // A problem brings the log forward, wherever the reviewer was.
-    connect(m_log, &LogView::errorLogged, this, [this] { m_tabs->setCurrentIndex(0); });
+    connect(m_log, &LogView::errorLogged, this, [this] {
+        m_tabs->setCurrentIndex(0);
+        if (m_logAutoFolded) {
+            setLogFolded(false, false);
+            m_logChosen = true;  // stays open to be read
+        }
+    });
 
     m_eventTable = buildTable({QStringLiteral("Time"), QStringLiteral("Event")}, {}, m_tabPages);
     m_eventTable->setObjectName(QStringLiteral("eventTable"));
@@ -515,6 +523,9 @@ void ReviewPanel::foldPane(int index, bool folded)
 
 void ReviewPanel::setLogFolded(bool folded, bool fromUser)
 {
+    if (fromUser)
+        m_logChosen = true;
+    m_logAutoFolded = false;
     if (folded == m_logFolded)
         return;
     m_logFolded = folded;
@@ -526,6 +537,21 @@ void ReviewPanel::setLogFolded(bool folded, bool fromUser)
         emit foldingChanged();
 }
 
+void ReviewPanel::fitLogToHeight()
+{
+    // In a short window the picture comes first: the log waits as its tab
+    // strip until there is room, unless the user opened or folded it.
+    if (m_logChosen || !isVisible())
+        return;
+    const bool shortWindow = height() < kRoomForLog;
+    if (shortWindow && !m_logFolded) {
+        setLogFolded(true, false);
+        m_logAutoFolded = true;
+    } else if (!shortWindow && m_logAutoFolded) {
+        setLogFolded(false, false);
+    }
+}
+
 QStringList ReviewPanel::foldedPanels() const
 {
     QStringList folded;
@@ -533,6 +559,8 @@ QStringList ReviewPanel::foldedPanels() const
         folded << QStringLiteral("activity");
     if (m_logFolded)
         folded << QStringLiteral("log");
+    if (m_logAutoFolded)  // the window's size, not the user's choice
+        folded.removeAll(QStringLiteral("log"));
     return folded;
 }
 
@@ -554,8 +582,8 @@ QWidget* ReviewPanel::buildHeader()
     header->setStyleSheet(QStringLiteral("#reviewHeader{background:%1;border-bottom:1px solid %2}")
                               .arg(palette::Chrome.name(), palette::Line.name()));
     auto* column = new QVBoxLayout(header);
-    column->setContentsMargins(12, 7, 10, 7);
-    column->setSpacing(6);
+    column->setContentsMargins(12, 8, 12, 8);
+    column->setSpacing(8);
 
     auto* row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
@@ -567,7 +595,7 @@ QWidget* ReviewPanel::buildHeader()
     titles->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto* titleColumn = new QVBoxLayout(titles);
     titleColumn->setContentsMargins(0, 0, 0, 0);
-    titleColumn->setSpacing(1);
+    titleColumn->setSpacing(0);
     m_titleRow = new QWidget(titles);
     m_titleRow->setProperty("role", "bare");
     auto* titleLine = new QHBoxLayout(m_titleRow);
@@ -600,12 +628,13 @@ QWidget* ReviewPanel::buildHeader()
     auto* split = new QFrame(header);
     split->setObjectName(QStringLiteral("detectCapsule"));
     m_split = split;
+    split->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     auto* splitRow = new QHBoxLayout(split);
     splitRow->setContentsMargins(0, 0, 0, 0);
     splitRow->setSpacing(0);
     m_analyze = textButton(QStringLiteral("Detect && track"), split);
     m_analyze->setObjectName(QStringLiteral("analyzeMedia"));
-    m_analyze->setIcon(glyphIcon(Glyph::Sparkle, 15, Qt::white, Qt::white));
+    setLabelIcon(m_analyze, Glyph::Sparkle, 15, palette::OnAccent, palette::OnAccent);
     m_analyze->setToolTip(QStringLiteral(
         "Run the detector and tracker over every frame and load the tracks for review"));
     connect(m_analyze, &QPushButton::clicked, this, &ReviewPanel::analyzeRequested);
@@ -764,6 +793,7 @@ void ReviewPanel::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
     applyPanelHeights();
+    fitLogToHeight();
 }
 
 void ReviewPanel::resizeEvent(QResizeEvent* event)
@@ -772,6 +802,7 @@ void ReviewPanel::resizeEvent(QResizeEvent* event)
     setCompactHeader(width() < 820);
     // Heights saved last session go in at the first real layout.
     applyPanelHeights();
+    fitLogToHeight();
     // A narrow transport keeps step and play; Home and End still jump.
     const bool narrow = width() < 600;
     if (!m_transport.isEmpty()) {
@@ -825,15 +856,15 @@ QWidget* ReviewPanel::buildTransport()
     bar->setAttribute(Qt::WA_StyledBackground, true);
     bar->setFixedHeight(54);
     auto* row = new QHBoxLayout(bar);
-    row->setContentsMargins(12, 0, 10, 0);
-    row->setSpacing(6);
+    row->setContentsMargins(12, 0, 12, 0);
+    row->setSpacing(8);
 
     // The deck: jump, step, play, step, jump, in one capsule.
     auto* deck = new QFrame(bar);
     deck->setProperty("role", "transportDeck");
     auto* controls = new QHBoxLayout(deck);
     controls->setContentsMargins(4, 3, 4, 3);
-    controls->setSpacing(2);
+    controls->setSpacing(4);
     const auto control = [this, deck, controls](Glyph glyph, const QString& tip, auto&& action) {
         auto* button = new QPushButton(deck);
         button->setProperty("role", "transport");
@@ -868,9 +899,9 @@ QWidget* ReviewPanel::buildTransport()
     m_play->setFocusPolicy(Qt::NoFocus);
     m_play->setEnabled(false);
     connect(m_play, &QPushButton::clicked, this, &ReviewPanel::playToggled);
-    controls->addSpacing(3);
+    controls->addSpacing(4);
     controls->addWidget(m_play);
-    controls->addSpacing(3);
+    controls->addSpacing(4);
     setPlaying(false);
 
     control(Glyph::StepForward,
@@ -918,9 +949,9 @@ QWidget* ReviewPanel::buildTransport()
     auto* divider = new QFrame(bar);
     divider->setProperty("role", "transportDivider");
     divider->setFixedSize(1, 22);
-    row->addSpacing(6);
+    row->addSpacing(8);
     row->addWidget(divider, 0, Qt::AlignVCenter);
-    row->addSpacing(2);
+    row->addSpacing(4);
 
     auto* snapshot = iconButton(Glyph::Camera, QStringLiteral("Save a snapshot of this frame"), bar);
     connect(snapshot, &QPushButton::clicked, this, &ReviewPanel::snapshotRequested);
@@ -986,7 +1017,7 @@ void ReviewPanel::setPlaying(bool playing)
 {
     // White on the accent disc; the triangle sits a hair right of centre,
     // where the eye expects it.
-    m_play->setIcon(glyphIcon(playing ? Glyph::Pause : Glyph::Play, 16, Qt::white, Qt::white));
+    m_play->setIcon(glyphIcon(playing ? Glyph::Pause : Glyph::Play, 16, palette::OnAccent, palette::OnAccent));
     m_play->setToolTip(playing ? QStringLiteral("Pause  (Space or K)")
                                : QStringLiteral("Play  (Space or K)"));
     m_play->setProperty("playing", playing);

@@ -59,8 +59,8 @@ QScrollArea* scrollPage(QWidget* parent, QVBoxLayout*& body, QWidget*& content)
     content = bare(scroll);
     scroll->setWidget(content);
     body = new QVBoxLayout(content);
-    body->setContentsMargins(28, 22, 28, 28);
-    body->setSpacing(20);
+    body->setContentsMargins(24, 24, 24, 24);
+    body->setSpacing(24);
     return scroll;
 }
 
@@ -75,14 +75,14 @@ QLabel* eyebrow(const QString& text, QWidget* parent, bool accent = false)
 QPushButton* ghost(const QString& text, Glyph glyph, QWidget* parent)
 {
     auto* button = textButton(text, parent, "ghost");
-    button->setIcon(glyphIcon(glyph, 15, palette::TextSecondary, palette::TextPrimary));
+    setLabelIcon(button, glyph, 15, palette::TextSecondary, palette::TextPrimary);
     return button;
 }
 
 QPushButton* primary(const QString& text, Glyph glyph, QWidget* parent)
 {
     auto* button = textButton(text, parent, "primary");
-    button->setIcon(glyphIcon(glyph, 15, Qt::white, Qt::white));
+    setLabelIcon(button, glyph, 15, palette::OnAccent, palette::OnAccent);
     return button;
 }
 
@@ -219,13 +219,13 @@ QWidget* DashboardPage::buildBrowser()
     // Quieter ways in that do not need a project.
     auto* tools = new QHBoxLayout;
     tools->setContentsMargins(0, 0, 0, 0);
-    tools->setSpacing(2);
-    auto* openMedia = ghost(QStringLiteral("Open media..."), Glyph::Video, content);
+    tools->setSpacing(4);
+    auto* openMedia = ghost(QStringLiteral("Open a video without a project"), Glyph::Video, content);
     openMedia->setToolTip(QStringLiteral("Review a video or sequence folder without a project"));
     connect(openMedia, &QPushButton::clicked, this, &DashboardPage::openSequenceRequested);
-    auto* scanDatasets = ghost(QStringLiteral("Scan datasets..."), Glyph::Datasets, content);
+    auto* scanDatasets = ghost(QStringLiteral("Browse training data"), Glyph::Datasets, content);
     connect(scanDatasets, &QPushButton::clicked, this, &DashboardPage::scanDatasetsRequested);
-    auto* scanModels = ghost(QStringLiteral("Scan model registry..."), Glyph::Models, content);
+    auto* scanModels = ghost(QStringLiteral("Find models"), Glyph::Models, content);
     connect(scanModels, &QPushButton::clicked, this, &DashboardPage::scanModelsRequested);
     tools->addWidget(openMedia);
     tools->addWidget(scanDatasets);
@@ -289,10 +289,8 @@ QWidget* DashboardPage::buildBrowser()
     auto* mark = new QLabel(m_recentEmpty);
     mark->setFixedSize(56, 56);
     mark->setAlignment(Qt::AlignCenter);
-    mark->setPixmap(glyphPixmap(Glyph::Drop, 28, Qt::white));
-    mark->setStyleSheet(QStringLiteral("background:qlineargradient(x1:0, y1:0, x2:1, y2:1,"
-                                       " stop:0 %1, stop:1 %2);border-radius:16px")
-                            .arg(palette::AccentHover.name(), palette::AccentSunken.name()));
+    mark->setPixmap(glyphPixmap(Glyph::Drop, 28, palette::OnAccent));
+    mark->setStyleSheet(QStringLiteral("background:%1;border-radius:12px").arg(palette::Accent.name()));
     empty->addWidget(mark, 0, Qt::AlignHCenter);
     empty->addSpacing(8);
     auto* emptyTitle = typedLabel(QStringLiteral("Start your first survey"), "title", m_recentEmpty);
@@ -305,6 +303,54 @@ QWidget* DashboardPage::buildBrowser()
     emptyBody->setAlignment(Qt::AlignCenter);
     emptyBody->setWordWrap(true);
     empty->addWidget(emptyBody);
+    empty->addSpacing(12);
+    auto* emptyButtons = new QHBoxLayout;
+    emptyButtons->setSpacing(8);
+    auto* create = primary(QStringLiteral("New project"), Glyph::NewFile, m_recentEmpty);
+    create->setObjectName(QStringLiteral("firstNewProject"));
+    connect(create, &QPushButton::clicked, this, &DashboardPage::newProjectRequested);
+    auto* openExisting = textButton(QStringLiteral("Open project"), m_recentEmpty);
+    openExisting->setObjectName(QStringLiteral("firstOpenProject"));
+    setLabelIcon(openExisting, Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary);
+    connect(openExisting, &QPushButton::clicked, this, &DashboardPage::openProjectRequested);
+    emptyButtons->addStretch();
+    emptyButtons->addWidget(create);
+    emptyButtons->addWidget(openExisting);
+    emptyButtons->addStretch();
+    empty->addLayout(emptyButtons);
+
+    // What happens after that, in the order of the bar along the bottom.
+    empty->addSpacing(32);
+    auto* steps = new QHBoxLayout;
+    steps->setSpacing(32);
+    const struct {
+        Glyph glyph;
+        const char* title;
+        const char* text;
+    } stages[] = {
+        {Glyph::Video, "1. Add your videos", "They play from where they are. Nothing is converted."},
+        {Glyph::Detect, "2. Find the fish", "Detect & track boxes every fish and follows it."},
+        {Glyph::Review, "3. Check the results", "Accept, reject or fix what the detector found."},
+        {Glyph::Export, "4. Export the counts", "As a spreadsheet or in a research format."},
+    };
+    for (const auto& stage : stages) {
+        auto* step = new QVBoxLayout;
+        step->setSpacing(4);
+        auto* icon = new QLabel(m_recentEmpty);
+        icon->setPixmap(glyphPixmap(stage.glyph, 22, palette::AccentHover));
+        icon->setAlignment(Qt::AlignCenter);
+        auto* stepTitle = typedLabel(QString::fromLatin1(stage.title), "body", m_recentEmpty);
+        stepTitle->setStyleSheet(QStringLiteral("font-weight:600"));
+        stepTitle->setAlignment(Qt::AlignCenter);
+        auto* stepText = typedLabel(QString::fromLatin1(stage.text), "small", m_recentEmpty);
+        stepText->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+        stepText->setWordWrap(true);
+        step->addWidget(icon);
+        step->addWidget(stepTitle);
+        step->addWidget(stepText, 1);
+        steps->addLayout(step, 1);
+    }
+    empty->addLayout(steps);
     body->addWidget(m_recentEmpty);
     body->addStretch();
     return scroll;
@@ -317,7 +363,7 @@ QWidget* DashboardPage::buildOverview()
     QVBoxLayout* body = nullptr;
     QWidget* content = nullptr;
     auto* scroll = scrollPage(this, body, content);
-    body->setSpacing(18);
+    body->setSpacing(16);
 
     // ---- Top bar: back to the browser, project state and file actions.
     auto* top = new QHBoxLayout;
@@ -346,11 +392,11 @@ QWidget* DashboardPage::buildOverview()
     // ---- Next action | survey progress.
     auto* row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(18);
+    row->setSpacing(16);
 
     auto* continueCard = card(content);
     auto* continueBody = new QVBoxLayout(continueCard);
-    continueBody->setContentsMargins(20, 20, 20, 20);
+    continueBody->setContentsMargins(24, 24, 24, 24);
     m_continue = new QStackedWidget(continueCard);
     m_continue->setProperty("role", "bare");
 
@@ -358,13 +404,13 @@ QWidget* DashboardPage::buildOverview()
     auto* resume = bare(m_continue);
     auto* resumeRow = new QHBoxLayout(resume);
     resumeRow->setContentsMargins(0, 0, 0, 0);
-    resumeRow->setSpacing(22);
+    resumeRow->setSpacing(24);
     m_continueFrame = new FramePreview(resume);
-    m_continueFrame->setFixedSize(352, 198);
+    m_continueFrame->setFixedSize(416, 234);
     resumeRow->addWidget(m_continueFrame, 0, Qt::AlignTop);
     auto* resumeText = new QVBoxLayout;
     resumeText->setContentsMargins(0, 2, 0, 0);
-    resumeText->setSpacing(6);
+    resumeText->setSpacing(8);
     m_continueEyebrow = eyebrow(QString(), resume, true);
     m_continueTitle = typedLabel(QString(), "title", resume);
     m_continueTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -376,7 +422,7 @@ QWidget* DashboardPage::buildOverview()
     resumeText->addWidget(m_continueDetail);
     resumeText->addSpacing(4);
     resumeText->addWidget(m_continuePosition);
-    resumeText->addStretch();
+    resumeText->addSpacing(16);
     auto* resumeButtons = new QHBoxLayout;
     resumeButtons->setContentsMargins(0, 0, 0, 0);
     resumeButtons->setSpacing(8);
@@ -392,6 +438,7 @@ QWidget* DashboardPage::buildOverview()
     resumeButtons->addWidget(manage);
     resumeButtons->addStretch();
     resumeText->addLayout(resumeButtons);
+    resumeText->addStretch();
     resumeRow->addLayout(resumeText, 1);
     m_continue->addWidget(resume);
 
@@ -399,30 +446,37 @@ QWidget* DashboardPage::buildOverview()
     auto* start = bare(m_continue);
     auto* startBody = new QVBoxLayout(start);
     startBody->setContentsMargins(4, 4, 4, 4);
-    startBody->setSpacing(6);
+    startBody->setSpacing(8);
     startBody->addWidget(eyebrow(QStringLiteral("Get started"), start, true));
     startBody->addWidget(typedLabel(QStringLiteral("Add footage to this project"), "title", start));
     auto* startText = typedLabel(
-        QStringLiteral("Pick sequences from a dataset folder, add a BrackishMOT sequence folder, "
-                       "or bring in survey videos. Anything you open in Review joins the project "
-                       "automatically."),
+        QStringLiteral("Choose your survey videos to begin. Then open one in Review and press "
+                       "Detect & track to find the fish. Already have a labelled dataset? Pick "
+                       "sequences from it instead."),
         "small", start);
     startText->setWordWrap(true);
     startBody->addWidget(startText);
-    startBody->addSpacing(10);
+    startBody->addSpacing(8);
     auto* startButtons = new QHBoxLayout;
     startButtons->setContentsMargins(0, 0, 0, 0);
     startButtons->setSpacing(8);
-    auto* browse = primary(QStringLiteral("Browse datasets"), Glyph::Datasets, start);
+    auto* addFootage = primary(QStringLiteral("Add videos"), Glyph::Video, start);
+    addFootage->setObjectName(QStringLiteral("startAddVideos"));
+    connect(addFootage, &QPushButton::clicked, this, &DashboardPage::addVideosRequested);
+    startButtons->addWidget(addFootage);
+    auto* browse = textButton(QStringLiteral("Browse datasets"), start);
+    setLabelIcon(browse, Glyph::Datasets, 15, palette::TextSecondary, palette::TextPrimary);
     browse->setObjectName(QStringLiteral("browseDatasets"));
     connect(browse, &QPushButton::clicked, this, &DashboardPage::browseDatasetsRequested);
-    // (Adding videos, folders and sequences is the command bar's.)
+    // (Folders and sequences are added from the command bar.)
     startButtons->addWidget(browse);
     startButtons->addStretch();
     startBody->addLayout(startButtons);
     startBody->addStretch();
     m_continue->addWidget(start);
+    continueBody->addStretch();  // centred when the progress card is taller
     continueBody->addWidget(m_continue);
+    continueBody->addStretch();
     row->addWidget(continueCard, 3);
 
     // Survey progress: how much of the footage is verified, in review,
@@ -430,8 +484,8 @@ QWidget* DashboardPage::buildOverview()
     // is in several media items is counted once (see ProjectSummary).
     auto* progressCard = card(content);
     auto* progress = new QVBoxLayout(progressCard);
-    progress->setContentsMargins(20, 16, 20, 20);
-    progress->setSpacing(10);
+    progress->setContentsMargins(24, 16, 24, 24);
+    progress->setSpacing(8);
     auto* progressHead = new QHBoxLayout;
     progressHead->setContentsMargins(0, 0, 0, 0);
     progressHead->addWidget(eyebrow(QStringLiteral("Survey progress"), progressCard));
@@ -442,7 +496,7 @@ QWidget* DashboardPage::buildOverview()
     headline->setContentsMargins(0, 0, 0, 0);
     headline->setSpacing(12);
     m_verifiedPercent = typedLabel(QStringLiteral("\u2014"), "display", progressCard);
-    m_verifiedPercent->setStyleSheet(QStringLiteral("font-size:34px"));
+    m_verifiedPercent->setStyleSheet(QStringLiteral("font-size:28px"));
     headline->addWidget(m_verifiedPercent, 0, Qt::AlignBottom);
     m_verifiedCaption = typedLabel(QString(), "small", progressCard);
     m_verifiedCaption->setWordWrap(true);
@@ -474,9 +528,9 @@ QWidget* DashboardPage::buildOverview()
     m_figureFrames = figure(figures, 3, QStringLiteral("Frames with detections"), progressCard,
                             &m_verifiedFrames);
     progress->addLayout(figures);
-    progress->addSpacing(6);
+    progress->addSpacing(8);
     progress->addWidget(divider(progressCard));
-    progress->addSpacing(2);
+    progress->addSpacing(4);
     auto* speciesEyebrow = eyebrow(QStringLiteral("Species \u00b7 verified individuals"), progressCard);
     speciesEyebrow->setToolTip(QStringLiteral(
         "An individual is a track you have verified at least one box of. Unverified tracks are "
@@ -506,7 +560,7 @@ QWidget* DashboardPage::buildOverview()
 
     // ---- Media.
     auto* mediaHead = new QHBoxLayout;
-    mediaHead->setContentsMargins(0, 6, 0, 0);
+    mediaHead->setContentsMargins(0, 8, 0, 0);
     mediaHead->setSpacing(4);
     mediaHead->addWidget(eyebrow(QStringLiteral("Media"), content));
     m_mediaCount = typedLabel(QString(), "dim", content);

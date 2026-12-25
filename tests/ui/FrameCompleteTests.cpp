@@ -68,13 +68,32 @@ int main(int argc, char* argv[])
     ReviewPage page;
     requireTest(page.setObservationStore(path) && page.loadSequence(video), "open");
     requireTest(waitFor([&] { return page.currentFrame() == 1; }), "first frame");
-    page.goToFrame(5);
-    requireTest(waitFor([&] { return page.currentFrame() == 5; }), "frame 5");
+    page.goToNextUnchecked();
+    requireTest(waitFor([&] { return page.currentFrame() == 5; }), "the next unchecked box is on frame 5");
+    page.goToFrame(8);
+    requireTest(waitFor([&] { return page.currentFrame() == 8; }), "frame 8");
+    page.goToNextUnchecked();
+    requireTest(waitFor([&] { return page.currentFrame() == 5; }), "past the last, it starts over");
     page.toggleFrameComplete();
     requireTest(page.storedCompleteFrames(QStringLiteral("dive")) == std::set<std::int64_t>{2, 5}, "marked");
     page.undoEdit();
     requireTest(page.storedCompleteFrames(QStringLiteral("dive")) == std::set<std::int64_t>{2},
                 "undo unverifies frame 5, so its mark goes; frame 2 is untouched");
     page.saveEdits();
+    // Nothing to check on frame 1: the mark alone is still saved.
+    page.goToFrame(1);
+    requireTest(waitFor([&] { return page.currentFrame() == 1; }), "frame 1");
+    page.toggleFrameComplete();
+    requireTest(page.hasUnsavedAnnotations(), "a mark waits for the autosave");
+    const auto onDisk = [&] {
+        aquatrack::data::JsonObservationRepository store(path);
+        std::string problem;
+        return store.open(problem) ? store.completeFrames("dive") : std::set<std::int64_t>{};
+    };
+    requireTest(waitFor([&] { return !page.hasUnsavedAnnotations(); }), "the autosave runs");
+    requireTest(onDisk() == std::set<std::int64_t>{1, 2}, "and the mark is on disk");
+    page.toggleFrameComplete();
+    requireTest(page.maybeSaveAnnotations() && onDisk() == std::set<std::int64_t>{2},
+                "leaving saves a removed mark too");
     return 0;
 }

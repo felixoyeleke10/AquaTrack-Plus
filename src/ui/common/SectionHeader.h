@@ -24,6 +24,9 @@ public:
     // A hairline above the header, separating it from the section before
     // (sections in one panel, VS Code style).
     void setDivider(bool divider);
+    // The chevron at the right edge, so the title lines up with what is
+    // under it.
+    void setChevronAtEnd();
 
 signals:
     // The reviewer folded or unfolded the section.
@@ -46,6 +49,7 @@ private:
     bool m_hovered = false;
     bool m_chevronOnly = false;
     bool m_divider = false;
+    bool m_chevronAtEnd = false;
 };
 
 }  // namespace aquatrack::ui

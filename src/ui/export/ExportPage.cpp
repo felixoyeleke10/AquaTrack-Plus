@@ -1,8 +1,10 @@
 #include "ui/export/ExportPage.h"
 
+#include "application/ProjectLayout.h"
 #include "application/controllers/ExportController.h"
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
+#include "ui/common/Notices.h"
 #include "ui/common/Widgets.h"
 
 #include <QCheckBox>
@@ -13,7 +15,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -38,12 +39,12 @@ QFrame* formatCard(Glyph glyph, const QString& title, const QString& purpose,
 {
     auto* frame = card(parent);
     auto* column = new QVBoxLayout(frame);
-    column->setContentsMargins(18, 16, 18, 18);
+    column->setContentsMargins(16, 16, 16, 16);
     column->setSpacing(8);
 
     auto* head = new QHBoxLayout;
     head->setContentsMargins(0, 0, 0, 0);
-    head->setSpacing(10);
+    head->setSpacing(8);
     auto* icon = new QLabel(frame);
     icon->setFixedSize(36, 36);
     icon->setAlignment(Qt::AlignCenter);
@@ -72,18 +73,17 @@ QFrame* formatCard(Glyph glyph, const QString& title, const QString& purpose,
 ExportPage::ExportPage(QWidget* parent) : QWidget(parent)
 {
     auto* page = new QVBoxLayout(this);
-    page->setContentsMargins(24, 20, 24, 20);
-    page->setSpacing(14);
+    page->setContentsMargins(24, 24, 24, 24);
+    page->setSpacing(16);
 
     // ---- Heading ----------------------------------------------------------
-    m_source = typedLabel(QString(), "dim", this);
-    page->addWidget(m_source);
+    page->addWidget(pageHeader(QStringLiteral("Export"), m_source, this));
 
     // ---- Nothing to export ------------------------------------------------
     m_emptyState = card(this);
     auto* empty = new QVBoxLayout(m_emptyState);
-    empty->setContentsMargins(18, 18, 18, 18);
-    empty->setSpacing(10);
+    empty->setContentsMargins(16, 16, 16, 16);
+    empty->setSpacing(8);
     auto* emptyText = typedLabel(
         QStringLiteral("Nothing to export yet. Open a sequence in Review: its observations, "
                        "including your corrections, are what this page writes out."),
@@ -91,7 +91,7 @@ ExportPage::ExportPage(QWidget* parent) : QWidget(parent)
     emptyText->setWordWrap(true);
     empty->addWidget(emptyText);
     auto* toReview = textButton(QStringLiteral("Go to review"), m_emptyState, "primary");
-    toReview->setIcon(glyphIcon(Glyph::Review, 15, Qt::white, Qt::white));
+    setLabelIcon(toReview, Glyph::Review, 15, palette::OnAccent, palette::OnAccent);
     connect(toReview, &QPushButton::clicked, this, &ExportPage::reviewRequested);
     empty->addWidget(toReview, 0, Qt::AlignLeft);
     page->addWidget(m_emptyState);
@@ -100,15 +100,15 @@ ExportPage::ExportPage(QWidget* parent) : QWidget(parent)
     m_content = new QWidget(this);
     auto* content = new QVBoxLayout(m_content);
     content->setContentsMargins(0, 0, 0, 0);
-    content->setSpacing(14);
+    content->setSpacing(16);
 
     auto* summary = card(m_content);
     auto* summaryBody = new QVBoxLayout(summary);
-    summaryBody->setContentsMargins(18, 14, 18, 16);
+    summaryBody->setContentsMargins(16, 16, 16, 16);
     summaryBody->setSpacing(12);
     auto* tiles = new QHBoxLayout;
     tiles->setContentsMargins(0, 0, 0, 0);
-    tiles->setSpacing(10);
+    tiles->setSpacing(8);
     m_rows = new MetricTile(QStringLiteral("Observations to export"), summary);
     m_tracks = new MetricTile(QStringLiteral("Tracks"), summary);
     m_verified = new MetricTile(QStringLiteral("Human-verified"), summary);
@@ -133,6 +133,11 @@ ExportPage::ExportPage(QWidget* parent) : QWidget(parent)
         "dim", summary);
     optionNote->setWordWrap(true);
     summaryBody->addWidget(optionNote);
+    m_method = typedLabel(QString(), "dim", summary);
+    m_method->setObjectName(QStringLiteral("exportMethod"));
+    m_method->setWordWrap(true);
+    m_method->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    summaryBody->addWidget(m_method);
     content->addWidget(summary);
 
     // ---- Formats ----------------------------------------------------------
@@ -141,9 +146,20 @@ ExportPage::ExportPage(QWidget* parent) : QWidget(parent)
     formats->setContentsMargins(0, 0, 0, 0);
     formats->setSpacing(12);
 
-    m_csv = textButton(QStringLiteral("Export CSV..."), m_content, "primary");
+    m_report = textButton(QStringLiteral("Export PDF report..."), m_content, "primary");
+    m_report->setObjectName(QStringLiteral("exportReport"));
+    setLabelIcon(m_report, Glyph::Report, 15, palette::OnAccent, palette::OnAccent);
+    connect(m_report, &QPushButton::clicked, this, [this] { exportAs(Format::Report); });
+    formats->addWidget(formatCard(
+        Glyph::Report, QStringLiteral("Survey report"),
+        QStringLiteral("A PDF to share: counts per species, fish over time, the model and settings "
+                       "used, and who checked what."),
+        QStringLiteral("Follows the option above. Your name and organisation come from Settings."),
+        m_report, m_content), 1);
+
+    m_csv = textButton(QStringLiteral("Export CSV..."), m_content);
     m_csv->setObjectName(QStringLiteral("exportCsv"));
-    m_csv->setIcon(glyphIcon(Glyph::Export, 15, Qt::white, Qt::white));
+    setLabelIcon(m_csv, Glyph::Export, 15, palette::TextSecondary, palette::TextPrimary);
     connect(m_csv, &QPushButton::clicked, this, [this] { exportAs(Format::Csv); });
     formats->addWidget(formatCard(
         Glyph::Files, QStringLiteral("Observations CSV"),
@@ -153,9 +169,9 @@ ExportPage::ExportPage(QWidget* parent) : QWidget(parent)
                        "class, confidence, x1, y1, x2, y2, human_verified"),
         m_csv, m_content), 1);
 
-    m_mot = textButton(QStringLiteral("Export MOTChallenge..."), m_content, "primary");
+    m_mot = textButton(QStringLiteral("Export MOTChallenge..."), m_content);
     m_mot->setObjectName(QStringLiteral("exportMot"));
-    m_mot->setIcon(glyphIcon(Glyph::Export, 15, Qt::white, Qt::white));
+    setLabelIcon(m_mot, Glyph::Export, 15, palette::TextSecondary, palette::TextPrimary);
     connect(m_mot, &QPushButton::clicked, this, [this] { exportAs(Format::MotChallenge); });
     formats->addWidget(formatCard(
         Glyph::Tracks, QStringLiteral("MOTChallenge gt.txt"),
@@ -168,13 +184,13 @@ ExportPage::ExportPage(QWidget* parent) : QWidget(parent)
     // ---- Where it went ----------------------------------------------------
     auto* resultRow = new QHBoxLayout;
     resultRow->setContentsMargins(0, 0, 0, 0);
-    resultRow->setSpacing(10);
+    resultRow->setSpacing(8);
     m_result = typedLabel(QString(), "small", m_content);
     m_result->setObjectName(QStringLiteral("exportResult"));
     m_result->setWordWrap(true);
     resultRow->addWidget(m_result, 1);
     m_reveal = textButton(QStringLiteral("Show in folder"), m_content);
-    m_reveal->setIcon(glyphIcon(Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary));
+    setLabelIcon(m_reveal, Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary);
     m_reveal->hide();
     connect(m_reveal, &QPushButton::clicked, this, [this] {
         if (!m_lastExport.isEmpty())
@@ -195,6 +211,14 @@ void ExportPage::setObservations(std::vector<domain::Observation> observations,
     m_observations = std::move(observations);
     m_sourceName = sourceName;
     refresh();
+}
+
+void ExportPage::setReportDetails(ReportData details)
+{
+    m_details = std::move(details);
+    const QString method = methodLine(m_details.run);
+    m_method->setText(method.isEmpty() ? QStringLiteral("No detection run is recorded for these observations.")
+                                       : QStringLiteral("Detected with %1").arg(method));
 }
 
 void ExportPage::setDefaultFolders(const QString& exports, const QString& annotations)
@@ -244,10 +268,12 @@ void ExportPage::refresh()
     m_rows->setValue(grouped(rows.size()));
     m_tracks->setValue(grouped(tracks.size()));
     m_verified->setValue(QStringLiteral("%1%").arg(
-        100.0 * double(verified) / double(m_observations.size()), 0, 'f', 0));
+        // Rounded down: 100% only when nothing is left to check.
+        m_observations.empty() ? 0 : qint64(verified) * 100 / qint64(m_observations.size())));
     m_frames->setValue(grouped(frames.size()));
     m_csv->setEnabled(!rows.empty());
     m_mot->setEnabled(!rows.empty());
+    m_report->setEnabled(!rows.empty());
 }
 
 void ExportPage::exportAs(Format format)
@@ -258,31 +284,45 @@ void ExportPage::exportAs(Format format)
     const QString stem = rows.front().videoId.empty()
                              ? QStringLiteral("observations")
                              : QString::fromStdString(rows.front().videoId);
-    const bool csv = format == Format::Csv;
+    struct Kind {
+        QString folder, name, title, filter, what;
+    };
+    const Kind kind =
+        format == Format::Csv
+            ? Kind{m_exportsFolder, QStringLiteral("%1_observations.csv"), QStringLiteral("Export observations CSV"),
+                   QStringLiteral("CSV files (*.csv)"), QStringLiteral("CSV")}
+        : format == Format::MotChallenge
+            ? Kind{m_annotationsFolder, QStringLiteral("%1_gt.txt"), QStringLiteral("Export MOTChallenge"),
+                   QStringLiteral("Text files (*.txt)"), QStringLiteral("MOTChallenge file")}
+            : Kind{m_exportsFolder, QStringLiteral("%1_report.pdf"), QStringLiteral("Export survey report"),
+                   QStringLiteral("PDF files (*.pdf)"), QStringLiteral("Survey report")};
     // Inside a project, start in the folder that format belongs in.
-    const QString folder = csv ? m_exportsFolder : m_annotationsFolder;
-    if (!folder.isEmpty())
-        QDir().mkpath(folder);
-    const QString name = csv ? QStringLiteral("%1_observations.csv").arg(stem)
-                             : QStringLiteral("%1_gt.txt").arg(stem);
+    if (!kind.folder.isEmpty())
+        QDir().mkpath(kind.folder);
+    const QString name = kind.name.arg(aquatrack::application::ProjectLayout::folderNameFor(stem));
     const QString path = QFileDialog::getSaveFileName(
-        this, csv ? QStringLiteral("Export observations CSV")
-                  : QStringLiteral("Export MOTChallenge"),
-        folder.isEmpty() ? name : QDir(folder).filePath(name),
-        csv ? QStringLiteral("CSV files (*.csv)") : QStringLiteral("Text files (*.txt)"));
+        this, kind.title, kind.folder.isEmpty() ? name : QDir(kind.folder).filePath(name), kind.filter);
     if (path.isEmpty())
         return;
 
     aquatrack::application::ExportController exporter;
     QString error;
-    const bool written = csv ? exporter.exportCsv(path, rows, &error)
-                             : exporter.exportMot(path, rows, &error);
+    bool written = false;
+    if (format == Format::Report) {
+        ReportData report = m_details;
+        report.observations = rows;
+        written = writeSurveyReport(path, report, &error);
+    } else {
+        written = format == Format::Csv ? exporter.exportCsv(path, rows, &error)
+                                        : exporter.exportMot(path, rows, &error);
+    }
     if (!written) {
-        QMessageBox::warning(this, QStringLiteral("Export failed"), error);
+        notify::warning(this, QStringLiteral("Export failed"), error);
         return;
     }
     m_lastExport = path;
     m_result->setText(QStringLiteral("Wrote %1 observation(s) to %2")
                           .arg(grouped(rows.size()), QDir::toNativeSeparators(path)));
     m_reveal->show();
+    emit exported(kind.what, qint64(rows.size()), path);
 }

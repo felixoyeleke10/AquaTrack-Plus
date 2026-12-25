@@ -65,7 +65,7 @@ LogView::LogView(QWidget* parent) : QWidget(parent)
     m_tools->setProperty("role", "bare");
     auto* row = new QHBoxLayout(m_tools);
     row->setContentsMargins(0, 0, 2, 0);
-    row->setSpacing(2);
+    row->setSpacing(4);
     auto* copy = textButton(QStringLiteral("Copy"), m_tools, "ghost");
     copy->setObjectName(QStringLiteral("logCopy"));
     copy->setToolTip(QStringLiteral("Copy the whole log"));

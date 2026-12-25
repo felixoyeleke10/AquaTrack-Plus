@@ -1,6 +1,8 @@
 #pragma once
 
+#include "ui/review/left/SurveyPanel.h"
 #include "analytics/SurveyAnalytics.h"
+#include "application/ProjectHistory.h"
 #include "application/AnalysisRunner.h"
 #include "application/FootageReuse.h"
 #include "application/TrackQuality.h"
@@ -24,7 +26,6 @@
 class InsightPanel;
 class QTimer;
 class ReviewPanel;
-class SurveyPanel;
 
 namespace aquatrack::application {
 class AnnotationController;
@@ -52,6 +53,9 @@ public:
     // re-attached to the new store rather than left without a session.
     bool setObservationStore(const QString& path, QString* error = nullptr);
     [[nodiscard]] std::vector<aquatrack::domain::Observation> observations() const;
+    // Without copying them: this is asked on every frame of playback.
+    [[nodiscard]] bool hasObservations() const { return !allObservations().empty(); }
+    [[nodiscard]] QString mediaId() const { return QString::fromStdString(m_videoId); }
     // Path of the sequence or video on screen; empty until one has loaded.
     [[nodiscard]] QString sequenceDirectory() const { return m_sequenceDirectory; }
     // 1-based frame on screen; 0 until the first frame has been shown.
@@ -62,6 +66,25 @@ public:
     void setProjectFolders(const QString& exports, const QString& annotations,
                            const QString& snapshots);
     void setFrameCacheSize(int frames);
+    // Who is checking: put on verified boxes from here on.
+    void setReviewer(const QString& name);
+    // Where checking, detection, imports and exports are recorded (owned by
+    // the window; it follows the open project).
+    void setHistory(const aquatrack::application::ProjectHistory* history) { m_history = history; }
+    // The tracks of the open media, for search.
+    struct TrackInfo {
+        qint64 id = 0;
+        QString species;
+        int boxes = 0;
+        QString reliability;
+    };
+    [[nodiscard]] QVector<TrackInfo> trackList() const;
+    // Selects a track and goes to the frame it is seen best on.
+    void openTrack(qint64 track);
+    void goToNextUnchecked();
+    // The run behind the media on screen (model, tracker, threshold); empty
+    // when none was recorded.
+    [[nodiscard]] aquatrack::data::DetectorRun detectionRun() const;
 
     // ---- Commands, for the menu bar and the command bar ------------------
     // What the commands can act on right now (enables / disables them).
@@ -74,6 +97,7 @@ public:
         bool canRedo = false;
         bool drawTool = false;
         int queue = 0;           // unverified tracks in the review queue
+        bool unchecked = false;  // some box nobody has confirmed
         bool frameComplete = false;  // the frame on screen is marked complete
     };
     [[nodiscard]] CommandState commandState() const;
@@ -160,6 +184,8 @@ signals:
     // The reviewer picked a detector next to Detect & track.
     void detectorChosen(QString modelId);
     void manageModelsRequested();
+    // Nothing is open and the reviewer wants to choose something.
+    void openMediaRequested();
     // A short note for the status bar.
     void statusMessage(QString text);
     // Background work for the status bar's activity indicator: what is
@@ -170,18 +196,24 @@ signals:
 
 private:
     void startAnnotationSession();
-    void annotationsEdited();
+    // What an edit touched. Verdicts only say who checked a box: tracks,
+    // species and timing are as before, so their charts are left alone.
+    enum class Edited { Boxes, VerdictsOnly };
+    void annotationsEdited(Edited what = Edited::Boxes);
     void mergeTracks(qint64 endingTrack, qint64 startingTrack);
     void applyFilters();
     void displayFrame(const QImage& image, QVector<aquatrack::GroundTruth> annotations, int frame,
                       int total);
     void rebuildAnalytics();
+    void refreshTrackQuality();
+    void refreshProgress();
     void refreshFrameDetail();
     void refreshHistoryState();
     void refreshHeader();
-    // The run behind the media on screen (model, tracker, threshold); empty
-    // when none was recorded.
-    [[nodiscard]] aquatrack::data::DetectorRun detectionRun() const;
+    // Adds a line to the project's history, about the open media.
+    void remember(const QString& action, const QString& detail) const;
+    // Says what was done and offers to take it back, until the next edit.
+    void offerUndo(const QString& title, const QString& text);
     // Every box of the fish shown in the evidence card, to the right rail.
     void sendTrackEvidence();
     // Looks, off the UI thread, for analysis of the open media's footage in
@@ -217,6 +249,8 @@ private:
     // Moves the recorded detector with annotations when media is renamed.
     // Undo or redo, taking back "complete" from any frame whose boxes it changes.
     void stepHistory(bool undo);
+    // The open media's complete frames; saved together with pending edits.
+    bool setCompleteMarks(const std::set<std::int64_t>& frames, std::string& error);
     void analysisFinished(const QString& resultsPath);
     [[nodiscard]] const std::vector<aquatrack::domain::Observation>& allObservations() const;
     [[nodiscard]] qint64 timestampFor(int frame) const;
@@ -225,6 +259,9 @@ private:
 
     aquatrack::application::ReviewController* m_controller = nullptr;
     std::unique_ptr<aquatrack::data::JsonObservationRepository> m_repository;
+    // Complete frames as last saved, while unsaved edits changed them.
+    std::optional<std::set<std::int64_t>> m_marksBeforeEdits;
+    SurveyPanel::Totals m_totals;
     std::unique_ptr<aquatrack::application::AnnotationController> m_annotationController;
     aquatrack::application::AnalysisRunner* m_analysis = nullptr;
     aquatrack::media::MediaSource m_analysisMedia;
@@ -268,6 +305,9 @@ private:
     QString m_preferredModelId;
     QThreadPool m_reusePool;
 
+    const aquatrack::application::ProjectHistory* m_history = nullptr;
+    QString m_reviewer;
+    int m_edits = 0;  // counts edits, so an Undo offer knows it is still the last
     QTimer* m_autosave = nullptr;
     bool m_autosaveFailed = false;
     std::shared_ptr<std::atomic_int> m_reuseGeneration = std::make_shared<std::atomic_int>(0);

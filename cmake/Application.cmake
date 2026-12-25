@@ -17,6 +17,8 @@ add_library(aquatrack-application
     src/application/FootageReuse.h
     src/application/ProjectSummary.cpp
     src/application/ProjectSummary.h
+    src/application/ProjectHistory.cpp
+    src/application/ProjectHistory.h
     src/application/ReviewSession.cpp
     src/application/ReviewSession.h
     src/application/SequenceEditing.cpp

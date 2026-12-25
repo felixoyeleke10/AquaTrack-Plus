@@ -4,6 +4,7 @@
 
 #include <QFontMetrics>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
@@ -24,7 +25,7 @@ QLabel* typedLabel(const QString& text, const char* type, QWidget* parent)
 
 QLabel* sectionLabel(const QString& text, QWidget* parent)
 {
-    return typedLabel(text.toUpper(), "label", parent);
+    return typedLabel(text, "label", parent);
 }
 
 QFrame* card(QWidget* parent, const char* role)
@@ -70,7 +71,7 @@ QWidget* segmentedSwitch(const QStringList& labels, int current, QWidget* parent
     frame->setProperty("role", "segmented");
     auto* row = new QHBoxLayout(frame);
     row->setContentsMargins(3, 3, 3, 3);
-    row->setSpacing(2);
+    row->setSpacing(4);
     for (int index = 0; index < labels.size(); ++index) {
         auto* option = new QPushButton(labels.at(index), frame);
         option->setProperty("role", index == current ? "segmentActive" : "segment");
@@ -81,6 +82,32 @@ QWidget* segmentedSwitch(const QStringList& labels, int current, QWidget* parent
     }
     frame->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     return frame;
+}
+
+QWidget* pageHeader(const QString& title, QLabel*& summary, QWidget* parent, QWidget* trailing)
+{
+    auto* header = new QWidget(parent);
+    header->setProperty("role", "bare");
+    auto* row = new QHBoxLayout(header);
+    row->setContentsMargins(0, 0, 0, 4);
+    row->setSpacing(16);
+    auto* words = new QVBoxLayout;
+    words->setContentsMargins(0, 0, 0, 0);
+    words->setSpacing(4);
+    auto* heading = typedLabel(title, "title", header);
+    heading->setObjectName(QStringLiteral("pageTitle"));
+    words->addWidget(heading);
+    summary = typedLabel(QString(), "small", header);
+    summary->setObjectName(QStringLiteral("pageSummary"));
+    summary->setTextFormat(Qt::PlainText);
+    summary->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    words->addWidget(summary);
+    row->addLayout(words, 1);
+    if (trailing) {
+        trailing->setParent(header);
+        row->addWidget(trailing, 0, Qt::AlignVCenter);
+    }
+    return header;
 }
 
 // ---------------------------------------------------------------- Badge
@@ -103,7 +130,7 @@ void Badge::setAccent(const QColor& color)
 QSize Badge::sizeHint() const
 {
     QFont font = this->font();
-    font.setPointSizeF(7.8);
+    font.setPixelSize(11);
     font.setBold(true);
     return {QFontMetrics(font).horizontalAdvance(m_text) + 16, 18};
 }
@@ -116,7 +143,7 @@ void Badge::paintEvent(QPaintEvent* event)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     QFont font = this->font();
-    font.setPointSizeF(7.8);
+    font.setPixelSize(11);
     font.setBold(true);
     painter.setFont(font);
 
@@ -126,7 +153,8 @@ void Badge::paintEvent(QPaintEvent* event)
     painter.setPen(Qt::NoPen);
     const QRectF pill(0, (height() - 18) / 2.0, width(), 18);
     painter.drawRoundedRect(pill, 9, 9);
-    painter.setPen(m_accent);
+    // The accent is a fill colour; as small text it needs its brighter form.
+    painter.setPen(m_accent == palette::Accent ? palette::AccentHover : m_accent);
     painter.drawText(pill, Qt::AlignCenter, m_text);
 }
 
@@ -135,6 +163,7 @@ void Badge::paintEvent(QPaintEvent* event)
 ToggleSwitch::ToggleSwitch(QWidget* parent) : QWidget(parent)
 {
     setCursor(Qt::PointingHandCursor);
+    setFocusPolicy(Qt::StrongFocus);
     setFixedSize(sizeHint());
 }
 
@@ -164,8 +193,21 @@ void ToggleSwitch::paintEvent(QPaintEvent* event)
 
     const qreal diameter = height() - 5;
     const qreal x = m_checked ? width() - diameter - 2.5 : 2.5;
-    painter.setBrush(Qt::white);
+    painter.setBrush(palette::OnAccent);
     painter.drawEllipse(QRectF(x, 2.5, diameter, diameter));
+    if (hasFocus()) {
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(palette::AccentHover, 1.5));
+        painter.drawRoundedRect(track.adjusted(1, 1, -1, -1), height() / 2.0, height() / 2.0);
+    }
+}
+
+void ToggleSwitch::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Space || event->key() == Qt::Key_Return)
+        setChecked(!m_checked);
+    else
+        QWidget::keyPressEvent(event);
 }
 
 void ToggleSwitch::mouseReleaseEvent(QMouseEvent* event)
@@ -194,14 +236,15 @@ MetricTile::MetricTile(const QString& caption, QWidget* parent) : QWidget(parent
 {
     auto* column = new QVBoxLayout(this);
     column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(1);
+    column->setSpacing(0);
     m_value = typedLabel(QStringLiteral("—"), "metric", this);
-    m_value->setAlignment(Qt::AlignCenter);
+    m_value->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_caption = typedLabel(caption, "dim", this);
-    m_caption->setAlignment(Qt::AlignCenter);
+    m_caption->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_caption->setWordWrap(true);
-    column->addWidget(m_value);
+    // What it is, then how much: read top to bottom like any report.
     column->addWidget(m_caption);
+    column->addWidget(m_value);
 }
 
 void MetricTile::setValue(const QString& value)
@@ -220,8 +263,8 @@ StatusChip::StatusChip(Glyph glyph, const QString& name, QWidget* parent) : QFra
 {
     setProperty("role", "cardFlat");
     auto* row = new QHBoxLayout(this);
-    row->setContentsMargins(10, 7, 12, 7);
-    row->setSpacing(9);
+    row->setContentsMargins(12, 8, 12, 8);
+    row->setSpacing(8);
 
     auto* icon = new QLabel(this);
     icon->setPixmap(glyphPixmap(glyph, 18, palette::Accent));
@@ -230,12 +273,12 @@ StatusChip::StatusChip(Glyph glyph, const QString& name, QWidget* parent) : QFra
 
     auto* column = new QVBoxLayout;
     column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(1);
+    column->setSpacing(0);
     column->addWidget(typedLabel(name, "small", this));
 
     auto* stateRow = new QHBoxLayout;
     stateRow->setContentsMargins(0, 0, 0, 0);
-    stateRow->setSpacing(5);
+    stateRow->setSpacing(4);
     m_dot = new QWidget(this);
     m_dot->setFixedSize(6, 6);
     m_dot->setStyleSheet(
@@ -296,12 +339,12 @@ MeterCard::MeterCard(Glyph glyph, const QString& name, QWidget* parent) : QFrame
 {
     setProperty("role", "cardFlat");
     auto* column = new QVBoxLayout(this);
-    column->setContentsMargins(11, 7, 11, 8);
+    column->setContentsMargins(12, 8, 12, 8);
     column->setSpacing(4);
 
     auto* head = new QHBoxLayout;
     head->setContentsMargins(0, 0, 0, 0);
-    head->setSpacing(7);
+    head->setSpacing(8);
     auto* icon = new QLabel(this);
     icon->setPixmap(glyphPixmap(glyph, 15, palette::Accent));
     head->addWidget(icon);
@@ -351,6 +394,37 @@ EventRow::EventRow(const QColor& severity, const QString& text, const QString& t
     auto* time = typedLabel(timestamp, "mono", this);
     time->setAlignment(Qt::AlignRight | Qt::AlignTop);
     row->addWidget(time, 0, Qt::AlignTop);
+}
+
+// -------------------------------------------------------------- RatioBar
+
+RatioBar::RatioBar(QWidget* parent, int height) : QWidget(parent), m_fill(palette::Accent)
+{
+    setProperty("role", "bare");
+    setFixedHeight(height);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+void RatioBar::setRatio(double ratio, const QColor& fill)
+{
+    m_ratio = std::clamp(ratio, 0.0, 1.0);
+    m_fill = fill;
+    update();
+}
+
+void RatioBar::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    const qreal radius = height() / 2.0;
+    painter.setBrush(palette::LineSoft);
+    painter.drawRoundedRect(rect(), radius, radius);
+    if (m_ratio <= 0)
+        return;
+    painter.setBrush(m_fill);
+    painter.drawRoundedRect(QRectF(0, 0, std::max<qreal>(height(), width() * m_ratio), height()),
+                            radius, radius);
 }
 
 }  // namespace aquatrack::ui

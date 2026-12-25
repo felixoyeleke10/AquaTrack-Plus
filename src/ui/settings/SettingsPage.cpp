@@ -1,6 +1,7 @@
 #include "ui/settings/SettingsPage.h"
 
 #include "application/AnalysisRunner.h"
+#include "application/ProjectHistory.h"
 #include "data/media/MediaTools.h"
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
@@ -42,7 +43,7 @@ QWidget *settingRow(const QString &title, const QString &help, QWidget *control,
   layout->setContentsMargins(16, 12, 16, 12);
   layout->setSpacing(24);
   auto *text = new QVBoxLayout;
-  text->setSpacing(2);
+  text->setSpacing(4);
   text->addWidget(typedLabel(title, "body", row));
   if (!help.isEmpty()) {
     auto *helpLabel = typedLabel(help, "dim", row);
@@ -67,7 +68,7 @@ QWidget *settingRow(const QString &title, QLabel *detail, QWidget *control,
   layout->setContentsMargins(16, 12, 16, 12);
   layout->setSpacing(24);
   auto *text = new QVBoxLayout;
-  text->setSpacing(2);
+  text->setSpacing(4);
   text->addWidget(typedLabel(title, "body", row));
   detail->setParent(row);
   text->addWidget(detail);
@@ -112,8 +113,8 @@ QWidget *section(const QString &title, const QString &summary,
   auto *content = new QWidget(scroll);
   content->setProperty("role", "bare");
   auto *column = new QVBoxLayout(content);
-  column->setContentsMargins(28, 24, 28, 24);
-  column->setSpacing(14);
+  column->setContentsMargins(24, 24, 24, 24);
+  column->setSpacing(16);
   column->addWidget(typedLabel(title, "title", content));
   auto *about = typedLabel(summary, "small", content);
   about->setWordWrap(true);
@@ -150,10 +151,10 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
   rail->setObjectName(QStringLiteral("settingsRail"));
   rail->setFixedWidth(220);
   auto *railColumn = new QVBoxLayout(rail);
-  railColumn->setContentsMargins(12, 20, 12, 12);
-  railColumn->setSpacing(10);
+  railColumn->setContentsMargins(12, 24, 12, 12);
+  railColumn->setSpacing(8);
   auto *heading = typedLabel(QStringLiteral("Settings"), "subtitle", rail);
-  heading->setContentsMargins(10, 0, 0, 0);
+  heading->setContentsMargins(12, 0, 0, 0);
   railColumn->addWidget(heading);
   m_categories = new QListWidget(rail);
   m_categories->setObjectName(QStringLiteral("settingsCategories"));
@@ -263,12 +264,58 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
                      this)},
               this));
 
+  // ---- Appearance ---------------------------------------------------------
+  m_theme = fixedWidth(new QComboBox(this), 220);
+  m_theme->setObjectName(QStringLiteral("theme"));
+  m_theme->addItem(QStringLiteral("Dark"), QStringLiteral("dark"));
+  m_theme->addItem(QStringLiteral("Light"), QStringLiteral("light"));
+  m_theme->addItem(QStringLiteral("Same as Windows"), QStringLiteral("system"));
+  addCategory(
+      Glyph::Dashboard, QStringLiteral("Appearance"),
+      section(QStringLiteral("Appearance"),
+              QStringLiteral("How AquaTrack+ looks. Footage is always shown on black."),
+              {group({settingRow(QStringLiteral("Theme"),
+                                 QStringLiteral("Dark suits long review sessions; light suits "
+                                                "bright rooms, projectors and printed "
+                                                "screenshots. Changes show the next time "
+                                                "AquaTrack+ opens."),
+                                 m_theme, this)},
+                     this)},
+              this));
+
+  // ---- You ----------------------------------------------------------------
+  m_reviewer = new QLineEdit(this);
+  m_reviewer->setObjectName(QStringLiteral("reviewerName"));
+  m_reviewer->setPlaceholderText(aquatrack::application::reviewerName(QString()));
+  m_reviewer->setMaxLength(80);
+  m_reviewer->setFixedWidth(240);
+  m_organisation = new QLineEdit(this);
+  m_organisation->setObjectName(QStringLiteral("organisation"));
+  m_organisation->setPlaceholderText(QStringLiteral("Not set"));
+  m_organisation->setMaxLength(80);
+  m_organisation->setFixedWidth(240);
+  addCategory(
+      Glyph::User, QStringLiteral("You"),
+      section(QStringLiteral("You"),
+              QStringLiteral("Who is doing the checking. This is saved in the project and "
+                             "stays on this computer unless you share the project."),
+              {group({settingRow(QStringLiteral("Your name"),
+                                 QStringLiteral("Recorded on every box you verify, in the "
+                                                "project history and on reports. Empty "
+                                                "uses your Windows account name."),
+                                 m_reviewer, this),
+                      settingRow(QStringLiteral("Organisation"),
+                                 QStringLiteral("Heads the PDF report."), m_organisation,
+                                 this)},
+                     this)},
+              this));
+
   // ---- Projects & media ---------------------------------------------------
   auto *folderControl = new QWidget(this);
   folderControl->setProperty("role", "bare");
   auto *folderRow = new QHBoxLayout(folderControl);
   folderRow->setContentsMargins(0, 0, 0, 0);
-  folderRow->setSpacing(6);
+  folderRow->setSpacing(8);
   m_projectFolder = new QLineEdit(folderControl);
   m_projectFolder->setObjectName(QStringLiteral("defaultProjectFolder"));
   m_projectFolder->setPlaceholderText(QStringLiteral("Documents"));
@@ -361,7 +408,7 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
   pythonControl->setProperty("role", "bare");
   auto *pythonRow = new QHBoxLayout(pythonControl);
   pythonRow->setContentsMargins(0, 0, 0, 0);
-  pythonRow->setSpacing(6);
+  pythonRow->setSpacing(8);
   m_python = new QLineEdit(pythonControl);
   m_python->setObjectName(QStringLiteral("pythonExecutable"));
   m_python->setPlaceholderText(QStringLiteral("Auto-detect (the project's .venv)"));
@@ -447,6 +494,7 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
     // The defaults of what the page shows; the default project folder is
     // where projects already live, so it stays.
     defaults.storage.defaultProjectDirectory = m_base.storage.defaultProjectDirectory;
+    defaults.reviewer = m_base.reviewer;  // who you are has no default
     fillFields(defaults);
   });
   footerRow->addWidget(defaults);
@@ -518,6 +566,10 @@ void SettingsPage::fillFields(const AquaTrackSettings &s) {
   const int import = m_mediaImport->findData(QString::fromStdString(s.storage.mediaImport));
   m_mediaImport->setCurrentIndex(import >= 0 ? import : 0);
   m_bufferSize->setValue(s.video.frameBufferSize);
+  const int theme = m_theme->findData(QString::fromStdString(s.appearance.theme));
+  m_theme->setCurrentIndex(theme >= 0 ? theme : 0);
+  m_reviewer->setText(QString::fromStdString(s.reviewer.name));
+  m_organisation->setText(QString::fromStdString(s.reviewer.organisation));
   m_includeUnverified->setChecked(s.exportSettings.includeUnverified);
   m_python->setText(
       QDir::toNativeSeparators(QString::fromStdString(s.analysis.pythonExecutable)));
@@ -556,6 +608,9 @@ AquaTrackSettings SettingsPage::settings() const {
     s.storage.defaultProjectDirectory.clear();
   s.storage.mediaImport = m_mediaImport->currentData().toString().toStdString();
   s.video.frameBufferSize = m_bufferSize->value();
+  s.reviewer.name = m_reviewer->text().trimmed().toStdString();
+  s.reviewer.organisation = m_organisation->text().trimmed().toStdString();
+  s.appearance.theme = m_theme->currentData().toString().toStdString();
   s.exportSettings.includeUnverified = m_includeUnverified->isChecked();
   s.analysis.pythonExecutable =
       QDir::fromNativeSeparators(m_python->text().trimmed()).toStdString();

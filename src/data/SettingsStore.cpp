@@ -59,6 +59,9 @@ bool SettingsStore::save(const QString &path,
       {"appearance",
        QJsonObject{{"theme", QString::fromStdString(s.appearance.theme)},
                    {"interfaceScale", s.appearance.interfaceScale}}},
+      {"reviewer",
+       QJsonObject{{"name", QString::fromStdString(s.reviewer.name)},
+                   {"organisation", QString::fromStdString(s.reviewer.organisation)}}},
       {"layout", QJsonObject{{"reviewActivityHeight", s.layout.reviewActivityHeight},
                              {"reviewLogHeight", s.layout.reviewLogHeight},
                              {"foldedSections", folded}}}};
@@ -148,6 +151,9 @@ bool SettingsStore::load(const QString &path,
           .toStdString();
   candidate.appearance.interfaceScale =
       a["interfaceScale"].toDouble(candidate.appearance.interfaceScale);
+  const auto who = root["reviewer"].toObject();
+  candidate.reviewer.name = who["name"].toString().toStdString();
+  candidate.reviewer.organisation = who["organisation"].toString().toStdString();
   // Layout is a convenience: an odd value is brought into range rather
   // than rejecting the whole settings file.
   const auto l = root["layout"].toObject();

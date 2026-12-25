@@ -3,6 +3,7 @@
 #include "ui/AppTheme.h"
 #include "ui/common/Charts.h"
 #include "ui/common/Glyphs.h"
+#include "ui/common/TableKit.h"
 #include "ui/common/Widgets.h"
 #include "ui/datasets/DatasetInspector.h"
 
@@ -113,7 +114,7 @@ public:
         const bool hovered = option.state & QStyle::State_MouseOver;
         const QRectF card = QRectF(option.rect).adjusted(4, 4, -4, -4);
 
-        painter->setPen(QPen(selected ? palette::Accent : hovered ? QColor(0x2a, 0x34, 0x46)
+        painter->setPen(QPen(selected ? palette::Accent : hovered ? palette::LineStrong
                                                                   : palette::Line,
                              selected ? 1.6 : 1.0));
         painter->setBrush(selected ? palette::SurfaceRaised : palette::Surface);
@@ -140,7 +141,7 @@ public:
         painter->restore();
 
         QFont tagFont = option.font;
-        tagFont.setPointSizeF(7.4);
+        tagFont.setPixelSize(11);
         tagFont.setBold(true);
         const QFontMetrics tagMetrics(tagFont);
         painter->setFont(tagFont);
@@ -152,7 +153,7 @@ public:
             fill.setAlpha(230);
             painter->setPen(Qt::NoPen);
             painter->setBrush(fill);
-            painter->drawRoundedRect(box, 5, 5);
+            painter->drawRoundedRect(box, 4, 4);
             painter->setPen(QColor(6, 8, 12));
             painter->drawText(box, Qt::AlignCenter, text);
         };
@@ -163,7 +164,7 @@ public:
             chip(QStringLiteral("In project"), palette::Success, true);
 
         QFont nameFont = option.font;
-        nameFont.setPointSizeF(9.6);
+        nameFont.setPixelSize(13);
         nameFont.setBold(true);
         painter->setFont(nameFont);
         painter->setPen(palette::TextPrimary);
@@ -172,7 +173,7 @@ public:
                           QFontMetrics(nameFont).elidedText(index.data(Qt::DisplayRole).toString(),
                                                             Qt::ElideMiddle, int(nameRect.width())));
         QFont subFont = option.font;
-        subFont.setPointSizeF(8.2);
+        subFont.setPixelSize(12);
         painter->setFont(subFont);
         painter->setPen(palette::TextDim);
         const QRectF subRect(card.left() + 12, nameRect.bottom(), card.width() - 24, 18);
@@ -206,28 +207,15 @@ QWidget* detailRow(const QString& caption, QLabel*& value, QWidget* parent)
 DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
 {
     auto* page = new QVBoxLayout(this);
-    page->setContentsMargins(24, 20, 24, 20);
+    page->setContentsMargins(24, 24, 24, 24);
     page->setSpacing(12);
 
     // ---- Heading -------------------------------------------------------
-    auto* head = new QHBoxLayout;
-    head->setContentsMargins(0, 0, 0, 0);
-    head->setSpacing(10);
-
-    auto* titles = new QVBoxLayout;
-    titles->setContentsMargins(0, 0, 0, 0);
-    titles->setSpacing(1);
-    // Datasets live beside the models trained on them.
-    titles->addWidget(segmentedSwitch({QStringLiteral("Models"), QStringLiteral("Training data")}, 1,
-                                      this, [this](int) { emit modelsRequested(); }));
-    titles->addSpacing(6);
-    m_rootLabel = typedLabel(QStringLiteral("No catalog scanned"), "dim", this);
-    titles->addWidget(m_rootLabel);
-    head->addLayout(titles);
-    head->addStretch();
-
-    // (Scan and Refresh are the command bar's.)
-    page->addLayout(head);
+    page->addWidget(pageHeader(
+        QStringLiteral("Training data"), m_rootLabel, this,
+        segmentedSwitch({QStringLiteral("Models"), QStringLiteral("Training data")}, 1,
+                                      this, [this](int) { emit modelsRequested(); })));
+    m_rootLabel->setText(QStringLiteral("No folder chosen yet"));
 
     // ---- Filters -------------------------------------------------------
     auto* filters = new QHBoxLayout;
@@ -276,7 +264,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
 
     auto* listColumn = new QVBoxLayout;
     listColumn->setContentsMargins(0, 0, 0, 0);
-    listColumn->setSpacing(10);
+    listColumn->setSpacing(8);
 
     m_table = new QTableWidget(0, 6, this);
     m_table->setObjectName(QStringLiteral("datasetTable"));
@@ -291,6 +279,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->horizontalHeader()->setHighlightSections(false);
+    m_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_table->horizontalHeader()->setSortIndicatorShown(true);
     // Qt's default indicator is descending; start A to Z by name.
     m_table->horizontalHeader()->setSortIndicator(0, Qt::AscendingOrder);
@@ -298,6 +287,8 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < 6; ++column)
         m_table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    setUpTable(m_table, QStringLiteral("datasets"), {2, 3});
+    filters->addWidget(tableOptionsButton(m_table, this));
     connect(m_table, &QTableWidget::currentCellChanged, this, [this](int, int, int, int) {
         showDetail();
     });
@@ -308,6 +299,29 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     // Re-sorting the list re-orders the grid to match.
     connect(m_table->horizontalHeader(), &QHeaderView::sortIndicatorChanged, this,
             [this] { QTimer::singleShot(0, this, &DatasetsPage::rebuildGrid); });
+    // Nothing found yet: what to do, where the rows would be.
+    m_tableEmpty = new QWidget(m_table->viewport());
+    m_tableEmpty->setProperty("role", "bare");
+    auto* emptyColumn = new QVBoxLayout(m_tableEmpty);
+    emptyColumn->setSpacing(8);
+    auto* emptyTitle = typedLabel(QStringLiteral("No training data yet"), "title", m_tableEmpty);
+    emptyTitle->setAlignment(Qt::AlignCenter);
+    auto* emptyText = typedLabel(
+        QStringLiteral("Choose a folder with labelled images. AquaTrack+ looks through it for\n"
+                       "BrackishMOT sequences (seqinfo.ini) and YOLO datasets (data.yaml)."),
+        "small", m_tableEmpty);
+    emptyText->setAlignment(Qt::AlignCenter);
+    auto* choose = textButton(QStringLiteral("Choose folder"), m_tableEmpty, "primary");
+    choose->setObjectName(QStringLiteral("chooseDatasetFolder"));
+    setLabelIcon(choose, Glyph::Files, 15, palette::OnAccent, palette::OnAccent);
+    connect(choose, &QPushButton::clicked, this, &DatasetsPage::scanRequested);
+    emptyColumn->addWidget(emptyTitle);
+    emptyColumn->addWidget(emptyText);
+    emptyColumn->addSpacing(8);
+    emptyColumn->addWidget(choose, 0, Qt::AlignHCenter);
+    auto* viewportLayout = new QVBoxLayout(m_table->viewport());
+    viewportLayout->addWidget(m_tableEmpty, 0, Qt::AlignCenter);
+
     m_table->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_table, &QTableWidget::customContextMenuRequested, this, [this](const QPoint& at) {
         if (m_table->itemAt(at))
@@ -351,8 +365,8 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
 
     m_warningCard = card(this);
     auto* warningBody = new QVBoxLayout(m_warningCard);
-    warningBody->setContentsMargins(12, 10, 12, 11);
-    warningBody->setSpacing(7);
+    warningBody->setContentsMargins(12, 12, 12, 12);
+    warningBody->setSpacing(8);
     auto* warningHead = new QHBoxLayout;
     warningHead->setContentsMargins(0, 0, 0, 0);
     auto* warningIcon = new QLabel(m_warningCard);
@@ -383,22 +397,20 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
 
     auto* detailHost = new QWidget(scroll);
     auto* detailColumn = new QVBoxLayout(detailHost);
-    detailColumn->setContentsMargins(14, 13, 14, 14);
-    detailColumn->setSpacing(10);
+    detailColumn->setContentsMargins(16, 12, 16, 16);
+    detailColumn->setSpacing(8);
 
     m_detailEmpty = typedLabel(
-        QStringLiteral("Select a dataset to see its frames, annotations and splits.\n\n"
-                       "A catalog root is any folder tree containing BrackishMOT sequences "
-                       "(seqinfo.ini plus gt/gt.txt) or YOLO manifests (data.yaml or "
-                       "dataset.yaml)."),
+        QStringLiteral("Select a dataset to see its frames, annotations and splits."),
         "dim", detailHost);
     m_detailEmpty->setWordWrap(true);
     detailColumn->addWidget(m_detailEmpty);
 
     m_detailBody = new QWidget(detailHost);
+    m_detailBody->setProperty("role", "bare");
     auto* detail = new QVBoxLayout(m_detailBody);
     detail->setContentsMargins(0, 0, 0, 0);
-    detail->setSpacing(9);
+    detail->setSpacing(8);
 
     m_detailName = typedLabel(QStringLiteral("—"), "subtitle", m_detailBody);
     m_detailName->setWordWrap(true);
@@ -410,7 +422,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
 
     auto* badges = new QHBoxLayout;
     badges->setContentsMargins(0, 0, 0, 0);
-    badges->setSpacing(6);
+    badges->setSpacing(8);
     m_detailFormat = new Badge(m_detailBody);
     m_detailState = new Badge(m_detailBody);
     m_detailOrigin = new Badge(m_detailBody);
@@ -446,7 +458,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     detail->addWidget(divider(m_detailBody));
     m_review = textButton(QStringLiteral("Open in review"), m_detailBody, "primary");
     m_review->setObjectName(QStringLiteral("openInReview"));
-    m_review->setIcon(glyphIcon(Glyph::Review, 15, Qt::white, Qt::white));
+    setLabelIcon(m_review, Glyph::Review, 15, palette::OnAccent, palette::OnAccent);
     connect(m_review, &QPushButton::clicked, this, [this] {
         if (const auto* dataset = selectedDataset(); dataset && dataset->isReviewable())
             emit reviewRequested(dataset->rootPath);
@@ -455,14 +467,14 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
 
     m_inspect = textButton(QStringLiteral("Inspect images"), m_detailBody);
     m_inspect->setObjectName(QStringLiteral("inspectDataset"));
-    m_inspect->setIcon(glyphIcon(Glyph::Inspect, 15, palette::AccentHover, palette::AccentHover));
+    setLabelIcon(m_inspect, Glyph::Inspect, 15, palette::AccentHover, palette::AccentHover);
     m_inspect->setToolTip(QStringLiteral("Browse the images with their annotation boxes"));
     connect(m_inspect, &QPushButton::clicked, this, &DatasetsPage::inspectCurrent);
     detail->addWidget(m_inspect);
 
     m_addToProject = textButton(QStringLiteral("Add to project"), m_detailBody);
     m_addToProject->setObjectName(QStringLiteral("addToProject"));
-    m_addToProject->setIcon(glyphIcon(Glyph::Files, 15, palette::AccentHover, palette::AccentHover));
+    setLabelIcon(m_addToProject, Glyph::Files, 15, palette::AccentHover, palette::AccentHover);
     connect(m_addToProject, &QPushButton::clicked, this, &DatasetsPage::requestAddSelected);
     detail->addWidget(m_addToProject);
     m_selectionNote = typedLabel(QString(), "dim", m_detailBody);
@@ -470,7 +482,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     detail->addWidget(m_selectionNote);
 
     m_reveal = textButton(QStringLiteral("Show in folder"), m_detailBody);
-    m_reveal->setIcon(glyphIcon(Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary));
+    setLabelIcon(m_reveal, Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary);
     connect(m_reveal, &QPushButton::clicked, this, [this] {
         if (const auto* dataset = selectedDataset())
             QDesktopServices::openUrl(QUrl::fromLocalFile(dataset->rootPath));
@@ -712,7 +724,7 @@ void DatasetsPage::setCatalog(const QString& root, const data::CatalogScanResult
         m_pendingSelection = current->id;
     m_visible.clear();
     m_datasets = result.datasets;
-    m_rootLabel->setText(root.isEmpty() ? QStringLiteral("No catalog scanned") : root);
+    m_rootLabel->setText(root.isEmpty() ? QStringLiteral("No folder chosen yet") : root);
 
     m_warningList->clear();
     const QString prefix = QDir::fromNativeSeparators(root) + QLatin1Char('/');
@@ -766,7 +778,7 @@ void DatasetsPage::applyFilter()
         m_table->setItem(row, 0, name);
 
         auto* format = new SortableItem(data::datasetFormatName(dataset.format));
-        format->setForeground(formatColor(dataset.format));
+        format->setForeground(palette::TextSecondary);
         if (dataset.synthetic) {
             // Simulated footage must not be mistaken for a survey.
             format->setText(format->text() + QStringLiteral("  \u00b7  synthetic"));
@@ -799,10 +811,11 @@ void DatasetsPage::applyFilter()
     }
     m_table->setSortingEnabled(true);
 
+    m_tableEmpty->setVisible(m_datasets.isEmpty());
     if (m_datasets.isEmpty()) {
-        m_summary->setText(QStringLiteral("No datasets found"));
+        m_summary->setText(QString());
     } else {
-        m_summary->setText(QStringLiteral("%1 of %2 dataset(s)  ·  %3 frames  ·  %4 annotations")
+        m_summary->setText(QStringLiteral("%1 of %2 datasets  ·  %3 frames  ·  %4 annotations")
                                .arg(m_visible.size())
                                .arg(m_datasets.size())
                                .arg(grouped(totalFrames), grouped(totalAnnotations)));
@@ -954,7 +967,10 @@ void DatasetsPage::showDetail()
     m_detailOrigin->setVisible(dataset->synthetic);
 
     m_detailName->setText(dataset->name);
-    m_detailPath->setText(dataset->rootPath);
+    m_detailPath->ensurePolished();
+    m_detailPath->setText(
+        m_detailPath->fontMetrics().elidedText(dataset->rootPath, Qt::ElideMiddle, 296));
+    m_detailPath->setToolTip(dataset->rootPath);
 
     m_detailFormat->setText(data::datasetFormatName(dataset->format));
     m_detailFormat->setAccent(formatColor(dataset->format));

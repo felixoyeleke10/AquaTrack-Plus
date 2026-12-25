@@ -76,6 +76,14 @@ void appendObservation(QByteArray &out, const domain::Observation &value) {
   appendNumber(out, std::int64_t(value.localTrackId));
   out += ",\"timestampMs\":";
   appendNumber(out, std::int64_t(value.timestampMs));
+  if (value.verifiedAtMs > 0) {
+    out += ",\"verifiedAtMs\":";
+    appendNumber(out, std::int64_t(value.verifiedAtMs));
+  }
+  if (!value.verifiedBy.empty()) {
+    out += ",\"verifiedBy\":";
+    appendString(out, value.verifiedBy);
+  }
   out += ",\"videoId\":";
   appendString(out, value.videoId);
   out += ",\"x1\":";
@@ -145,6 +153,8 @@ bool JsonObservationRepository::open(std::string &error) {
     value.confidence =
         static_cast<float>(object.value("confidence").toDouble(-1));
     value.humanVerified = object.value("humanVerified").toBool();
+    value.verifiedBy = object.value("verifiedBy").toString().toStdString();
+    value.verifiedAtMs = object.value("verifiedAtMs").toInteger(0);
     if (!domain::isValid(value)) {
       error = "invalid observation record";
       return false;
@@ -314,7 +324,7 @@ JsonObservationRepository::completeFrames(const domain::VideoId &id) const {
 
 bool JsonObservationRepository::setCompleteFrames(
     const domain::VideoId &id, const std::set<std::int64_t> &frames,
-    std::string &error) {
+    std::string &error, bool writeNow) {
   if (id.empty() || (!frames.empty() && *frames.begin() < 1)) {
     error = "a video id and frame numbers from 1 are required";
     return false;
@@ -323,7 +333,7 @@ bool JsonObservationRepository::setCompleteFrames(
     return true;
   const auto previous = m_completeFrames;
   m_completeFrames[id] = frames;
-  if (!persist(error)) {
+  if (writeNow && !persist(error)) {
     m_completeFrames = previous;
     return false;
   }

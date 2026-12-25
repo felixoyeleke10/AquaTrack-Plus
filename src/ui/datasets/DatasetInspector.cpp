@@ -66,7 +66,7 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.fillRect(rect(), QColor(0x02, 0x03, 0x05));
+        painter.fillRect(rect(), palette::Backdrop);
         if (m_image.isNull()) {
             painter.setPen(palette::TextDim);
             painter.drawText(rect(), Qt::AlignCenter, m_emptyText);
@@ -80,7 +80,7 @@ protected:
         const qreal sy = target.height() / m_image.height();
 
         QFont labelFont = painter.font();
-        labelFont.setPointSizeF(8.0);
+        labelFont.setPixelSize(11);
         labelFont.setBold(true);
         painter.setFont(labelFont);
         const QFontMetrics metrics(labelFont);
@@ -99,7 +99,7 @@ protected:
                                       : plate;
             painter.setPen(Qt::NoPen);
             painter.setBrush(box.color);
-            painter.drawRoundedRect(placed, 3, 3);
+            painter.drawRoundedRect(placed, 4, 4);
             painter.setPen(QColor(6, 8, 12));
             painter.drawText(placed, Qt::AlignCenter, box.label);
         }
@@ -141,14 +141,14 @@ DatasetInspector::DatasetInspector(data::DatasetDescriptor dataset, QWidget* par
     m_isSequence = m_dataset.format == data::DatasetFormat::BrackishMot;
 
     auto* page = new QVBoxLayout(this);
-    page->setContentsMargins(18, 16, 18, 16);
+    page->setContentsMargins(16, 16, 16, 16);
     page->setSpacing(12);
 
     // ---- Heading ----------------------------------------------------------
     auto* head = new QHBoxLayout;
-    head->setSpacing(10);
+    head->setSpacing(8);
     auto* titles = new QVBoxLayout;
-    titles->setSpacing(2);
+    titles->setSpacing(4);
     titles->addWidget(sectionLabel(QStringLiteral("Inspect dataset"), this));
     auto* nameRow = new QHBoxLayout;
     nameRow->setSpacing(8);
@@ -169,7 +169,7 @@ DatasetInspector::DatasetInspector(data::DatasetDescriptor dataset, QWidget* par
     head->addLayout(titles, 1);
     if (m_isSequence) {
         auto* review = textButton(QStringLiteral("Open in review"), this, "primary");
-        review->setIcon(glyphIcon(Glyph::Review, 15, Qt::white, Qt::white));
+        setLabelIcon(review, Glyph::Review, 15, Qt::white, Qt::white);
         review->setEnabled(m_dataset.isReviewable());
         connect(review, &QPushButton::clicked, this, [this] {
             emit reviewRequested(m_dataset.rootPath);
@@ -178,7 +178,7 @@ DatasetInspector::DatasetInspector(data::DatasetDescriptor dataset, QWidget* par
         head->addWidget(review, 0, Qt::AlignBottom);
     }
     auto* reveal = textButton(QStringLiteral("Show image in folder"), this);
-    reveal->setIcon(glyphIcon(Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary));
+    setLabelIcon(reveal, Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary);
     connect(reveal, &QPushButton::clicked, this, [this] {
         if (m_current >= 0 && m_current < m_items.size())
             QDesktopServices::openUrl(
@@ -230,7 +230,7 @@ DatasetInspector::DatasetInspector(data::DatasetDescriptor dataset, QWidget* par
     m_position->setAlignment(Qt::AlignCenter);
     transport->addWidget(m_position);
     transport->addWidget(next);
-    transport->addSpacing(10);
+    transport->addSpacing(8);
     m_fileName = typedLabel(QString(), "small", this);
     transport->addWidget(m_fileName, 1);
     m_showLabels = new QCheckBox(QStringLiteral("Show labels"), this);

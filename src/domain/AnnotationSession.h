@@ -12,6 +12,8 @@ namespace aquatrack::domain {
 class AnnotationSession final {
 public:
   explicit AnnotationSession(std::vector<Observation> observations = {});
+  // The name put on every box verified from here on.
+  void setReviewer(std::string name) { m_reviewer = std::move(name); }
   [[nodiscard]] const std::vector<Observation> &observations() const {
     return m_observations;
   }
@@ -65,6 +67,8 @@ private:
   bool modify(Wanted wanted, Change change);
   template <typename Wanted> bool remove(Wanted wanted);
   Observation *find(const ObservationId &id);
+  void verify(Observation &value) const;
+  std::string m_reviewer;
   std::vector<Observation> m_observations;
   std::deque<Edit> m_undo;
   std::vector<Edit> m_redo;

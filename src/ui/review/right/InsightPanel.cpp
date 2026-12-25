@@ -6,6 +6,8 @@
 #include "ui/common/InspectorTabs.h"
 #include "ui/common/Widgets.h"
 
+#include <QLocale>
+#include <QDateTime>
 #include <QClipboard>
 #include <QEvent>
 #include <QFontMetrics>
@@ -20,6 +22,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
@@ -33,6 +36,7 @@ namespace analytics = aquatrack::analytics;
 namespace {
 
 constexpr int kRow = 30;
+constexpr int kListEnd = 12;  // from the list's edge to its figures
 constexpr int kColourRole = Qt::UserRole + 1;
 constexpr int kTrackRole = Qt::UserRole + 2;
 constexpr int kSpeciesRole = Qt::UserRole + 3;
@@ -98,6 +102,28 @@ QLabel* stat(QGridLayout* grid, int column, const QString& caption, QWidget* par
     return value;
 }
 
+// What a list holds, and the name of its right-hand column.
+QWidget* listHead(QLabel*& summary, QWidget* parent)
+{
+    auto* head = bare(parent);
+    auto* row = new QHBoxLayout(head);
+    row->setContentsMargins(12, 4, kListEnd, 4);
+    summary = typedLabel(QString(), "small", head);
+    row->addWidget(summary);
+    row->addStretch();
+    row->addWidget(typedLabel(QStringLiteral("Score"), "dim", head));
+    return head;
+}
+
+// Keeps a heading over its figures when the scroll bar takes some width.
+void followScrollBar(QWidget* head, QListWidget* list)
+{
+    auto* bar = list->verticalScrollBar();
+    QObject::connect(bar, &QScrollBar::rangeChanged, head, [head, bar](int, int most) {
+        head->layout()->setContentsMargins(12, 4, kListEnd + (most > 0 ? bar->sizeHint().width() : 0), 4);
+    });
+}
+
 QListWidget* rowList(const QString& name, QWidget* parent)
 {
     auto* list = new QListWidget(parent);
@@ -119,7 +145,7 @@ void paintRowBackground(QPainter* painter, const QStyleOptionViewItem& option, Q
         return;
     painter->setPen(Qt::NoPen);
     painter->setBrush(selected ? palette::AccentTint : palette::Surface);
-    painter->drawRoundedRect(row, 7, 7);
+    painter->drawRoundedRect(row, 8, 8);
 }
 
 // An observation in the current frame: track colour, ID, species, a tick
@@ -153,7 +179,7 @@ public:
         qreal x = row.left() + 10;
         painter->setPen(Qt::NoPen);
         painter->setBrush(enabled ? colour : palette::TextDim);
-        painter->drawRoundedRect(QRectF(x, row.center().y() - 5, 10, 10), 3, 3);
+        painter->drawRoundedRect(QRectF(x, row.center().y() - 5, 10, 10), 4, 4);
         x += 18;
 
         const QString id = QStringLiteral("ID %1").arg(index.data(kTrackRole).toLongLong());
@@ -176,7 +202,7 @@ public:
         qreal right = valueBox.left() - 6;
         if (kept) {
             QFont small = font;
-            small.setPixelSize(10);
+            small.setPixelSize(11);
             painter->setFont(small);
             const QString label = QStringLiteral("kept");
             const int width = QFontMetrics(small).horizontalAdvance(label);
@@ -185,16 +211,21 @@ public:
             right -= width + 8;
             painter->setFont(font);
         }
-        // The whole track's verdict, as a small coloured tag.
-        if (const int level = index.data(kReliabilityRole).toInt(); level >= 0) {
+        // A checked box only gets its tick (below); the rest say how far the
+        // track can be trusted, so what needs a look stands out.
+        const int level = index.data(kReliabilityRole).toInt();
+        if (!verified && level >= 0) {
             const auto reliability = aquatrack::application::TrackReliability(level);
+            // The rest of the track is checked; this box was missed.
+            const bool missed = reliability == aquatrack::application::TrackReliability::Verified;
             QFont small = font;
-            small.setPixelSize(10);
+            small.setPixelSize(11);
             small.setWeight(QFont::DemiBold);
-            const QString text = aquatrack::application::reliabilityName(reliability);
+            const QString text = missed ? QStringLiteral("Not checked")
+                                        : aquatrack::application::reliabilityName(reliability);
             const int width = QFontMetrics(small).horizontalAdvance(text) + 10;
             const QRectF chip(right - width, row.center().y() - 8, width, 16);
-            const QColor tone = reliabilityColour(reliability);
+            const QColor tone = missed ? palette::Warning : reliabilityColour(reliability);
             QColor fill = tone;
             fill.setAlpha(40);
             painter->setPen(Qt::NoPen);
@@ -302,7 +333,7 @@ protected:
         const QRectF area = QRectF(rect()).adjusted(1, 2, -1, -2);
         painter.setPen(Qt::NoPen);
         painter.setBrush(palette::Sunken);
-        painter.drawRoundedRect(area, 5, 5);
+        painter.drawRoundedRect(area, 4, 4);
         if (m_points.isEmpty())
             return;
         const qint64 first = m_points.first().frame;
@@ -340,25 +371,31 @@ private:
 
 InsightPanel::InsightPanel(QWidget* parent) : QFrame(parent)
 {
-    setFixedWidth(352);
+    setFixedWidth(344);
     // Scoped to this panel: an unscoped rule cascades onto every child and
     // strips buttons (the primary gradient included) of their background.
     setStyleSheet(QStringLiteral("InsightPanel { background: transparent; }"));
 
     auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 6, 0);
-    m_tabs = new InspectorTabs(this);
-    m_framePage = m_tabs->addPage(Glyph::Annotations, QStringLiteral("In frame"), buildFramePage(),
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(12);
+    // The tabs and what they show are one card.
+    auto* panel = card(this);
+    auto* panelBody = new QVBoxLayout(panel);
+    panelBody->setContentsMargins(1, 1, 1, 1);
+    m_tabs = new InspectorTabs(panel);
+    panelBody->addWidget(m_tabs);
+    m_framePage = m_tabs->addPage(QStringLiteral("In frame"), buildFramePage(),
                                   QStringLiteral("What is annotated in this frame, and its edits"));
-    m_queuePage = m_tabs->addPage(Glyph::Filter, QStringLiteral("Review"), buildQueuePage(),
+    m_queuePage = m_tabs->addPage(QStringLiteral("To check"), buildQueuePage(),
                                   QStringLiteral("Unverified tracks, most doubtful first: A accepts, "
                                                  "R rejects"));
-    m_switchPage = m_tabs->addPage(Glyph::Merge, QStringLiteral("ID switches"), buildSwitchPage(),
+    m_switchPage = m_tabs->addPage(QStringLiteral("ID switches"), buildSwitchPage(),
                                    QStringLiteral("Tracks that are probably the same animal"));
-    m_confidencePage = m_tabs->addPage(Glyph::Analytics, QStringLiteral("Confidence"),
+    m_confidencePage = m_tabs->addPage(QStringLiteral("Confidence"),
                                        buildConfidencePage(),
                                        QStringLiteral("How sure the detector was, over time"));
-    outer->addWidget(m_tabs, 1);
+    outer->addWidget(panel, 1);
     outer->addWidget(buildEvidenceCard());
 
     setEditingEnabled(false);
@@ -375,20 +412,23 @@ QWidget* InsightPanel::buildFramePage()
     auto* page = bare(nullptr);
     auto* column = new QVBoxLayout(page);
     column->setContentsMargins(0, 0, 0, 0);
-    auto* body = card(page);
+    auto* body = bare(page);
     column->addWidget(body);
     auto* layout = new QVBoxLayout(body);
-    layout->setContentsMargins(8, 8, 8, 10);
-    layout->setSpacing(8);
+    layout->setContentsMargins(8, 8, 4, 8);
+    layout->setSpacing(4);
 
     m_editHint = typedLabel(
-        QStringLiteral("Create or open a project so edits have somewhere durable to go."),
+        QStringLiteral("Your edits are saved in a project. Create or open one first."),
         "dim", body);
     m_editHint->setWordWrap(true);
-    m_editHint->setContentsMargins(6, 2, 6, 0);
+    m_editHint->setContentsMargins(8, 2, 8, 0);
     layout->addWidget(m_editHint);
 
+    m_frameHead = listHead(m_frameSummary, body);
+    layout->addWidget(m_frameHead);
     m_observations = rowList(QStringLiteral("frameObservations"), body);
+    followScrollBar(m_frameHead, m_observations);
     m_observations->setItemDelegate(new ObservationDelegate(m_observations));
     // Shift / Ctrl pick several fish; right-click acts on them.
     m_observations->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -419,8 +459,8 @@ QWidget* InsightPanel::buildSwitchPage()
 {
     auto* content = bare(nullptr);
     auto* column = new QVBoxLayout(content);
-    column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(10);
+    column->setContentsMargins(12, 12, 12, 12);
+    column->setSpacing(8);
 
     m_switchEmpty = typedLabel(
         QStringLiteral("No likely identity switches. A switch is a track that ends as another "
@@ -434,13 +474,13 @@ QWidget* InsightPanel::buildSwitchPage()
     m_switchContent = bare(content);
     auto* switchColumn = new QVBoxLayout(m_switchContent);
     switchColumn->setContentsMargins(0, 0, 0, 0);
-    switchColumn->setSpacing(10);
+    switchColumn->setSpacing(8);
 
     // The chosen candidate, with what to do about it.
-    auto* chosen = card(m_switchContent, "alert");
+    auto* chosen = card(m_switchContent, "inset");
     auto* chosenBody = new QVBoxLayout(chosen);
-    chosenBody->setContentsMargins(14, 12, 14, 12);
-    chosenBody->setSpacing(10);
+    chosenBody->setContentsMargins(12, 12, 12, 12);
+    chosenBody->setSpacing(8);
     auto* head = new QHBoxLayout;
     head->setContentsMargins(0, 0, 0, 0);
     m_switchSummary = typedLabel(QStringLiteral("—"), "subtitle", chosen);
@@ -464,7 +504,7 @@ QWidget* InsightPanel::buildSwitchPage()
     actions->setContentsMargins(0, 2, 0, 0);
     actions->setSpacing(8);
     m_merge = textButton(QStringLiteral("Merge tracks"), chosen, "primary");
-    m_merge->setIcon(glyphIcon(Glyph::Merge, 15, Qt::white, Qt::white));
+    setLabelIcon(m_merge, Glyph::Merge, 15, palette::OnAccent, palette::OnAccent);
     m_merge->setToolTip(QStringLiteral("Join the two tracks into one"));
     m_reviewClip = textButton(QStringLiteral("Go to frame"), chosen);
     actions->addWidget(m_merge, 1);
@@ -485,15 +525,15 @@ QWidget* InsightPanel::buildSwitchPage()
 
     // Every candidate; choosing one shows it above.
     auto* listHead = new QHBoxLayout;
-    listHead->setContentsMargins(2, 4, 2, 0);
+    listHead->setContentsMargins(0, 4, 0, 0);
     listHead->addWidget(sectionLabel(QStringLiteral("All candidates"), m_switchContent));
     listHead->addStretch();
     m_switchListTitle = typedLabel(QString(), "dim", m_switchContent);
     listHead->addWidget(m_switchListTitle);
     switchColumn->addLayout(listHead);
-    auto* listCard = card(m_switchContent);
+    auto* listCard = bare(m_switchContent);
     auto* listBody = new QVBoxLayout(listCard);
-    listBody->setContentsMargins(6, 6, 6, 6);
+    listBody->setContentsMargins(0, 0, 0, 0);
     m_switchList = rowList(QStringLiteral("switchCandidates"), listCard);
     m_switchList->setItemDelegate(new SwitchDelegate(m_switchList));
     m_switchList->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -565,12 +605,12 @@ QWidget* InsightPanel::buildConfidencePage()
 {
     auto* content = bare(nullptr);
     auto* column = new QVBoxLayout(content);
-    column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(10);
+    column->setContentsMargins(12, 12, 12, 12);
+    column->setSpacing(12);
 
-    auto* chartCard = card(content);
+    auto* chartCard = bare(content);
     auto* chartBody = new QVBoxLayout(chartCard);
-    chartBody->setContentsMargins(12, 12, 12, 12);
+    chartBody->setContentsMargins(0, 0, 0, 0);
     chartBody->setSpacing(8);
     chartBody->addWidget(sectionLabel(QStringLiteral("Mean confidence over time"), chartCard));
     m_confidenceChart = new LineChart(chartCard);
@@ -579,9 +619,10 @@ QWidget* InsightPanel::buildConfidencePage()
     chartBody->addWidget(m_confidenceChart);
     column->addWidget(chartCard);
 
-    auto* figuresCard = card(content);
+    column->addWidget(divider(content));
+    auto* figuresCard = bare(content);
     auto* figures = new QGridLayout(figuresCard);
-    figures->setContentsMargins(14, 12, 14, 12);
+    figures->setContentsMargins(0, 0, 0, 0);
     figures->setHorizontalSpacing(18);
     figures->setVerticalSpacing(1);
     m_meanConfidence = stat(figures, 0, QStringLiteral("Mean"), figuresCard);
@@ -594,11 +635,10 @@ QWidget* InsightPanel::buildConfidencePage()
 
     auto* note = typedLabel(
         QStringLiteral("Dips mark stretches worth reviewing first: murky water, crowding or "
-                       "unfamiliar species. Use Minimum confidence in the left rail to hide "
+                       "unfamiliar species. Use Minimum confidence under Display to hide "
                        "weak boxes."),
         "dim", content);
     note->setWordWrap(true);
-    note->setContentsMargins(4, 0, 4, 0);
     column->addWidget(note);
     column->addStretch();
     return scrollPage(content, nullptr);
@@ -627,7 +667,10 @@ void InsightPanel::setQuality(double meanConfidence, double lowConfidenceShare,
                                        .arg((any && lowConfidenceShare > 0.25 ? palette::Warning
                                                                               : palette::TextPrimary)
                                                 .name()));
-    m_verified->setText(any ? percent(verifiedShare) : QStringLiteral("—"));
+    // Rounded down: 100% only when nothing is left to check.
+    m_verified->setText(any ? QStringLiteral("%1%").arg(int(verifiedShare * 100)) : QStringLiteral("—"));
+    m_unchecked = any ? qRound((1.0 - verifiedShare) * observations) : 0;
+    showQueueEmptyState();
 }
 
 // ------------------------------------------------------- Shared plumbing
@@ -653,35 +696,45 @@ QWidget* InsightPanel::buildQueuePage()
     auto* page = bare(nullptr);
     auto* column = new QVBoxLayout(page);
     column->setContentsMargins(0, 0, 0, 0);
-    auto* body = card(page);
+    auto* body = bare(page);
     column->addWidget(body);
     auto* layout = new QVBoxLayout(body);
-    layout->setContentsMargins(8, 8, 8, 10);
-    layout->setSpacing(8);
-    auto* hint = typedLabel(QStringLiteral("Unverified tracks, most doubtful first. Pick one to see "
-                                           "it on its best frame, then A to accept or R to reject; "
-                                           "the next one follows. Shift or Ctrl picks several; "
-                                           "right-click for more. Ctrl+Z undoes."),
-                            "dim", body);
-    hint->setWordWrap(true);
-    hint->setContentsMargins(6, 2, 6, 0);
-    layout->addWidget(hint);
+    layout->setContentsMargins(8, 8, 4, 12);
+    layout->setSpacing(4);
+    m_queueHead = listHead(m_queueSummary, body);
+    m_queueHead->setToolTip(QStringLiteral(
+        "Pick a track to see it on its best frame, then A to accept or R to reject; the next one "
+        "follows. Shift or Ctrl picks several; right-click for more. Ctrl+Z undoes."));
+    layout->addWidget(m_queueHead);
     m_queue = rowList(QStringLiteral("reviewQueue"), body);
+    followScrollBar(m_queueHead, m_queue);
     m_queue->setItemDelegate(new ObservationDelegate(m_queue));
     m_queue->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_queue->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_queue, &QListWidget::customContextMenuRequested, this,
             [this](const QPoint& position) { showListMenu(m_queue, position); });
     layout->addWidget(m_queue, 1);
-    m_queueEmpty = typedLabel(QStringLiteral("Every track is verified, or none is loaded."), "dim", body);
+    m_queueEmptyPage = bare(body);
+    auto* emptyBody = new QVBoxLayout(m_queueEmptyPage);
+    emptyBody->setContentsMargins(24, 0, 24, 0);
+    emptyBody->setSpacing(12);
+    emptyBody->addStretch();
+    m_queueEmpty = typedLabel(QString(), "dim", m_queueEmptyPage);
     m_queueEmpty->setAlignment(Qt::AlignCenter);
     m_queueEmpty->setWordWrap(true);
-    layout->addWidget(m_queueEmpty, 1);
+    emptyBody->addWidget(m_queueEmpty);
+    m_nextUnchecked = textButton(QStringLiteral("Show the next one  (N)"), m_queueEmptyPage);
+    m_nextUnchecked->setObjectName(QStringLiteral("nextUnchecked"));
+    m_nextUnchecked->setToolTip(QStringLiteral("Go to the next frame with a box nobody has checked"));
+    connect(m_nextUnchecked, &QPushButton::clicked, this, &InsightPanel::nextUncheckedRequested);
+    emptyBody->addWidget(m_nextUnchecked, 0, Qt::AlignHCenter);
+    emptyBody->addStretch();
+    layout->addWidget(m_queueEmptyPage, 1);
     // Bulk verdicts: one undo step each; the page asks before accepting
     // tracks nobody has looked at.
     auto* bulk = new QHBoxLayout;
-    bulk->setContentsMargins(0, 0, 0, 0);
-    bulk->setSpacing(6);
+    bulk->setContentsMargins(4, 8, 8, 0);
+    bulk->setSpacing(8);
     m_acceptReliable = textButton(QStringLiteral("Accept all reliable"), body);
     m_acceptReliable->setToolTip(QStringLiteral("Verify every track rated Reliable"));
     m_acceptAll = textButton(QStringLiteral("Accept all"), body);
@@ -741,9 +794,14 @@ void InsightPanel::rebuildQueue()
                 m_queue->setCurrentItem(item);
         }
     }
-    m_tabs->setPageCount(m_queuePage, doubtful);
+    m_tabs->setPageCount(m_queuePage, int(pending.size()));
+    m_queueHead->setVisible(!pending.isEmpty());
+    m_queueSummary->setText(QStringLiteral("Most doubtful first  ·  A accepts, R rejects"));
     m_queue->setVisible(!pending.isEmpty());
-    m_queueEmpty->setVisible(pending.isEmpty());
+    m_queueEmptyPage->setVisible(pending.isEmpty());
+    m_acceptReliable->setVisible(!pending.isEmpty());
+    m_acceptAll->setVisible(!pending.isEmpty());
+    showQueueEmptyState();
     m_reliableCount = int(pending.size()) - doubtful;
     m_acceptReliable->setText(QStringLiteral("Accept all reliable (%1)").arg(m_reliableCount));
     m_acceptAll->setText(QStringLiteral("Accept all (%1)").arg(pending.size()));
@@ -755,6 +813,20 @@ void InsightPanel::rebuildQueue()
         if (m_queue->count() > 0)
             m_queue->setCurrentRow(std::clamp(m_queueRow, 0, m_queue->count() - 1));
     }
+}
+
+void InsightPanel::showQueueEmptyState()
+{
+    // A track counts as checked from its first checked box, so single boxes
+    // can be left over with no track in the queue.
+    m_nextUnchecked->setVisible(m_unchecked > 0);
+    m_queueEmpty->setText(
+        m_trackQuality.isEmpty() ? QStringLiteral("No tracks yet. Run Detect & track to find the fish.")
+        : m_unchecked > 0
+            ? QStringLiteral("Every track has been looked at, but %1 of their boxes %2 not checked.")
+                  .arg(QLocale::system().toString(m_unchecked),
+                       m_unchecked == 1 ? QStringLiteral("is") : QStringLiteral("are"))
+            : QStringLiteral("Everything is checked."));
 }
 
 qint64 InsightPanel::selectedTrack() const
@@ -897,6 +969,11 @@ void InsightPanel::stepQueue(int delta)
     m_tabs->setCurrentPage(m_queuePage);
 }
 
+void InsightPanel::showFramePage()
+{
+    m_tabs->setCurrentPage(m_framePage);
+}
+
 int InsightPanel::queueSize() const
 {
     return m_queue->count();
@@ -923,8 +1000,8 @@ QWidget* InsightPanel::buildEvidenceCard()
 {
     m_evidence = card(this);
     auto* layout = new QVBoxLayout(m_evidence);
-    layout->setContentsMargins(12, 10, 12, 12);
-    layout->setSpacing(6);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(8);
     m_evidenceTitle = typedLabel(QString(), "body", m_evidence);
     m_evidenceTitle->setTextFormat(Qt::RichText);
     layout->addWidget(m_evidenceTitle);
@@ -1053,8 +1130,17 @@ void InsightPanel::setCurrentObservations(
                           double(observation.confidence) < m_threshold;
         item->setData(kKeptRole, kept);
         QStringList tip;
-        tip << (observation.humanVerified ? QStringLiteral("Verified by a reviewer")
-                                          : QStringLiteral("Not verified yet"));
+        QString checked = QStringLiteral("Not verified yet");
+        if (observation.humanVerified) {
+            checked = observation.verifiedBy.empty()
+                          ? QStringLiteral("Verified (name not recorded)")
+                          : QStringLiteral("Verified by %1").arg(QString::fromStdString(observation.verifiedBy));
+            if (observation.verifiedAtMs > 0)
+                checked += QStringLiteral(" on ") +
+                           QLocale::system().toString(QDateTime::fromMSecsSinceEpoch(observation.verifiedAtMs),
+                                                      QLocale::ShortFormat);
+        }
+        tip << checked;
         if (kept)
             tip << QStringLiteral("Scored %1, under the detection threshold %2: kept by the "
                                   "tracker to follow this fish.")
@@ -1096,6 +1182,11 @@ void InsightPanel::setCurrentObservations(
         emit frameSelectionChanged(after);
     m_observations->setVisible(!observations.empty());
     m_observationsEmpty->setVisible(observations.empty());
+    m_frameHead->setVisible(!observations.empty());
+    const auto unchecked = std::count_if(observations.cbegin(), observations.cend(),
+                                         [](const auto& item) { return !item.humanVerified; });
+    m_frameSummary->setText(unchecked > 0 ? QStringLiteral("%1 of %2 to check").arg(unchecked).arg(observations.size())
+                                          : QStringLiteral("All checked"));
     m_tabs->setPageCount(m_framePage, int(observations.size()));
 }
 

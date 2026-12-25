@@ -1,6 +1,8 @@
 #include "ui/review/center/video/SequenceView.h"
 
 #include "ui/AppTheme.h"
+#include "ui/common/Glyphs.h"
+#include "ui/common/Widgets.h"
 
 #include <QContextMenuEvent>
 #include <QFontMetrics>
@@ -9,6 +11,7 @@
 #include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPushButton>
 #include <QPainterPath>
 #include <QPaintEvent>
 #include <QSizePolicy>
@@ -27,6 +30,26 @@ SequenceView::SequenceView(QWidget* parent) : QWidget(parent)
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setMouseTracking(true);              // cursor hints over boxes and handles
     setFocusPolicy(Qt::ClickFocus);      // Esc cancels a drag
+
+    m_open = new QPushButton(QStringLiteral("Choose a video"), this);
+    m_open->setObjectName(QStringLiteral("reviewOpenMedia"));
+    m_open->setProperty("role", "primary");
+    aquatrack::ui::setLabelIcon(m_open, aquatrack::ui::Glyph::Video, 16, Qt::white, Qt::white);
+    m_open->setCursor(Qt::PointingHandCursor);
+    connect(m_open, &QPushButton::clicked, this, &SequenceView::openRequested);
+}
+
+void SequenceView::setNothingOpen(bool nothing)
+{
+    m_open->setVisible(nothing);
+    update();
+}
+
+void SequenceView::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    m_open->adjustSize();
+    m_open->move((width() - m_open->width()) / 2, height() / 2 + 6);
 }
 
 // ------------------------------------------------------- Working on the picture
@@ -326,15 +349,16 @@ void SequenceView::paintEvent(QPaintEvent* event)
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
 
     // Letterbox background.
-    painter.fillRect(rect(), QColor(0x02, 0x03, 0x05));
+    painter.fillRect(rect(), aquatrack::ui::palette::Backdrop);
 
     if (m_image.isNull()) {
         painter.setPen(palette::TextDim);
         QFont font = painter.font();
-        font.setPointSizeF(10.0);
+        font.setPixelSize(13);
         painter.setFont(font);
-        painter.drawText(rect(), Qt::AlignCenter,
-                         QStringLiteral("Open a sequence or video to begin review"));
+        if (!m_open->isHidden())
+            painter.drawText(QRect(0, 0, width(), height() / 2 - 8), Qt::AlignHCenter | Qt::AlignBottom,
+                             QStringLiteral("Choose a video or sequence to review"));
         return;
     }
 
@@ -445,7 +469,7 @@ void SequenceView::paintEvent(QPaintEvent* event)
     // fish instead of hopping between neighbours as their scores trade
     // places; then the most confident detections.
     QFont tagFont = painter.font();
-    tagFont.setPointSizeF(7.2);
+    tagFont.setPixelSize(11);
     tagFont.setWeight(QFont::DemiBold);
     painter.setFont(tagFont);
     const QFontMetricsF tagMetrics(tagFont);
@@ -488,7 +512,7 @@ void SequenceView::paintEvent(QPaintEvent* event)
         tagged.insert(tag.trackId);
         painter.setPen(Qt::NoPen);
         painter.setBrush(tag.colour);
-        painter.drawRoundedRect(*spot, 3, 3);
+        painter.drawRoundedRect(*spot, 4, 4);
         // Dark text on light tags, white on dark ones.
         painter.setPen(tag.colour.lightnessF() > 0.55 ? QColor(8, 10, 14) : QColor(Qt::white));
         painter.drawText(*spot, Qt::AlignCenter, text);
@@ -509,7 +533,7 @@ void SequenceView::paintEvent(QPaintEvent* event)
     // A frame marked complete says so, top left: it is training data now.
     if (m_frameComplete) {
         QFont chipFont = painter.font();
-        chipFont.setPointSizeF(8.0);
+        chipFont.setPixelSize(11);
         chipFont.setWeight(QFont::DemiBold);
         painter.setFont(chipFont);
         const QString text = QStringLiteral("✓  Frame complete");
@@ -534,7 +558,7 @@ void SequenceView::paintEvent(QPaintEvent* event)
     // the transport bar, so nothing else covers the picture.
     if (!legend.isEmpty()) {
         QFont chipFont = painter.font();
-        chipFont.setPointSizeF(8.0);
+        chipFont.setPixelSize(11);
         chipFont.setWeight(QFont::Medium);
         painter.setFont(chipFont);
         const QFontMetricsF chipMetrics(chipFont);
@@ -550,7 +574,7 @@ void SequenceView::paintEvent(QPaintEvent* event)
             if (chip.left() < target.left() + 10)
                 break;
             painter.setPen(QPen(QColor(255, 255, 255, 26), 1.0));
-            painter.setBrush(QColor(8, 10, 15, 190));
+            painter.setBrush(palette::Plate);
             painter.drawRoundedRect(chip, height / 2, height / 2);
             qreal x = chip.left() + 10;
             if (dots) {
@@ -559,10 +583,9 @@ void SequenceView::paintEvent(QPaintEvent* event)
                 painter.drawEllipse(QRectF(x, chip.center().y() - 3.5, 7, 7));
                 x += 12;
             }
-            painter.setPen(palette::TextSecondary);
+            painter.setPen(palette::OnPlate);
             const QRectF nameRect(x, chip.top(), chipMetrics.horizontalAdvance(it->name) + 1, height);
             painter.drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter, it->name);
-            painter.setPen(palette::TextPrimary);
             painter.drawText(QRectF(nameRect.right() + 6, chip.top(),
                                     chipMetrics.horizontalAdvance(count) + 1, height),
                              Qt::AlignLeft | Qt::AlignVCenter, count);

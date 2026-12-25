@@ -107,8 +107,10 @@ struct DurationBucket {
     std::span<const domain::Observation> observations, domain::TimestampMs maxGapMs = 2000);
 
 // Derived, human-readable moments: activity peaks, crowding, likely identity
-// switches, and low-confidence stretches.
+// switches, and low-confidence stretches. Pass the result of
+// idSwitchCandidates(observations) if it is already at hand.
 [[nodiscard]] std::vector<SurveyEvent> notableEvents(
-    std::span<const domain::Observation> observations, domain::TimestampMs binWidthMs);
+    std::span<const domain::Observation> observations, domain::TimestampMs binWidthMs,
+    const std::vector<IdSwitchCandidate>* idSwitches = nullptr);
 
 }  // namespace aquatrack::analytics

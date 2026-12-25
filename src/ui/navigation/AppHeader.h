@@ -4,7 +4,6 @@
 #include <QPoint>
 
 class QHBoxLayout;
-class QLabel;
 class QMenuBar;
 class QPushButton;
 
@@ -37,12 +36,14 @@ public:
 signals:
     void settingsRequested();
     void helpRequested();
+    void searchRequested();
     void warningsRequested();
     // The project title was clicked: show the project's home (the dashboard).
     void projectRequested();
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -57,9 +58,7 @@ private:
     QPushButton* m_maximize = nullptr;
     QPushButton* m_settings = nullptr;
     QPushButton* m_projectChip = nullptr;
-    QLabel* m_projectLabel = nullptr;
-    QLabel* m_projectCaption = nullptr;
-    QLabel* m_avatar = nullptr;
+    QString m_projectName;
     QHBoxLayout* m_menuSlot = nullptr;
     aquatrack::ui::Badge* m_notifications = nullptr;
     // A press on empty chrome arms a drag; it becomes a system move once the

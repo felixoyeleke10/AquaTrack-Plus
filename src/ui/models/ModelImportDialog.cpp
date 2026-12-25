@@ -41,7 +41,7 @@ ModelImportDialog::ModelImportDialog(QVector<ModelCandidate> candidates, const Q
     resize(940, 520);
 
     auto* page = new QVBoxLayout(this);
-    page->setContentsMargins(18, 16, 18, 16);
+    page->setContentsMargins(16, 16, 16, 16);
     page->setSpacing(12);
     page->addWidget(typedLabel(QStringLiteral("Import trained models"), "title", this));
     auto* intro = typedLabel(

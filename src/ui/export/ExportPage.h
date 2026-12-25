@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/ScientificTypes.h"
+#include "ui/export/SurveyReport.h"
 
 #include <QWidget>
 
@@ -30,17 +31,22 @@ public:
     // annotations/ (MOTChallenge gt.txt). Empty when no project is open.
     void setDefaultFolders(const QString& exports, const QString& annotations);
 
+    // Everything the PDF report says beyond the observations themselves.
+    void setReportDetails(aquatrack::ui::ReportData details);
+
     // The observations an export would write with the current options.
     [[nodiscard]] std::vector<aquatrack::domain::Observation> exportable() const;
 
     // Asks where to save, then writes the export (also the command bar's).
-    enum class Format { Csv, MotChallenge };
+    enum class Format { Csv, MotChallenge, Report };
     void exportAs(Format format);
 
 signals:
     // The reviewer changed the option; the window persists it to settings.
     void includeUnverifiedChanged(bool include);
     void reviewRequested();
+    // A file was written: what it was, how many observations, and where.
+    void exported(QString what, qint64 rows, QString path);
 
 private:
     void refresh();
@@ -58,6 +64,9 @@ private:
     QCheckBox* m_includeUnverified = nullptr;
     QPushButton* m_csv = nullptr;
     QPushButton* m_mot = nullptr;
+    QPushButton* m_report = nullptr;
+    QLabel* m_method = nullptr;
+    aquatrack::ui::ReportData m_details;
     QLabel* m_result = nullptr;
     QPushButton* m_reveal = nullptr;
     QString m_lastExport;

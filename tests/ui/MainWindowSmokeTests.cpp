@@ -1,8 +1,11 @@
 #include "TestSupport.h"
+#include "ui/AppStyle.h"
 #include "ui/MainWindow.h"
 #include "ui/datasets/DatasetsPage.h"
+#include "ui/navigation/CommandBar.h"
 #include "ui/navigation/NavigationDock.h"
 
+#include <QStyleFactory>
 #include <QApplication>
 #include <QDialog>
 #include <QDir>
@@ -11,10 +14,14 @@
 #include <QLayout>
 #include <QPushButton>
 #include <QScreen>
+#include <QEnterEvent>
+#include <QLabel>
 #include <QStackedWidget>
+#include <QToolButton>
 
 int main(int argc, char *argv[]) {
   QApplication app(argc, argv);
+  app.setStyle(new aquatrack::ui::AppStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
   MainWindow window;
   requireTest(window.windowTitle() == QStringLiteral("AquaTrack+"),
               "window title");
@@ -115,5 +122,50 @@ int main(int argc, char *argv[]) {
   requireTest(available.contains(window.geometry()),
               "maximized frameless window stays inside the available screen area");
   window.showNormal();
+
+  const auto pump = [&app] {
+    QElapsedTimer wait;
+    wait.start();
+    while (wait.elapsed() < 150)
+      app.processEvents(QEventLoop::AllEvents, 25);
+  };
+  // First run: the dashboard itself offers the first step.
+  emit dock->pageRequested(0);
+  window.resize(1600, 960);
+  pump();
+  for (const char *name : {"firstNewProject", "firstOpenProject"}) {
+    auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name));
+    requireTest(button != nullptr && button->isVisible(), "first run offers a project button");
+  }
+  // Review: icon buttons that say their name on hover, with nothing running
+  // off a small window.
+  emit dock->pageRequested(2);
+  pump();
+  auto *open = window.findChild<QPushButton *>(QStringLiteral("reviewOpenMedia"));
+  requireTest(open != nullptr && open->isVisible(), "an empty review page offers to open a video");
+  auto *bar = window.findChild<CommandBar *>();
+  for (auto *button : bar->findChildren<QToolButton *>())
+    requireTest(button->toolButtonStyle() == Qt::ToolButtonIconOnly && !button->icon().isNull() &&
+                    !button->accessibleName().isEmpty(),
+                "commands are named icons");
+  auto *tool = bar->findChild<QToolButton *>();
+  QEnterEvent enter(QPointF(5, 5), QPointF(5, 5), tool->mapToGlobal(QPointF(5, 5)));
+  QApplication::sendEvent(tool, &enter);
+  pump();
+  bool named = false;
+  for (auto *label : app.allWidgets())
+    if (auto *hint = qobject_cast<QLabel *>(label); hint && hint->isVisible() && hint->text() == tool->accessibleName())
+      named = true;
+  requireTest(named, "hovering a command shows its name");
+  auto *log = window.findChild<QStackedWidget *>(QStringLiteral("reviewLowerPages"));
+  requireTest(log != nullptr && log->isVisible(), "a tall window shows the log");
+  window.resize(1280, 760);
+  pump();
+  for (auto *button : bar->findChildren<QToolButton *>())
+    requireTest(button->geometry().right() <= bar->width(), "no command runs off the bar");
+  requireTest(!log->isVisible(), "a short window gives the log's room to the picture");
+  window.resize(1600, 960);
+  pump();
+  requireTest(log->isVisible(), "it comes back with the room");
   return 0;
 }

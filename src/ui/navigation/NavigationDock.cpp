@@ -46,9 +46,9 @@ const QVector<QVector<Destination>> kStages{
     {{Glyph::Export, "Export", "Export", 7}},
 };
 
-constexpr int kIconSize = 18;
-constexpr int kBarHeight = 40;
-constexpr int kSlotWidth = 60;
+constexpr int kIconSize = 20;
+constexpr int kBarHeight = 46;
+constexpr int kSlotWidth = 64;
 
 // One page slot: an icon, lit when current. Painted so the slot can fill the
 // bar's full height and carry the marker on its top edge. No Q_OBJECT: it is
@@ -131,11 +131,11 @@ NavigationDock::NavigationDock(QWidget* parent) : QWidget(parent)
     pages->setProperty("role", "bare");
     auto* pageRow = new QHBoxLayout(pages);
     pageRow->setContentsMargins(0, 0, 0, 0);
-    pageRow->setSpacing(2);
+    pageRow->setSpacing(4);
     for (int stage = 0; stage < kStages.size(); ++stage) {
         // Stages are set apart by space, not rules.
         if (stage > 0)
-            pageRow->addSpacing(14);
+            pageRow->addSpacing(16);
         for (const auto& destination : kStages.at(stage)) {
             const QString label = QString::fromLatin1(destination.label);
             auto* button = new PageButton(destination.glyph, label, pages);
@@ -152,14 +152,14 @@ NavigationDock::NavigationDock(QWidget* parent) : QWidget(parent)
     auto* right = new QWidget(this);
     right->setProperty("role", "bare");
     auto* rightRow = new QHBoxLayout(right);
-    rightRow->setContentsMargins(0, 0, 18, 0);
-    rightRow->setSpacing(10);
+    rightRow->setContentsMargins(0, 0, 16, 0);
+    rightRow->setSpacing(8);
     rightRow->addStretch(1);
     m_activity = new QWidget(right);
     m_activity->setProperty("role", "bare");
     auto* activityRow = new QHBoxLayout(m_activity);
     activityRow->setContentsMargins(0, 0, 0, 0);
-    activityRow->setSpacing(10);
+    activityRow->setSpacing(8);
     m_activityText = new QLabel(m_activity);
     m_activityText->setProperty("type", "dim");
     activityRow->addWidget(m_activityText);
@@ -213,8 +213,8 @@ void NavigationDock::paintEvent(QPaintEvent*)
     const QRectF mark(area.left(), (height() - 18) / 2.0, 18, 18);
     painter.setPen(Qt::NoPen);
     painter.setBrush(palette::AccentSunken);
-    painter.drawRoundedRect(mark, 5, 5);
-    aquatrack::ui::paintGlyph(painter, Glyph::Drop, mark.adjusted(3, 3, -3, -3), Qt::white);
+    painter.drawRoundedRect(mark, 4, 4);
+    aquatrack::ui::paintGlyph(painter, Glyph::Drop, mark.adjusted(3, 3, -3, -3), palette::OnAccent);
 
     QFont name = font();
     name.setPixelSize(12);

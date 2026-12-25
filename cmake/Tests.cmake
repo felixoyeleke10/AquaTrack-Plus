@@ -121,6 +121,11 @@ target_include_directories(aquatrack-ui-wiring-tests PRIVATE ${PROJECT_SOURCE_DI
 target_link_libraries(aquatrack-ui-wiring-tests PRIVATE aquatrack-ui)
 add_test(NAME AquaTrackUiWiring COMMAND aquatrack-ui-wiring-tests)
 
+add_executable(aquatrack-workspace-tools-tests tests/ui/WorkspaceToolsTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-workspace-tools-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-workspace-tools-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackWorkspaceTools COMMAND aquatrack-workspace-tools-tests)
+
 add_executable(aquatrack-project-flow-tests tests/ui/ProjectFlowTests.cpp tests/unit/native/TestSupport.h)
 target_include_directories(aquatrack-project-flow-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
 target_link_libraries(aquatrack-project-flow-tests PRIVATE aquatrack-ui)
@@ -151,6 +156,8 @@ add_executable(aquatrack-review-video-tests tests/ui/ReviewVideoTests.cpp tests/
 target_include_directories(aquatrack-review-video-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
 target_link_libraries(aquatrack-review-video-tests PRIVATE aquatrack-ui)
 add_test(NAME AquaTrackReviewVideo COMMAND aquatrack-review-video-tests)
+# It times 1080p playback, so nothing else may compete for the processor.
+set_tests_properties(AquaTrackReviewVideo PROPERTIES RUN_SERIAL TRUE)
 
 add_executable(aquatrack-project-switch-tests tests/ui/ProjectSwitchTests.cpp tests/unit/native/TestSupport.h)
 target_include_directories(aquatrack-project-switch-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)

@@ -1,6 +1,7 @@
 #include "domain/AnnotationSession.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iterator>
 #include <set>
@@ -54,6 +55,13 @@ template <typename Wanted> bool AnnotationSession::remove(Wanted wanted) {
   record(std::move(edit));
   return true;
 }
+void AnnotationSession::verify(Observation &value) const {
+  value.humanVerified = true;
+  value.verifiedBy = m_reviewer;
+  value.verifiedAtMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+}
 Observation *AnnotationSession::find(const ObservationId &id) {
   const auto found =
       std::find_if(m_observations.begin(), m_observations.end(),
@@ -69,22 +77,22 @@ bool AnnotationSession::relabel(const ObservationId &id, std::string className,
                 [&](auto &value) {
                   value.className = className;
                   value.confidence = confidence;
-                  value.humanVerified = true;
+                  verify(value);
                 });
 }
 bool AnnotationSession::updateBox(const ObservationId &id, BoundingBox box) {
   if (box.area() <= 0)
     return false;
   return modify([id](const auto &value) { return value.id == id; },
-                [&box](auto &value) {
+                [this, &box](auto &value) {
                   value.box = box;
-                  value.humanVerified = true;
+                  verify(value);
                 });
 }
 bool AnnotationSession::add(Observation observation) {
   if (observation.id.empty() || observation.box.area() <= 0 || find(observation.id))
     return false;
-  observation.humanVerified = true;  // a person drew it
+  verify(observation);  // a person drew it
   m_observations.push_back(std::move(observation));
   Edit edit;
   edit.addedCount = 1;
@@ -105,9 +113,9 @@ bool AnnotationSession::mergeTracks(const VideoId &videoId, LocalTrackId source,
         return value.videoId == videoId && value.localTrackId == source &&
                value.frameIndex >= fromFrame;
       },
-      [target](auto &value) {
+      [this, target](auto &value) {
         value.localTrackId = target;
-        value.humanVerified = true;
+        verify(value);
       });
 }
 bool AnnotationSession::verifyTrack(const VideoId &videoId, LocalTrackId track) {
@@ -121,14 +129,14 @@ bool AnnotationSession::verifyTracks(const VideoId &videoId,
         return !value.humanVerified && value.videoId == videoId &&
                wanted.count(value.localTrackId) > 0;
       },
-      [](auto &value) { value.humanVerified = true; });
+      [this](auto &value) { verify(value); });
 }
 bool AnnotationSession::verifyFrame(const VideoId &videoId, std::int64_t frame) {
   return modify(
       [&](const auto &value) {
         return value.videoId == videoId && value.frameIndex == frame && !value.humanVerified;
       },
-      [](auto &value) { value.humanVerified = true; });
+      [this](auto &value) { verify(value); });
 }
 bool AnnotationSession::eraseTrack(const VideoId &videoId, LocalTrackId track) {
   return eraseTracks(videoId, {track});

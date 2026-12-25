@@ -1,6 +1,8 @@
 #pragma once
 
+#include "application/ProjectHistory.h"
 #include "ui/common/Glyphs.h"
+#include "ui/common/Notices.h"
 
 #include <QHash>
 #include <QList>
@@ -113,6 +115,10 @@ private:
   void includeInProject(const QString &directory);
   void refreshAnalytics();
   void refreshExport();
+  // Brings Analytics or Export up to date if it is on screen; hidden, it is
+  // left until it is shown. Recomputing it takes long enough to be felt on
+  // every edit of a long sequence.
+  void refreshVisibleResults();
   void refreshDashboard();
   // Saves where review of the open project stopped, for the dashboard's
   // "continue" card. Does nothing for media outside the project.
@@ -120,6 +126,12 @@ private:
   void refreshWarnings();
   void showWarnings();
   void showHelp();
+  // Ctrl+K: every command that works now, the project's media, and the
+  // tracks of the media open in Review.
+  void showPalette();
+  void showHistory();
+  // The line on Analytics about what the counts were made with.
+  [[nodiscard]] QString methodText() const;
   // Adds media to the project, copying it into the project's media folder
   // or linking it in place according to the reviewer's choice.
   void addProjectMedia(const QStringList &paths);
@@ -144,6 +156,9 @@ private:
   void refreshCommandState();
   void showShortcuts();
 
+  aquatrack::application::ProjectHistory m_history;
+  aquatrack::ui::ActivityCentre *m_activity = nullptr;
+  int m_unreadErrors = 0;  // since the activity centre was last opened
   QHash<QString, QAction *> m_commands;
   QHash<int, QList<QAction *>> m_pageCommands;  // nullptr = separator
   CommandBar *m_commandBar = nullptr;
@@ -160,6 +175,8 @@ private:
   VideosPage *m_videos = nullptr;
   ReviewPage *m_review = nullptr;
   AnalyticsPage *m_analytics = nullptr;
+  bool m_analyticsStale = false;
+  bool m_exportStale = false;
   DatasetsPage *m_datasets = nullptr;
   ModelsPage *m_models = nullptr;
   SettingsWindow *m_settingsWindow = nullptr;  // settings, in a window of their own

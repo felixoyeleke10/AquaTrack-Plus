@@ -54,6 +54,12 @@ void SectionHeader::setDivider(bool divider)
     update();
 }
 
+void SectionHeader::setChevronAtEnd()
+{
+    m_chevronAtEnd = true;
+    update();
+}
+
 void SectionHeader::toggle()
 {
     m_expanded = !m_expanded;
@@ -74,12 +80,15 @@ void SectionHeader::paintEvent(QPaintEvent*)
     if (m_hovered || hasFocus()) {
         painter.setPen(Qt::NoPen);
         painter.setBrush(palette::SurfaceRaised);
-        painter.drawRoundedRect(QRectF(rect()).adjusted(0, m_divider ? 2 : 0, 0, 0), 6, 6);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0, m_divider ? 2 : 0, 0, 0), 8, 8);
     }
     if (m_divider)
         painter.fillRect(QRectF(0, 0, width(), 1), palette::LineSoft);
     // The chevron: pointing down when open, right when folded.
-    const QPointF centre(m_chevronOnly ? width() / 2.0 : kChevronBox / 2.0 + 2, height() / 2.0);
+    const QPointF centre(m_chevronOnly    ? width() / 2.0
+                         : m_chevronAtEnd ? width() - kChevronBox / 2.0 - 8
+                                          : kChevronBox / 2.0 + 2,
+                         m_title ? m_title->geometry().center().y() + 1.0 : height() / 2.0);
     QPen pen(m_hovered ? palette::TextPrimary : palette::TextSecondary, 1.6, Qt::SolidLine,
              Qt::RoundCap, Qt::RoundJoin);
     painter.setPen(pen);

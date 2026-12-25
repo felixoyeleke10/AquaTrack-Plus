@@ -72,8 +72,13 @@ public:
     // The box selected in the In frame list (empty if none).
     [[nodiscard]] QString selectedBoxId() const { return selectedObservationId(); }
     [[nodiscard]] int queueSize() const;
+    // Boxes nobody has confirmed, in tracks already looked at or not.
+    [[nodiscard]] int uncheckedBoxes() const { return m_unchecked; }
+    void showFramePage();
 
 signals:
+    // Go to the next frame that has a box nobody has checked.
+    void nextUncheckedRequested();
     // The reviewer picked a fish (In frame list or review queue): show its evidence.
     void trackSelected(qint64 track);
     // Go to the frame where this track is best seen.
@@ -108,6 +113,7 @@ private:
     QWidget* buildConfidencePage();
     QWidget* buildEvidenceCard();
     void rebuildQueue();
+    void showQueueEmptyState();
     void showSwitch(int index);
     [[nodiscard]] QString selectedObservationId() const;
     [[nodiscard]] qint64 selectedTrack() const;
@@ -147,6 +153,13 @@ private:
     qint64 m_evidenceTrack = 0;
 
     // ---- In this frame
+    QWidget* m_frameHead = nullptr;
+    QLabel* m_frameSummary = nullptr;
+    QWidget* m_queueHead = nullptr;
+    QWidget* m_queueEmptyPage = nullptr;
+    QPushButton* m_nextUnchecked = nullptr;
+    int m_unchecked = 0;  // boxes nobody has confirmed
+    QLabel* m_queueSummary = nullptr;
     QListWidget* m_observations = nullptr;
     QLabel* m_observationsEmpty = nullptr;
     QLabel* m_editHint = nullptr;

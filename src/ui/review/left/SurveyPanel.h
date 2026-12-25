@@ -15,6 +15,7 @@ class ToggleSwitch;
 
 // Left rail: what is loaded, what it adds up to, and what is drawn on it.
 namespace aquatrack::ui {
+class RatioBar;
 class SectionHeader;
 }
 
@@ -93,13 +94,16 @@ private:
     QVector<QPair<int, int>> m_rowsByFrame;
     int m_highlightedRow = -1;
     QLabel* m_annotationCount = nullptr;
-    QLabel* m_verifiedCount = nullptr;
+    QLabel* m_checked = nullptr;  // "99% checked"
+    QLabel* m_left = nullptr;     // "53 left"
+    aquatrack::ui::RatioBar* m_progress = nullptr;
     QLabel* m_completeCount = nullptr;
     QLabel* m_trackCount = nullptr;
     QLabel* m_peakCount = nullptr;
     QLabel* m_speciesCount = nullptr;
     QLabel* m_eventCount = nullptr;
 
+    QWidget* m_speciesFilter = nullptr;
     QComboBox* m_species = nullptr;
     QSlider* m_confidence = nullptr;
     QLabel* m_confidenceValue = nullptr;

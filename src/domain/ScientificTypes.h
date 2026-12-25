@@ -48,6 +48,10 @@ struct Observation {
     std::string className;
     float confidence = 0.0F;
     bool humanVerified = false;
+    // Who confirmed it and when (ms since the epoch); empty / 0 for boxes
+    // verified before this was recorded, or by importing ground truth.
+    std::string verifiedBy;
+    TimestampMs verifiedAtMs = 0;
 };
 
 struct EnvironmentSample {

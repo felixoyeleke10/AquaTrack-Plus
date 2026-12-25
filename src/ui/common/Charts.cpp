@@ -23,7 +23,7 @@ void drawEmpty(QPainter& painter, const QRect& area, const QString& text)
 {
     painter.setPen(palette::TextDim);
     QFont font = painter.font();
-    font.setPointSizeF(9.0);
+    font.setPixelSize(12);
     painter.setFont(font);
     painter.drawText(area, Qt::AlignCenter, text);
 }
@@ -31,7 +31,7 @@ void drawEmpty(QPainter& painter, const QRect& area, const QString& text)
 QFont smallFont(const QPainter& painter, bool bold = false)
 {
     QFont font = painter.font();
-    font.setPointSizeF(7.5);
+    font.setPixelSize(11);
     font.setBold(bold);
     return font;
 }
@@ -213,7 +213,7 @@ void LineChart::paintEvent(QPaintEvent* event)
         painter.setBrush(palette::Accent);
         painter.setPen(Qt::NoPen);
         painter.drawRoundedRect(badge, 4, 4);
-        painter.setPen(Qt::white);
+        painter.setPen(palette::OnAccent);
         painter.drawText(badge, Qt::AlignCenter, m_valueBadge);
         painter.setFont(smallFont(painter));
     }
@@ -402,6 +402,14 @@ BarList::BarList(QWidget* parent) : QWidget(parent)
 void BarList::setRows(QVector<BarRow> rows)
 {
     m_rows = std::move(rows);
+    // Room for every row: squeezed, the names run into each other.
+    setMinimumHeight(std::max(74, int(m_rows.size()) * 22));
+    update();
+}
+
+void BarList::setMaximum(double maximum)
+{
+    m_maximum = maximum;
     update();
 }
 
@@ -422,7 +430,7 @@ void BarList::paintEvent(QPaintEvent* event)
         return;
     }
 
-    double maximum = 0.0;
+    double maximum = m_maximum;
     for (const auto& row : m_rows)
         maximum = std::max(maximum, row.value);
     if (maximum <= 0.0)
@@ -446,7 +454,7 @@ void BarList::paintEvent(QPaintEvent* event)
         painter.setBrush(fill);
         painter.setPen(Qt::NoPen);
         painter.drawRoundedRect(badge, 4, 4);
-        painter.setPen(row.color);
+        painter.setPen(row.color == palette::Accent ? palette::AccentHover : row.color);
         painter.drawText(badge, Qt::AlignCenter, row.badge);
 
         const double barLeft = badgeWidth + 8;

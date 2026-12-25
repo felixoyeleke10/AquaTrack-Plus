@@ -10,16 +10,26 @@
 
 #include "application/controllers/ProjectController.h"
 #include "data/media/MediaTools.h"
+#include "ui/AppStyle.h"
+#include "application/controllers/SettingsController.h"
 #include "ui/MainWindow.h"
+#include "ui/common/InspectorTabs.h"
 #include "ui/review/ReviewPage.h"
 #include "ui/videos/VideosPage.h"
 
+#include <QStyleFactory>
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QDialog>
+#include <QMenu>
+#include <QMenuBar>
 #include <QLabel>
+#include <QAction>
+#include <QLineEdit>
 #include <QListWidget>
+#include <QTableWidget>
 #include <QProcess>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -70,6 +80,17 @@ int captureDemo()
     const QString project = qEnvironmentVariable("AQUATRACK_DEMO_PROJECT");
     const QString mediaPath = qEnvironmentVariable("AQUATRACK_DEMO_MEDIA");
     const int frame = qEnvironmentVariableIntValue("AQUATRACK_DEMO_FRAME");
+    // AQUATRACK_DEMO_THEME: capture in "light" or "dark" (test settings only).
+    {
+        const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+        QDir().mkpath(folder);
+        aquatrack::application::SettingsController settings(folder + QStringLiteral("/settings.json"));
+        QString error;
+        (void)settings.load(&error);
+        auto value = settings.settings();
+        value.appearance.theme = qEnvironmentVariable("AQUATRACK_DEMO_THEME", "dark").toStdString();
+        requireTest(settings.save(value, &error), "theme for the screenshots");
+    }
     MainWindow window;
     window.resize(1680, 1000);
     window.show();
@@ -95,6 +116,63 @@ int captureDemo()
         review->goToFrame(frame);
     settle(2500);  // frame, filmstrip thumbnails
     screenshot(window, QStringLiteral("review.png"));
+    // Every tab of the right panel, with a fish picked.
+    if (auto* tabs = window.findChild<aquatrack::ui::InspectorTabs*>()) {
+        for (int page = 1; page < tabs->pageCount(); ++page) {
+            tabs->setCurrentPage(page);
+            settle(100);
+            screenshot(window, QStringLiteral("review-tab-%1.png").arg(page));
+        }
+        tabs->setCurrentPage(0);
+        review->goToNextUnchecked();
+        settle(700);
+        review->selectAllInFrame();
+        if (const auto tracks = review->trackList(); !tracks.isEmpty())
+            review->openTrack(tracks.last().id);
+        settle(900);
+        screenshot(window, QStringLiteral("review-picked.png"));
+    }
+    // Edits the project it is given: only ever point this at a copy.
+    if (!qEnvironmentVariable("AQUATRACK_DEMO_TOOLS").isEmpty()) {
+        const QDir folder(qEnvironmentVariable("AQUATRACK_SCREENSHOT_DIR"));
+        const auto action = [&window](const char* id) {
+            return window.findChild<QAction*>(QStringLiteral("command.") + QLatin1String(id));
+        };
+        for (int round = 0; round < 3; ++round) {
+            review->goToFrame(frame + 40 + round * 40);
+            settle(900);
+            QElapsedTimer clock;
+            clock.start();
+            review->toggleFrameComplete();
+            std::cout << "frame complete: " << clock.elapsed() << " ms\n";
+            settle(2500);  // the autosave
+        }
+        review->selectAllInFrame();
+        review->rejectSelection();
+        settle(300);
+        screenshot(window, QStringLiteral("tool-undo-notice.png"));
+        review->undoEdit();
+        settle(2500);
+        action("search")->trigger();
+        auto* palette = window.findChild<QDialog*>(QStringLiteral("commandPalette"));
+        requireTest(palette, "Ctrl+K opens");
+        palette->findChild<QLineEdit*>(QStringLiteral("paletteField"))->setText(QStringLiteral("track"));
+        screenshot(*palette, QStringLiteral("tool-search.png"));
+        palette->close();
+        action("activity")->trigger();
+        screenshot(*window.findChild<QWidget*>(QStringLiteral("activityCentre")), QStringLiteral("tool-activity.png"));
+        window.findChild<QWidget*>(QStringLiteral("activityCentre"))->hide();
+        action("history")->trigger();
+        auto* history = window.findChild<QDialog*>(QStringLiteral("historyDialog"));
+        requireTest(history, "history opens");
+        screenshot(*history, QStringLiteral("tool-history.png"));
+        history->close();
+        pages->setCurrentIndex(1);
+        videos->findChild<QPushButton*>(QStringLiteral("mediaListView"))->click();
+        videos->findChild<QTableWidget*>(QStringLiteral("mediaTable"))->selectAll();
+        screenshot(window, QStringLiteral("tool-bulk.png"));
+        return 0;
+    }
     if (!qEnvironmentVariable("AQUATRACK_DEMO_ALL_PAGES").isEmpty()) {
         static const char* names[] = {"dashboard", "videos", "review", "analytics",
                                       "datasets",  "models", "settings", "export"};
@@ -111,6 +189,29 @@ int captureDemo()
             settle(1200);
             screenshot(window, QStringLiteral("page-%1-%2.png").arg(index).arg(QLatin1String(names[index])));
         }
+        // The menus and the Settings window are windows of their own.
+        const QDir folder(qEnvironmentVariable("AQUATRACK_SCREENSHOT_DIR"));
+        for (auto* menu : window.findChild<QMenuBar*>()->findChildren<QMenu*>(Qt::FindDirectChildrenOnly)) {
+            menu->popup(QPoint(20, 60));
+            settle(150);
+            menu->grab().save(folder.filePath(QStringLiteral("menu-%1.png").arg(menu->title().toLower())));
+            menu->close();
+        }
+        window.findChild<QPushButton*>(QStringLiteral("settingsButton"))->click();
+        settle(300);
+        auto* settings = window.findChild<QDialog*>(QStringLiteral("settingsWindow"));
+        auto* categories = settings->findChild<QListWidget*>(QStringLiteral("settingsCategories"));
+        for (int row = 0; row < categories->count(); ++row) {
+            categories->setCurrentRow(row);
+            settle(100);
+            settings->grab().save(folder.filePath(QStringLiteral("settings-%1.png").arg(row)));
+        }
+        settings->close();
+        // A small laptop window.
+        window.openSequence(mediaPath);
+        window.resize(1280, 760);
+        settle(2500);
+        screenshot(window, QStringLiteral("review-small.png"));
     }
     return 0;
 }
@@ -120,6 +221,7 @@ int captureDemo()
 int main(int argc, char* argv[])
 {
     QApplication application(argc, argv);
+    application.setStyle(new aquatrack::ui::AppStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
     QStandardPaths::setTestModeEnabled(true);  // keep the user's settings out of it
 
     if (!qEnvironmentVariable("AQUATRACK_DEMO_PROJECT").isEmpty())
@@ -198,6 +300,7 @@ int main(int argc, char* argv[])
         longestStall = std::max(longestStall, heartbeat.restart());
     });
     probe.start();
+    settle(900);  // the window's first full draw is not part of playback
     review->goToFrame(1);
     settle(300);
     heartbeat.restart();

@@ -110,20 +110,6 @@ private:
     bool m_play = true;
 };
 
-// A thin rounded bar filled to a ratio.
-class RatioBar final : public QWidget {
-public:
-    explicit RatioBar(QWidget* parent = nullptr, int height = 6);
-    void setRatio(double ratio, const QColor& fill);
-
-protected:
-    void paintEvent(QPaintEvent* event) override;
-
-private:
-    double m_ratio = 0.0;
-    QColor m_fill;
-};
-
 // A rounded bar split into coloured parts by weight (e.g. footage time per
 // review state), with a hairline gap between parts.
 class SegmentBar final : public QWidget {

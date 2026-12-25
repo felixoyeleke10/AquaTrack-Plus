@@ -50,6 +50,11 @@ struct AppearanceSettings {
   std::string theme = "dark";
   double interfaceScale = 1.0;
 };
+// Who is working: put on verified boxes, the project history and reports.
+struct ReviewerSettings {
+  std::string name;          // empty: the Windows account name
+  std::string organisation;  // heads the PDF report; may be empty
+};
 // Window layout the user chose by dragging, restored next session.
 struct LayoutSettings {
   // The Review page's panels under the picture, in pixels; 0 = collapsed.
@@ -69,6 +74,7 @@ struct AquaTrackSettings {
   ExportSettings exportSettings;
   AnalysisSettings analysis;
   AppearanceSettings appearance;
+  ReviewerSettings reviewer;
   LayoutSettings layout;
 };
 [[nodiscard]] bool isValid(const AquaTrackSettings &,

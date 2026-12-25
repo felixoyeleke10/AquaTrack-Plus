@@ -12,6 +12,8 @@ class AnnotationController final : public QObject {
 public:
   explicit AnnotationController(domain::IObservationRepository &repository,
                                 QObject *parent = nullptr);
+  // The name recorded on boxes verified from here on.
+  void setReviewer(const std::string &name);
   void open(const domain::VideoId &videoId);
   void begin(const domain::VideoId &videoId,
              std::vector<domain::Observation> observations);
@@ -43,6 +45,8 @@ public:
   [[nodiscard]] bool redo();
   [[nodiscard]] bool save(QString *error = nullptr);
   [[nodiscard]] bool isDirty() const { return m_dirty; }
+  // Something kept with the boxes (a frame's complete mark) needs saving.
+  void needsSaving() { changed(); }
   [[nodiscard]] bool canUndo() const {
     return m_session && m_session->canUndo();
   }
@@ -57,6 +61,7 @@ private:
   void changed();
   domain::IObservationRepository &m_repository;
   domain::VideoId m_videoId;
+  std::string m_reviewer;
   std::unique_ptr<domain::AnnotationSession> m_session;
   bool m_dirty = false;
 };

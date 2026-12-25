@@ -9,6 +9,8 @@
 #include <QVector>
 #include <QWidget>
 
+class QPushButton;
+
 // The review canvas: the frame, its boxes, recent track trails, and the
 // read-outs that belong on top of the video rather than beside it.
 class SequenceView final : public QWidget {
@@ -50,10 +52,14 @@ public:
     // multiple selection.
     void setSelectedTrack(int track);
     void setSelectedTracks(QSet<int> tracks);
+    // Nothing is open (rather than a frame still on its way).
+    void setNothingOpen(bool nothing);
     // The frame on screen was marked complete (every fish boxed and checked).
     void setFrameComplete(bool complete);
 
 signals:
+    // The empty view's button: choose something to review.
+    void openRequested();
     // Clicked on a fish's box (0: on open water); `toggle` with Shift or Ctrl
     // held (add it to the selection, or take it out).
     void fishClicked(int track, bool toggle);
@@ -67,6 +73,7 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -86,6 +93,7 @@ private:
     void updateCursor(const QPointF& view);
     [[nodiscard]] bool passes(const aquatrack::GroundTruth& annotation) const;
 
+    QPushButton* m_open = nullptr;  // shown while nothing is open
     Tool m_tool = Tool::Select;
     bool m_editable = false;
     int m_selectedTrack = 0;

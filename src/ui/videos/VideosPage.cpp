@@ -6,6 +6,7 @@
 #include "data/media/VideoSequenceManifest.h"
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
+#include "ui/common/TableKit.h"
 #include "ui/common/Widgets.h"
 
 #include <QComboBox>
@@ -14,6 +15,7 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -25,6 +27,7 @@
 #include <QScrollArea>
 #include <QSettings>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QTableWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -100,9 +103,28 @@ QColor kindColor(media::MediaKind kind)
     return palette::TextSecondary;
 }
 
+// Columns share the whole width instead of leaving a strip on the right.
+// No Q_OBJECT: used as a QListWidget everywhere.
+class MediaGrid final : public QListWidget {
+public:
+    using QListWidget::QListWidget;
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        const int room = viewport()->width() - 2;
+        const int columns = std::max(1, room / (kThumbnailWidth + 20));
+        const QSize cell(std::max(kThumbnailWidth + 20, room / columns), kThumbnailHeight + 58);
+        if (cell != gridSize())
+            setGridSize(cell);
+        QListWidget::resizeEvent(event);
+    }
+};
+
 QWidget* detailRow(const QString& caption, QLabel*& value, QWidget* parent)
 {
     auto* row = new QWidget(parent);
+    row->setProperty("role", "bare");
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
@@ -118,7 +140,7 @@ QWidget* detailRow(const QString& caption, QLabel*& value, QWidget* parent)
 QIcon placeholderIcon(media::MediaKind kind)
 {
     QPixmap tile(kThumbnailWidth, kThumbnailHeight);
-    tile.fill(QColor(0x10, 0x14, 0x1c));
+    tile.fill(palette::SurfaceRaised);
     QPainter painter(&tile);
     const Glyph glyph = kind == media::MediaKind::ImageSequence ? Glyph::Review
                         : kind == media::MediaKind::Missing     ? Glyph::Alert
@@ -150,8 +172,10 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     m_pool.setMaxThreadCount(3);
 
     auto* page = new QVBoxLayout(this);
-    page->setContentsMargins(24, 20, 24, 20);
+    page->setContentsMargins(24, 24, 24, 24);
     page->setSpacing(12);
+
+    page->addWidget(pageHeader(QStringLiteral("Videos"), m_summary, this));
 
     // ---- Filter --------------------------------------------------------
     auto* filters = new QHBoxLayout;
@@ -163,9 +187,13 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     m_search->setMaximumWidth(360);
     connect(m_search, &QLineEdit::textChanged, this, &VideosPage::applyFilter);
     filters->addWidget(m_search);
+    m_savedFilters = textButton(QStringLiteral("Saved filters"), this);
+    m_savedFilters->setObjectName(QStringLiteral("savedFilters"));
+    setLabelIcon(m_savedFilters, Glyph::Bookmark, 15, palette::TextSecondary, palette::TextPrimary);
+    m_savedFilters->setToolTip(QStringLiteral("Keep this search and type under a name, or use one you kept"));
+    connect(m_savedFilters, &QPushButton::clicked, this, &VideosPage::showSavedFilters);
+    filters->addWidget(m_savedFilters);
     filters->addStretch();
-    m_summary = typedLabel(QString(), "dim", this);
-    filters->addWidget(m_summary);
     m_typeFilter = new QComboBox(this);
     m_typeFilter->setObjectName(QStringLiteral("typeFilter"));
     m_typeFilter->addItem(QStringLiteral("All types"), -1);
@@ -175,18 +203,70 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     m_typeFilter->setToolTip(QStringLiteral("Filter the media library by type"));
     connect(m_typeFilter, &QComboBox::currentIndexChanged, this, &VideosPage::applyFilter);
     filters->addWidget(m_typeFilter);
-    m_listView = textButton(QStringLiteral("List"), this);
-    m_gridView = textButton(QStringLiteral("Grid"), this);
+    m_listView = iconButton(Glyph::ListView, QStringLiteral("List view"), this);
+    m_gridView = iconButton(Glyph::GridView, QStringLiteral("Grid view"), this);
     m_listView->setObjectName(QStringLiteral("mediaListView"));
     m_gridView->setObjectName(QStringLiteral("mediaGridView"));
-    for (auto* button : {m_listView, m_gridView})
+    for (auto* button : {m_listView, m_gridView}) {
         button->setCheckable(true);
+        button->setFixedSize(36, 32);
+        const Glyph glyph = button == m_listView ? Glyph::ListView : Glyph::GridView;
+        const auto dress = [button, glyph](bool active) {
+            button->setProperty("role", active ? "toolActive" : "tool");
+            button->setIcon(glyphIcon(glyph, 17, active ? palette::AccentHover : palette::TextSecondary,
+                                      active ? palette::AccentHover : palette::TextPrimary));
+            button->style()->unpolish(button);
+            button->style()->polish(button);
+        };
+        connect(button, &QPushButton::toggled, button, dress);
+        dress(false);
+    }
     m_listView->setChecked(true);
-    m_listView->setToolTip(QStringLiteral("Show media as a list"));
-    m_gridView->setToolTip(QStringLiteral("Show media as thumbnails"));
     filters->addWidget(m_listView);
     filters->addWidget(m_gridView);
     page->addLayout(filters);
+
+    // ---- Several at once -------------------------------------------------
+    auto* bulk = new QFrame(this);
+    bulk->setObjectName(QStringLiteral("bulkBar"));
+    bulk->setProperty("role", "bulk");
+    m_bulkBar = bulk;
+    auto* bulkRow = new QHBoxLayout(bulk);
+    bulkRow->setContentsMargins(12, 4, 4, 4);
+    bulkRow->setSpacing(8);
+    m_bulkCount = typedLabel(QString(), "body", bulk);
+    bulkRow->addWidget(m_bulkCount);
+    bulkRow->addStretch();
+    m_bulkSequence = textButton(QStringLiteral("New sequence"), bulk);
+    m_bulkSequence->setObjectName(QStringLiteral("bulkSequence"));
+    connect(m_bulkSequence, &QPushButton::clicked, this,
+            [this] { emit createSequenceRequested(selectedVideoPaths()); });
+    bulkRow->addWidget(m_bulkSequence);
+    m_bulkCopy = textButton(QStringLiteral("Copy into project"), bulk);
+    connect(m_bulkCopy, &QPushButton::clicked, this, [this] {
+        QStringList linked;  // read first: the list is rebuilt after each copy
+        const QStringList chosen = selectedPaths();
+        for (const auto& entry : std::as_const(m_entries))
+            if (chosen.contains(entry.path) && !entry.insideProject &&
+                entry.kind != media::MediaKind::Missing)
+                linked << entry.path;
+        for (const auto& path : std::as_const(linked))
+            emit copyIntoProjectRequested(path);
+    });
+    bulkRow->addWidget(m_bulkCopy);
+    auto* bulkRemove = textButton(QStringLiteral("Remove from project"), bulk);
+    bulkRemove->setObjectName(QStringLiteral("bulkRemove"));
+    connect(bulkRemove, &QPushButton::clicked, this, [this] { emit removeMediaRequested(selectedPaths()); });
+    bulkRow->addWidget(bulkRemove);
+    auto* bulkClear = textButton(QStringLiteral("Clear selection"), bulk, "ghost");
+    connect(bulkClear, &QPushButton::clicked, this, [this] {
+        m_grid->clearSelection();
+        m_table->clearSelection();
+        updateSelectionActions();
+    });
+    bulkRow->addWidget(bulkClear);
+    m_bulkBar->hide();
+    page->addWidget(m_bulkBar);
 
     // ---- Library views and detail ----------------------------------------
     auto* body = new QHBoxLayout;
@@ -206,24 +286,26 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setContextMenuPolicy(Qt::CustomContextMenu);
     m_table->horizontalHeader()->setHighlightSections(false);
+    m_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_table->horizontalHeader()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
     for (int column = KindColumn; column <= LocationColumn; ++column)
         m_table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    setUpTable(m_table, QStringLiteral("media"), {FramesColumn, DurationColumn, SizeColumn});
+    filters->addWidget(tableOptionsButton(m_table, this));
     connect(m_table, &QTableWidget::currentCellChanged, this,
             [this](int, int, int, int) { showDetail(); });
     connect(m_table, &QTableWidget::itemSelectionChanged, this, &VideosPage::updateSelectionActions);
     connect(m_table, &QTableWidget::customContextMenuRequested, this,
             [this](const QPoint& position) { showContextMenu(position, m_table); });
 
-    m_grid = new QListWidget(this);
+    m_grid = new MediaGrid(this);
     m_grid->setObjectName(QStringLiteral("mediaGrid"));
     m_grid->setViewMode(QListView::IconMode);
     m_grid->setResizeMode(QListView::Adjust);
     m_grid->setMovement(QListView::Static);
     m_grid->setWrapping(true);
-    m_grid->setSpacing(10);
+    m_grid->setSpacing(8);
     m_grid->setIconSize(QSize(kThumbnailWidth, kThumbnailHeight));
-    m_grid->setGridSize(QSize(kThumbnailWidth + 20, kThumbnailHeight + 52));
     m_grid->setWordWrap(true);
     m_grid->setUniformItemSizes(true);
     m_grid->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -274,7 +356,7 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     folderBar->setSpacing(8);
     auto* back = textButton(QStringLiteral("Library"), m_folderBar);
     back->setObjectName(QStringLiteral("folderBack"));
-    back->setIcon(glyphIcon(Glyph::Previous, 14, palette::TextSecondary, palette::TextPrimary));
+    setLabelIcon(back, Glyph::Previous, 14, palette::TextSecondary, palette::TextPrimary);
     back->setToolTip(QStringLiteral("Back to the media library"));
     connect(back, &QPushButton::clicked, this, &VideosPage::closeFolder);
     folderBar->addWidget(back);
@@ -294,9 +376,11 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     m_contents->setSelectionMode(QAbstractItemView::SingleSelection);
     m_contents->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_contents->horizontalHeader()->setHighlightSections(false);
+    m_contents->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_contents->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < 4; ++column)
         m_contents->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    setUpTable(m_contents, QStringLiteral("sequence"), {1, 2, 3});
     m_contents->setToolTip(QStringLiteral("Double-click a clip or frame to open it in Review"));
     connect(m_contents, &QTableWidget::itemDoubleClicked, this, [this](QTableWidgetItem* item) {
         const int frame = m_contents->item(item->row(), 0)->data(Qt::UserRole).toInt();
@@ -334,8 +418,8 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     scroll->setFrameShape(QFrame::NoFrame);
     auto* detailHost = new QWidget(scroll);
     auto* detailColumn = new QVBoxLayout(detailHost);
-    detailColumn->setContentsMargins(14, 13, 14, 14);
-    detailColumn->setSpacing(10);
+    detailColumn->setContentsMargins(16, 12, 16, 16);
+    detailColumn->setSpacing(8);
 
     m_detailEmpty = typedLabel(
         QStringLiteral("Select an item to see what it is and where it lives.\n\n"
@@ -348,21 +432,20 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     detailColumn->addWidget(m_detailEmpty);
 
     m_detailBody = new QWidget(detailHost);
+    m_detailBody->setProperty("role", "bare");
     auto* detail = new QVBoxLayout(m_detailBody);
     detail->setContentsMargins(0, 0, 0, 0);
-    detail->setSpacing(9);
+    detail->setSpacing(8);
 
     m_detailName = typedLabel(QStringLiteral("—"), "subtitle", m_detailBody);
     m_detailName->setWordWrap(true);
     detail->addWidget(m_detailName);
     m_detailPath = typedLabel(QString(), "mono", m_detailBody);
-    m_detailPath->setWordWrap(true);
-    m_detailPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
     detail->addWidget(m_detailPath);
 
     auto* badges = new QHBoxLayout;
     badges->setContentsMargins(0, 0, 0, 0);
-    badges->setSpacing(6);
+    badges->setSpacing(8);
     m_detailKind = new Badge(m_detailBody);
     m_detailState = new Badge(m_detailBody);
     badges->addWidget(m_detailKind);
@@ -385,7 +468,7 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     detail->addWidget(divider(m_detailBody));
     m_review = textButton(QStringLiteral("Open in review"), m_detailBody, "primary");
     m_review->setObjectName(QStringLiteral("openInReview"));
-    m_review->setIcon(glyphIcon(Glyph::Review, 15, Qt::white, Qt::white));
+    setLabelIcon(m_review, Glyph::Review, 15, palette::OnAccent, palette::OnAccent);
     connect(m_review, &QPushButton::clicked, this, [this] {
         if (const auto* entry = selectedEntry(); entry && media::isReviewable(entry->kind))
             emit reviewRequested(entry->path);
@@ -394,7 +477,7 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
 
     m_analyze = textButton(QStringLiteral("Detect && track fish"), m_detailBody);
     m_analyze->setObjectName(QStringLiteral("analyzeFromLibrary"));
-    m_analyze->setIcon(glyphIcon(Glyph::Sparkle, 15, palette::AccentHover, palette::AccentHover));
+    setLabelIcon(m_analyze, Glyph::Sparkle, 15, palette::AccentHover, palette::AccentHover);
     m_analyze->setToolTip(QStringLiteral("Open in Review and run the active detector and tracker"));
     connect(m_analyze, &QPushButton::clicked, this, [this] {
         if (const auto* entry = selectedEntry(); entry && media::isReviewable(entry->kind))
@@ -404,7 +487,7 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
 
     m_browse = textButton(QStringLiteral("Browse contents"), m_detailBody);
     m_browse->setObjectName(QStringLiteral("browseSequence"));
-    m_browse->setIcon(glyphIcon(Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary));
+    setLabelIcon(m_browse, Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary);
     connect(m_browse, &QPushButton::clicked, this, [this] {
         if (const auto* entry = selectedEntry())
             openFolder(entry->path);
@@ -412,7 +495,7 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     detail->addWidget(m_browse);
 
     m_reveal = textButton(QStringLiteral("Show in folder"), m_detailBody);
-    m_reveal->setIcon(glyphIcon(Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary));
+    setLabelIcon(m_reveal, Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary);
     connect(m_reveal, &QPushButton::clicked, this, [this] {
         const auto* entry = selectedEntry();
         if (!entry)
@@ -425,7 +508,7 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
 
     m_copyIn = textButton(QStringLiteral("Copy into project folder"), m_detailBody);
     m_copyIn->setObjectName(QStringLiteral("copyIntoProject"));
-    m_copyIn->setIcon(glyphIcon(Glyph::Export, 15, palette::AccentHover, palette::AccentHover));
+    setLabelIcon(m_copyIn, Glyph::Export, 15, palette::AccentHover, palette::AccentHover);
     m_copyIn->setToolTip(QStringLiteral(
         "Copy this media into the project's media folder so the project is self-contained"));
     connect(m_copyIn, &QPushButton::clicked, this, [this] {
@@ -439,7 +522,7 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     m_remove->setToolTip(QStringLiteral("Removes the reference only; no file is deleted"));
     connect(m_remove, &QPushButton::clicked, this, [this] {
         if (const auto* entry = selectedEntry())
-            emit removeMediaRequested(entry->path);
+            emit removeMediaRequested({entry->path});
     });
     detail->addWidget(m_remove);
 
@@ -637,7 +720,7 @@ QString VideosPage::stateText(const MediaEntry& entry) const
         return QStringLiteral("Reading...");
     if (!entry.metadata.error.isEmpty())
         return QStringLiteral("Cannot open");
-    return QStringLiteral("Reviewable");
+    return QStringLiteral("Ready to review");
 }
 
 void VideosPage::fillRow(int row, const MediaEntry& entry)
@@ -651,7 +734,10 @@ void VideosPage::fillRow(int row, const MediaEntry& entry)
     if (isSequence(entry.kind))
         kindText += QStringLiteral(" \u00b7 ") + sequenceMakeup(entry.kind, entry.metadata.clips);
     auto* kind = new QTableWidgetItem(kindText);
-    kind->setForeground(kindColor(entry.kind));
+    // Colour means status: only what needs attention stands out.
+    const bool attention = entry.kind == media::MediaKind::Folder || entry.kind == media::MediaKind::Unsupported ||
+                           entry.kind == media::MediaKind::Missing;
+    kind->setForeground(attention ? kindColor(entry.kind) : palette::TextSecondary);
     if (!entry.metadata.error.isEmpty()) {
         kind->setText(kind->text() + QStringLiteral(" · cannot open"));
         kind->setForeground(palette::Danger);
@@ -673,7 +759,7 @@ void VideosPage::fillRow(int row, const MediaEntry& entry)
 
     auto* location = new QTableWidgetItem(entry.insideProject ? QStringLiteral("In project")
                                                               : QStringLiteral("Linked"));
-    location->setForeground(entry.insideProject ? palette::Success : palette::TextSecondary);
+    location->setForeground(palette::TextSecondary);
     location->setToolTip(entry.insideProject
                              ? QStringLiteral("Stored in this project's folder")
                              : QStringLiteral("Stays where it is; the project breaks if it "
@@ -704,18 +790,12 @@ void VideosPage::applyFilter()
         previousPath = current->path;
 
     m_visible.clear();
-    int reviewable = 0;
-    int videos = 0;
     int problems = 0;
     for (int index = 0; index < m_entries.size(); ++index) {
         const auto& entry = m_entries.at(index);
         const bool problem = !media::isReviewable(entry.kind) || !entry.metadata.error.isEmpty();
         if (problem)
             ++problems;
-        else
-            ++reviewable;
-        if (entry.kind == media::MediaKind::VideoFile)
-            ++videos;
         if (!needle.isEmpty() && !entry.path.contains(needle, Qt::CaseInsensitive))
             continue;
         if (kindFilter == kAttentionFilter && !problem)
@@ -747,10 +827,10 @@ void VideosPage::applyFilter()
     else if (m_entries.isEmpty())
         m_summary->setText(QStringLiteral("No media yet: add videos or a sequence"));
     else
-        m_summary->setText(QStringLiteral("%1 item(s)  ·  %2 reviewable  ·  %3 video(s)%4%5")
-                               .arg(m_entries.size())
-                               .arg(reviewable)
-                               .arg(videos)
+        m_summary->setText(QStringLiteral("%1%2%3")
+                               .arg(m_entries.size() == 1
+                                        ? QStringLiteral("1 item")
+                                        : QStringLiteral("%1 items").arg(m_entries.size()))
                                .arg(problems > 0 ? QStringLiteral("  ·  %1 need attention").arg(problems)
                                                  : QString())
                                .arg(m_probing > 0 ? QStringLiteral("  ·  reading metadata...")
@@ -804,8 +884,67 @@ QStringList VideosPage::selectedVideoPaths() const
     return paths;
 }
 
+QStringList VideosPage::selectedPaths() const
+{
+    QStringList paths;
+    for (const auto& index : m_table->selectionModel()->selectedRows())
+        if (index.row() < m_visible.size())
+            paths << m_entries.at(m_visible.at(index.row())).path;
+    return paths;
+}
+
+void VideosPage::showSavedFilters()
+{
+    QMenu menu(this);
+    auto preferences = viewPreferences();
+    preferences->beginGroup(QStringLiteral("filters"));
+    const QStringList names = preferences->childKeys();
+    for (const auto& name : names) {
+        const QStringList saved = preferences->value(name).toStringList();
+        menu.addAction(name, this, [this, saved] {
+            const int type = m_typeFilter->findData(saved.value(0).toInt());
+            m_typeFilter->setCurrentIndex(std::max(0, type));
+            m_search->setText(saved.value(1));
+        });
+    }
+    if (names.isEmpty())
+        menu.addAction(QStringLiteral("No saved filters yet"))->setEnabled(false);
+    menu.addSeparator();
+    const bool anything = !m_search->text().trimmed().isEmpty() || m_typeFilter->currentIndex() > 0;
+    menu.addAction(QStringLiteral("Save this filter…"), this, [this] {
+        bool accepted = false;
+        QString name = QInputDialog::getText(this, QStringLiteral("Save filter"),
+                                             QStringLiteral("Name"), QLineEdit::Normal,
+                                             m_search->text().trimmed().isEmpty()
+                                                 ? m_typeFilter->currentText()
+                                                 : m_search->text().trimmed(),
+                                             &accepted);
+        // Slashes would make groups in the preferences file.
+        name = name.trimmed().replace(QLatin1Char('/'), QLatin1Char('-')).replace(QLatin1Char('\\'), QLatin1Char('-'));
+        if (accepted && !name.isEmpty())
+            viewPreferences()->setValue(QStringLiteral("filters/") + name,
+                                        QStringList{QString::number(m_typeFilter->currentData().toInt()),
+                                                    m_search->text().trimmed()});
+    })->setEnabled(anything);
+    if (!names.isEmpty()) {
+        auto* forget = menu.addMenu(QStringLiteral("Delete a saved filter"));
+        for (const auto& name : names)
+            forget->addAction(name, this, [name] { viewPreferences()->remove(QStringLiteral("filters/") + name); });
+    }
+    menu.exec(m_savedFilters->mapToGlobal(QPoint(0, m_savedFilters->height() + 4)));
+}
+
 void VideosPage::updateSelectionActions()
 {
+    const QStringList chosen = selectedPaths();
+    m_bulkBar->setVisible(chosen.size() > 1);
+    if (chosen.size() > 1) {
+        m_bulkCount->setText(QStringLiteral("%1 items selected").arg(chosen.size()));
+        m_bulkSequence->setEnabled(selectedVideoPaths().size() > 1);
+        m_bulkCopy->setEnabled(std::any_of(m_entries.cbegin(), m_entries.cend(), [&](const auto& entry) {
+            return !entry.insideProject && entry.kind != media::MediaKind::Missing && chosen.contains(entry.path);
+        }));
+    }
     // With videos selected it makes the sequence from them; without, it
     // asks which videos to use.
     emit selectionChanged(int(selectedVideoPaths().size()));
@@ -838,8 +977,12 @@ void VideosPage::showContextMenu(const QPoint& position, QWidget* view)
     if (!entry->insideProject && entry->kind != media::MediaKind::Missing)
         menu.addAction(QStringLiteral("Copy into project folder"), this,
                        [this, path] { emit copyIntoProjectRequested(path); });
-    menu.addAction(QStringLiteral("Remove from project"), this,
-                   [this, path] { emit removeMediaRequested(path); });
+    QStringList removing = selectedPaths();
+    if (!removing.contains(path))
+        removing = {path};
+    menu.addAction(removing.size() > 1 ? QStringLiteral("Remove %1 items from project").arg(removing.size())
+                                       : QStringLiteral("Remove from project"),
+                   this, [this, removing] { emit removeMediaRequested(removing); });
     QAbstractScrollArea* area = qobject_cast<QAbstractScrollArea*>(view);
     menu.exec((area ? area->viewport() : view)->mapToGlobal(position));
 }
@@ -949,7 +1092,12 @@ void VideosPage::showDetail()
     const QLocale locale = QLocale::system();
     const QFileInfo info(entry->path);
     m_detailName->setText(info.fileName());
-    m_detailPath->setText(QDir::toNativeSeparators(entry->path));
+    // A path has nowhere to wrap, so a long one would push the panel wider
+    // than its card: shortened in the middle, whole in the tooltip.
+    const QString whole = QDir::toNativeSeparators(entry->path);
+    m_detailPath->ensurePolished();
+    m_detailPath->setText(m_detailPath->fontMetrics().elidedText(whole, Qt::ElideMiddle, 296));
+    m_detailPath->setToolTip(whole);
 
     m_detailKind->setText(isSequence(entry->kind)
                               ? media::kindLabel(entry->kind) + QStringLiteral(" \u00b7 ") +
@@ -958,7 +1106,7 @@ void VideosPage::showDetail()
     m_detailKind->setAccent(kindColor(entry->kind));
     const QString state = stateText(*entry);
     m_detailState->setText(state);
-    m_detailState->setAccent(state == QLatin1String("Reviewable")   ? palette::Success
+    m_detailState->setAccent(state == QLatin1String("Ready to review") ? palette::Success
                              : state == QLatin1String("Reading...") ? palette::TextDim
                                                                     : palette::Danger);
 

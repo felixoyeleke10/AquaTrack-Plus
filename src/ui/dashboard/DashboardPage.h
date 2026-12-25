@@ -16,11 +16,11 @@ class QStackedWidget;
 
 namespace aquatrack::ui {
 class Badge;
+class RatioBar;
 namespace dashboard {
 class CardGrid;
 class FramePreview;
 class HeroBanner;
-class RatioBar;
 class SegmentBar;
 class SpeciesChart;
 }  // namespace dashboard
@@ -115,7 +115,7 @@ private:
     QLabel* m_continueEyebrow = nullptr;
     QLabel* m_continueTitle = nullptr;
     QLabel* m_continueDetail = nullptr;
-    aquatrack::ui::dashboard::RatioBar* m_continuePosition = nullptr;
+    aquatrack::ui::RatioBar* m_continuePosition = nullptr;
     QPushButton* m_continueButton = nullptr;
     QLabel* m_verifiedPercent = nullptr;
     QLabel* m_verifiedCaption = nullptr;

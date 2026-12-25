@@ -275,7 +275,7 @@ void TrackLanes::paintEvent(QPaintEvent* event)
     painter.setRenderHint(QPainter::Antialiasing);
 
     QFont small = painter.font();
-    small.setPointSizeF(7.4);
+    small.setPixelSize(11);
     painter.setFont(small);
 
     if (m_frames <= 0 || m_lanes.isEmpty()) {

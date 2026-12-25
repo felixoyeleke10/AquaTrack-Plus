@@ -84,6 +84,7 @@ private:
     QLineEdit* m_search = nullptr;
     QComboBox* m_formatFilter = nullptr;
     QTableWidget* m_table = nullptr;
+    QWidget* m_tableEmpty = nullptr;  // shown while there are no datasets
     QListWidget* m_grid = nullptr;
     QStackedWidget* m_views = nullptr;
     QPushButton* m_listViewButton = nullptr;

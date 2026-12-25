@@ -17,8 +17,9 @@ class CommandBar final : public QWidget {
 public:
     explicit CommandBar(QWidget* parent = nullptr);
 
-    // A null entry draws a separator between groups. Buttons show the icon;
-    // hovering one shows its name and key (the action's tooltip) at once.
+    // A null entry draws a separator between groups. Buttons show the icon
+    // only; hovering one shows its name and key at once. An action with
+    // "barPrimary" is filled.
     void setActions(const QList<QAction*>& actions);
 
 protected:

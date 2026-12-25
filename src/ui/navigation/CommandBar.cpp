@@ -1,5 +1,7 @@
 #include "ui/navigation/CommandBar.h"
 
+#include "ui/AppTheme.h"
+#include "ui/common/Glyphs.h"
 #include "ui/common/HoverHint.h"
 
 #include <QAction>
@@ -16,7 +18,7 @@ CommandBar::CommandBar(QWidget* parent) : QWidget(parent)
     setFixedHeight(46);
     m_row = new QHBoxLayout(this);
     // The left edge lines up with the pages' content.
-    m_row->setContentsMargins(20, 0, 20, 0);
+    m_row->setContentsMargins(24, 0, 24, 0);
     m_row->setSpacing(4);
     m_row->addStretch(1);
 }
@@ -40,14 +42,25 @@ void CommandBar::setActions(const QList<QAction*>& actions)
             previousWasSeparator = true;
             continue;
         }
-        // Icons only; the name and key appear the moment the pointer is over
-        // one (the hover hint, not the slow system tooltip).
+        // Icon only; the hover hint gives the full name and key at once.
         auto* button = new QToolButton(this);
-        button->setProperty("role", "command");
+        const bool primary = action->property("barPrimary").toBool();
+        button->setProperty("role", primary ? "commandPrimary" : "command");
         button->setDefaultAction(action);
         button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-        button->setIconSize(QSize(22, 22));
-        button->setFixedSize(38, 34);
+        button->setIconSize(QSize(20, 20));
+        button->setFixedSize(40, 34);
+        button->setAccessibleName(action->toolTip());
+        if (primary) {
+            // White on the filled button. setDefaultAction takes the action's
+            // own icon again whenever the action changes.
+            const auto whiten = [button, action] {
+                button->setIcon(aquatrack::ui::glyphIcon(
+                    aquatrack::ui::Glyph(action->property("glyph").toInt()), 20, aquatrack::ui::palette::OnAccent, aquatrack::ui::palette::OnAccent));
+            };
+            whiten();
+            connect(action, &QAction::changed, button, whiten);
+        }
         button->setAutoRaise(true);
         button->setCursor(Qt::PointingHandCursor);
         button->installEventFilter(this);  // no system tooltip on top of the hint

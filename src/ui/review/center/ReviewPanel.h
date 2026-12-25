@@ -150,6 +150,9 @@ private:
     int m_openHeight[3] = {0, 200, 200};
     aquatrack::ui::SectionHeader* m_logFold = nullptr;
     bool m_logFolded = false;
+    bool m_logAutoFolded = false;  // folded for want of height
+    bool m_logChosen = false;      // the user has folded or opened it
+    void fitLogToHeight();
     [[nodiscard]] bool isPaneFolded(int index) const;
     // Fixes a folded pane to its header's height and returns it.
     int fitFoldedPane(int index);

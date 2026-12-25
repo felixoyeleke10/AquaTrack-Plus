@@ -60,16 +60,18 @@ public:
                         bool complete, std::string &error);
   [[nodiscard]] std::set<std::int64_t>
   completeFrames(const domain::VideoId &id) const;
-  // Forgets a video's marks (its boxes were replaced by a new detection run).
-  // The whole set for one video, in one write.
+  // The whole set for one video, in one write. With `writeNow` false it is
+  // written with the next change: the caller is about to save the boxes too.
   bool setCompleteFrames(const domain::VideoId &id,
-                         const std::set<std::int64_t> &frames, std::string &error);
+                         const std::set<std::int64_t> &frames, std::string &error,
+                         bool writeNow = true);
   // Everything recorded for `from` becomes `to` (they may be the same video,
   // renumbered), with these boxes and complete frames; the detector run goes
   // along. One write: it happens entirely or not at all.
   bool moveVideo(const domain::VideoId &from, const domain::VideoId &to,
                  std::span<const domain::Observation> observations,
                  const std::set<std::int64_t> &completeFrames, std::string &error);
+  // Forgets a video's marks (its boxes were replaced by a new detection run).
   bool clearCompleteFrames(const domain::VideoId &id, std::string &error);
 
 private:

@@ -64,10 +64,7 @@ void paintPoster(QPainter& painter, const QRectF& card, const QPixmap& poster, G
     if (!poster.isNull()) {
         drawCover(painter, poster, area);
     } else {
-        QLinearGradient fill(area.topLeft(), area.bottomRight());
-        fill.setColorAt(0, QColor(0x0f, 0x18, 0x2c));
-        fill.setColorAt(1, palette::Sunken);
-        painter.fillRect(area, fill);
+        painter.fillRect(area, palette::SurfaceRaised);
         const qreal size = std::min<qreal>(34, area.height() / 3);
         paintGlyph(painter, placeholder,
                    QRectF(area.center().x() - size / 2, area.center().y() - size / 2, size, size),
@@ -86,7 +83,7 @@ void paintPill(QPainter& painter, const QPointF& anchor, const QString& text, co
     QRectF pill(anchor.x() - (alignRight ? width : 0), anchor.y(), width, 20);
     painter.setPen(Qt::NoPen);
     painter.setBrush(fill);
-    painter.drawRoundedRect(pill, 10, 10);
+    painter.drawRoundedRect(pill, 8, 8);
     painter.setFont(font);
     painter.setPen(textColour);
     painter.drawText(pill, Qt::AlignCenter, text);
@@ -223,7 +220,7 @@ void ProjectCardDelegate::paint(QPainter* painter, const QStyleOptionViewItem& o
     const QFont pillFont = sized(option.font, 11, QFont::DemiBold);
     if (index.data(CurrentRole).toBool())
         paintPill(*painter, poster.topLeft() + QPointF(10, 10), QStringLiteral("Open"),
-                  palette::Accent, Qt::white, pillFont, false);
+                  palette::Accent, palette::OnAccent, pillFont, false);
     if (!exists)
         paintPill(*painter, poster.topLeft() + QPointF(10, 10), QStringLiteral("Not found"),
                   withAlpha(palette::Warning, 230), QColor(0x1a, 0x12, 0x00), pillFont, false);
@@ -232,7 +229,7 @@ void ProjectCardDelegate::paint(QPainter* painter, const QStyleOptionViewItem& o
     const qreal width = card.width() - 28;
     qreal y = poster.bottom() + 12;
     drawLine(*painter, QRectF(left, y, width, 20), index.data(Qt::DisplayRole).toString(),
-             sized(option.font, 14, QFont::DemiBold),
+             sized(option.font, 13, QFont::DemiBold),
              exists ? palette::TextPrimary : palette::TextSecondary);
     y += 24;
     drawLine(*painter, QRectF(left, y, width, 17), index.data(MetaRole).toString(),
@@ -267,7 +264,7 @@ void MediaCardDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     const QString badge = index.data(BadgeRole).toString();
     if (!badge.isEmpty())
         paintPill(*painter, QPointF(poster.right() - 10, poster.bottom() - 30), badge,
-                  QColor(5, 6, 8, 200), palette::TextPrimary, sized(option.font, 11, QFont::DemiBold),
+                  palette::Plate, palette::OnPlate, sized(option.font, 11, QFont::DemiBold),
                   true);
     if (!exists)
         paintPill(*painter, poster.topLeft() + QPointF(10, 10), QStringLiteral("Not found"),
@@ -277,9 +274,9 @@ void MediaCardDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     if (hovered && exists) {
         const QRectF mark(poster.center().x() - 22, poster.center().y() - 22, 44, 44);
         painter->setPen(Qt::NoPen);
-        painter->setBrush(QColor(5, 6, 8, 190));
+        painter->setBrush(palette::Plate);
         painter->drawEllipse(mark);
-        paintGlyph(*painter, Glyph::Play, mark.adjusted(14, 13, -12, -13), Qt::white);
+        paintGlyph(*painter, Glyph::Play, mark.adjusted(14, 13, -12, -13), palette::OnAccent);
     }
 
     const qreal left = card.left() + 14;
@@ -341,11 +338,7 @@ void HeroBanner::paintEvent(QPaintEvent*)
     painter.setClipPath(clip);
 
     if (m_images.isEmpty()) {
-        QLinearGradient fill(0, 0, width(), height());
-        fill.setColorAt(0, QColor(0x10, 0x1f, 0x42));
-        fill.setColorAt(0.55, QColor(0x0b, 0x12, 0x22));
-        fill.setColorAt(1, palette::Surface);
-        painter.fillRect(rect(), fill);
+        painter.fillRect(rect(), QColor(0x1b, 0x2b, 0x45));
         paintGlyph(painter, Glyph::Drop, QRectF(width() - 300, -40, 320, 320),
                    withAlpha(palette::Accent, 46), GlyphStyle::Duotone);
     } else {
@@ -359,13 +352,13 @@ void HeroBanner::paintEvent(QPaintEvent*)
 
     // Darken towards the bottom-left where the title sits.
     QLinearGradient shade(0, 0, 0, height());
-    shade.setColorAt(0, withAlpha(palette::Canvas, m_images.isEmpty() ? 0 : 60));
-    shade.setColorAt(0.5, withAlpha(palette::Canvas, m_images.isEmpty() ? 40 : 140));
-    shade.setColorAt(1, withAlpha(palette::Canvas, 235));
+    shade.setColorAt(0, withAlpha(palette::Backdrop, m_images.isEmpty() ? 0 : 60));
+    shade.setColorAt(0.5, withAlpha(palette::Backdrop, m_images.isEmpty() ? 40 : 140));
+    shade.setColorAt(1, withAlpha(palette::Backdrop, 235));
     painter.fillRect(rect(), shade);
     QLinearGradient side(0, 0, width() * 0.7, 0);
-    side.setColorAt(0, withAlpha(palette::Canvas, 150));
-    side.setColorAt(1, withAlpha(palette::Canvas, 0));
+    side.setColorAt(0, withAlpha(palette::Backdrop, 150));
+    side.setColorAt(1, withAlpha(palette::Backdrop, 0));
     painter.fillRect(rect(), side);
 
     const qreal left = 28;
@@ -375,14 +368,14 @@ void HeroBanner::paintEvent(QPaintEvent*)
     const QRectF eyebrow(left, title.top() - 2 - 16, textWidth, 16);
     QFont eyebrowFont = sized(font(), 11, QFont::Bold);
     eyebrowFont.setLetterSpacing(QFont::AbsoluteSpacing, 1.4);
-    drawLine(painter, eyebrow, m_eyebrow.toUpper(), eyebrowFont, palette::AccentHover);
-    drawLine(painter, title, m_title, sized(font(), 32, QFont::Bold), Qt::white);
+    drawLine(painter, eyebrow, m_eyebrow.toUpper(), eyebrowFont, QColor(0xc9, 0xd2, 0xe0));
+    drawLine(painter, title, m_title, sized(font(), 28, QFont::Bold), palette::OnAccent);
     drawLine(painter, subtitle, m_subtitle, sized(font(), 13), QColor(0xc9, 0xd2, 0xe0));
     painter.restore();
 
     painter.setPen(QPen(palette::Line, 1));
     painter.setBrush(Qt::NoBrush);
-    painter.drawRoundedRect(frame, 14, 14);
+    painter.drawRoundedRect(frame, 12, 12);
 }
 
 // ---------------------------------------------------------- FramePreview
@@ -416,53 +409,19 @@ void FramePreview::paintEvent(QPaintEvent*)
     if (!m_pixmap.isNull()) {
         drawCover(painter, m_pixmap, rect());
     } else {
-        QLinearGradient fill(0, 0, width(), height());
-        fill.setColorAt(0, QColor(0x0f, 0x18, 0x2c));
-        fill.setColorAt(1, palette::Sunken);
-        painter.fillRect(rect(), fill);
+        painter.fillRect(rect(), palette::SurfaceRaised);
     }
     painter.restore();
     if (m_play) {
         const QRectF mark(width() / 2.0 - 24, height() / 2.0 - 24, 48, 48);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(5, 6, 8, 180));
+        painter.setBrush(palette::Plate);
         painter.drawEllipse(mark);
-        paintGlyph(painter, Glyph::Play, mark.adjusted(16, 15, -14, -15), Qt::white);
+        paintGlyph(painter, Glyph::Play, mark.adjusted(16, 15, -14, -15), palette::OnAccent);
     }
     painter.setPen(QPen(palette::LineSoft, 1));
     painter.setBrush(Qt::NoBrush);
-    painter.drawRoundedRect(frame, 10, 10);
-}
-
-// -------------------------------------------------------------- RatioBar
-
-RatioBar::RatioBar(QWidget* parent, int height) : QWidget(parent), m_fill(palette::Accent)
-{
-    setProperty("role", "bare");
-    setFixedHeight(height);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-}
-
-void RatioBar::setRatio(double ratio, const QColor& fill)
-{
-    m_ratio = std::clamp(ratio, 0.0, 1.0);
-    m_fill = fill;
-    update();
-}
-
-void RatioBar::paintEvent(QPaintEvent*)
-{
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
-    const qreal radius = height() / 2.0;
-    painter.setBrush(palette::LineSoft);
-    painter.drawRoundedRect(rect(), radius, radius);
-    if (m_ratio <= 0)
-        return;
-    painter.setBrush(m_fill);
-    painter.drawRoundedRect(QRectF(0, 0, std::max<qreal>(height(), width() * m_ratio), height()),
-                            radius, radius);
+    painter.drawRoundedRect(frame, 8, 8);
 }
 
 // ------------------------------------------------------------ SegmentBar
@@ -580,7 +539,7 @@ void SpeciesChart::paintEvent(QPaintEvent*)
                  palette::TextSecondary);
         painter.setPen(Qt::NoPen);
         painter.setBrush(palette::LineSoft);
-        painter.drawRoundedRect(QRectF(barLeft, middle - 3, barWidth, 6), 3, 3);
+        painter.drawRoundedRect(QRectF(barLeft, middle - 3, barWidth, 6), 4, 4);
         if (item.tracks > 0) {
             painter.setBrush(withAlpha(colour, 60));
             painter.drawRoundedRect(

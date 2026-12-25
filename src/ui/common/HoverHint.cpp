@@ -29,7 +29,7 @@ public:
         setStyleSheet(QStringLiteral("QLabel { background: transparent; border: none; color: %1;"
                                      " padding: 5px 11px;"
                                      " font-family: 'Segoe UI Variable Text', 'Segoe UI';"
-                                     " font-size: 12px; font-weight: 600; }")
+                                     " font-size:12px; font-weight: 600; }")
                           .arg(palette::TextPrimary.name()));
     }
 

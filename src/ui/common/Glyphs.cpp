@@ -1,7 +1,9 @@
 #include "ui/common/Glyphs.h"
 
+#include "ui/AppTheme.h"
 #include "ui/common/GlyphArtwork.h"
 
+#include <QAbstractButton>
 #include <QGuiApplication>
 #include <QHash>
 #include <QPainter>
@@ -83,8 +85,35 @@ QIcon glyphIcon(Glyph glyph, int size, const QColor& normal, const QColor& activ
     icon.addPixmap(glyphPixmap(glyph, size, active, style), QIcon::Selected);
     // Disabled: the same icon in grey, so it reads as "not now", not as a
     // fainter version of its colour.
-    icon.addPixmap(glyphPixmap(glyph, size, QColor(110, 118, 132, 150), style), QIcon::Disabled);
+    icon.addPixmap(glyphPixmap(glyph, size, palette::TextDisabled, style), QIcon::Disabled);
     return icon;
+}
+
+QIcon labelGlyphIcon(Glyph glyph, int size, const QColor& normal, const QColor& active)
+{
+    const auto padded = [glyph, size](const QColor& color) {
+        const QPixmap art = glyphPixmap(glyph, size, color);
+        const qreal ratio = art.devicePixelRatio();
+        QPixmap wide(qRound((size + kLabelIconGap) * ratio), art.height());
+        wide.setDevicePixelRatio(ratio);
+        wide.fill(Qt::transparent);
+        QPainter painter(&wide);
+        painter.drawPixmap(0, 0, art);
+        return wide;
+    };
+    QIcon icon;
+    icon.addPixmap(padded(normal), QIcon::Normal);
+    icon.addPixmap(padded(active), QIcon::Active);
+    icon.addPixmap(padded(active), QIcon::Selected);
+    icon.addPixmap(padded(palette::TextDisabled), QIcon::Disabled);
+    return icon;
+}
+
+void setLabelIcon(QAbstractButton* button, Glyph glyph, int size, const QColor& normal,
+                  const QColor& active)
+{
+    button->setIcon(labelGlyphIcon(glyph, size, normal, active));
+    button->setIconSize(QSize(size + kLabelIconGap, size));
 }
 
 }  // namespace aquatrack::ui

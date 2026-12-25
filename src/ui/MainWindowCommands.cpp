@@ -35,23 +35,11 @@ QAction *MainWindow::command(const QString &id, const QString &text, Glyph glyph
   // mnemonic underlines, which read as dated in the title bar.
   auto *action = new QAction(text, this);
   action->setObjectName(QStringLiteral("command.") + id);
-  // Duotone (an outline over a soft fill of the same colour) reads as an
-  // app icon rather than a line drawing. Colour carries meaning, and only
-  // where it helps: confirm green, remove red, create and train in accent.
+  // One quiet outline style throughout, brighter under the pointer: a row of
+  // differently coloured icons gives no hint of which one matters.
   namespace palette = aquatrack::ui::palette;
-  static const QHash<QString, QColor> tints = {
-      {QStringLiteral("accept"), palette::Success},
-      {QStringLiteral("frameComplete"), palette::Success},
-      {QStringLiteral("reject"), palette::Danger},
-      {QStringLiteral("deleteBox"), palette::Danger},
-      {QStringLiteral("newProject"), palette::AccentHover},
-      {QStringLiteral("addVideos"), palette::AccentHover},
-      {QStringLiteral("exportTraining"), palette::AccentHover},
-      {QStringLiteral("importRuns"), palette::AccentHover},
-  };
-  const QColor tint = tints.value(id, palette::TextPrimary);
-  action->setIcon(aquatrack::ui::glyphIcon(glyph, 22, tint, tint.lighter(125),
-                                           aquatrack::ui::GlyphStyle::Duotone));
+  action->setIcon(aquatrack::ui::glyphIcon(glyph, 20, palette::TextSecondary, palette::TextPrimary));
+  action->setProperty("glyph", int(glyph));
   QString plain = text;
   plain.replace(QStringLiteral("&&"), QStringLiteral("&")).remove(QStringLiteral("…"));
   action->setToolTip(keys.isEmpty() ? plain : QStringLiteral("%1  (%2)").arg(plain, keys));
@@ -93,14 +81,14 @@ void MainWindow::buildCommands() {
   auto *addVideos = command(QStringLiteral("addVideos"), QStringLiteral("Add videos…"), Glyph::Video, {},
                             [this] { emit m_dashboard->addVideosRequested(); });
   auto *addFolder = command(QStringLiteral("addFolder"), QStringLiteral("Add video folder…"),
-                            Glyph::Files, {}, [this] { emit m_videos->addVideoFolderRequested(); });
+                            Glyph::AddFolder, {}, [this] { emit m_videos->addVideoFolderRequested(); });
   auto *addSequenceFolderCommand =
-      command(QStringLiteral("addSequenceFolder"), QStringLiteral("Add sequence folder…"), Glyph::Import, {},
+      command(QStringLiteral("addSequenceFolder"), QStringLiteral("Add sequence folder…"), Glyph::SequenceFolder, {},
               [this] { addSequenceFolder(); });
   addSequenceFolderCommand->setToolTip(QStringLiteral("Add sequence folder: an AquaTrack sequence of videos, "
                                                "or a BrackishMOT / MOTChallenge folder of frames"));
   // On the Videos page it makes the sequence from the videos selected there.
-  auto *newSequence = command(QStringLiteral("newSequence"), QStringLiteral("New sequence…"), Glyph::Add,
+  auto *newSequence = command(QStringLiteral("newSequence"), QStringLiteral("New sequence…"), Glyph::NewSequence,
                               {}, [this] {
                                 if (m_pages->currentIndex() == int(Page::Videos))
                                   emit m_videos->createSequenceRequested(m_videos->selectedVideoPaths());
@@ -134,7 +122,7 @@ void MainWindow::buildCommands() {
                          QStringLiteral("R"), [this] { m_review->rejectSelection(); });
   auto *split = command(QStringLiteral("split"), QStringLiteral("Split track here"), Glyph::Split, {},
                         [this] { m_review->splitSelectedTrackHere(); });
-  auto *relabel = command(QStringLiteral("relabel"), QStringLiteral("Relabel species…"), Glyph::Species,
+  auto *relabel = command(QStringLiteral("relabel"), QStringLiteral("Relabel species…"), Glyph::Relabel,
                           {}, [this] { m_review->relabelSelectedBox(); });
   auto *deleteBox = command(QStringLiteral("deleteBox"), QStringLiteral("Delete box"), Glyph::Trash, {},
                             [this] { m_review->deleteSelectedBox(); });
@@ -148,7 +136,7 @@ void MainWindow::buildCommands() {
                                            "and checked; its boxes are verified and it becomes "
                                            "training data. Again to unmark."));
   auto *exportTraining =
-      command(QStringLiteral("exportTraining"), QStringLiteral("Export for retraining…"), Glyph::Train,
+      command(QStringLiteral("exportTraining"), QStringLiteral("Export for retraining…"), Glyph::TrainingSet,
               {}, [this] { m_review->exportForRetraining(); });
   exportTraining->setToolTip(QStringLiteral("Export every complete frame in the project as a "
                                             "training set (images and boxes, YOLO format)"));
@@ -168,9 +156,9 @@ void MainWindow::buildCommands() {
   auto *clearSelection = command(QStringLiteral("clearSelection"), QStringLiteral("Clear selection"),
                                  Glyph::Close, {}, [this] { m_review->clearFishSelection(); });
   auto *nextDoubtful = command(QStringLiteral("nextDoubtful"), QStringLiteral("Next doubtful track"),
-                               Glyph::StepForward, QStringLiteral("N"), [this] { m_review->stepDoubtful(1); });
+                               Glyph::ArrowRight, QStringLiteral("N"), [this] { m_review->stepDoubtful(1); });
   auto *previousDoubtful =
-      command(QStringLiteral("previousDoubtful"), QStringLiteral("Previous doubtful track"), Glyph::StepBack,
+      command(QStringLiteral("previousDoubtful"), QStringLiteral("Previous doubtful track"), Glyph::ArrowLeft,
               QStringLiteral("Shift+N"), [this] { m_review->stepDoubtful(-1); });
 
   // ---- Review page tools that are not edits -------------------------------
@@ -196,9 +184,17 @@ void MainWindow::buildCommands() {
   auto *refreshModels = command(QStringLiteral("refreshModels"), QStringLiteral("Refresh models"),
                                 Glyph::Refresh, {}, [this] { emit m_models->refreshRequested(); });
   auto *exportCsv = command(QStringLiteral("exportCsv"), QStringLiteral("Export CSV…"), Glyph::Export, {},
-                            [this] { m_export->exportAs(ExportPage::Format::Csv); });
+                            [this] {
+                              if (m_exportStale)
+                                refreshExport();
+                              m_export->exportAs(ExportPage::Format::Csv);
+                            });
   auto *exportMot = command(QStringLiteral("exportMot"), QStringLiteral("Export MOTChallenge…"),
-                            Glyph::Tracks, {}, [this] { m_export->exportAs(ExportPage::Format::MotChallenge); });
+                            Glyph::Tracks, {}, [this] {
+                              if (m_exportStale)
+                                refreshExport();
+                              m_export->exportAs(ExportPage::Format::MotChallenge);
+                            });
 
   // ---- View ----------------------------------------------------------------
   struct Destination {
@@ -226,11 +222,25 @@ void MainWindow::buildCommands() {
                                   {}, [this] { isFullScreen() ? showNormal() : showFullScreen(); }),
                           QKeySequence(Qt::Key_F11));
 
+  auto *search = bind(command(QStringLiteral("search"), QStringLiteral("Search everything…"), Glyph::Search, {},
+                              [this] { showPalette(); }),
+                      QKeySequence(Qt::CTRL | Qt::Key_K));
+  auto *activity = command(QStringLiteral("activity"), QStringLiteral("Activity and warnings"), Glyph::Bell, {},
+                           [this] { showWarnings(); });
+  auto *history = command(QStringLiteral("history"), QStringLiteral("Project history…"), Glyph::History, {},
+                          [this] { showHistory(); });
+  auto *exportReport = command(QStringLiteral("exportReport"), QStringLiteral("Export PDF report…"),
+                               Glyph::Report, {}, [this] {
+                                 if (m_exportStale)
+                                   refreshExport();
+                                 m_export->exportAs(ExportPage::Format::Report);
+                               });
+
   // ---- Help ------------------------------------------------------------------
   auto *help = bind(command(QStringLiteral("help"), QStringLiteral("AquaTrack+ help"), Glyph::Help, {},
                             [this] { showHelp(); }),
                     QKeySequence::HelpContents);
-  auto *shortcuts = command(QStringLiteral("shortcuts"), QStringLiteral("Keyboard shortcuts"), Glyph::Help, {},
+  auto *shortcuts = command(QStringLiteral("shortcuts"), QStringLiteral("Keyboard shortcuts"), Glyph::Keyboard, {},
                             [this] { showShortcuts(); });
 
   // Window-wide keys work from anywhere in the window.
@@ -246,7 +256,7 @@ void MainWindow::buildCommands() {
   file->addSeparator();
   file->addActions({addVideos, addFolder, addSequenceFolderCommand, newSequence, addFromDatasets});
   file->addSeparator();
-  file->addActions({importAnnotations, exportData, exportTraining});
+  file->addActions({importAnnotations, exportData, exportReport, exportTraining});
   file->addSeparator();
   file->addAction(quit);
   auto *edit = bar->addMenu(QStringLiteral("Edit"));
@@ -264,14 +274,28 @@ void MainWindow::buildCommands() {
   selection->addSeparator();
   selection->addActions({nextDoubtful, previousDoubtful});
   auto *view = bar->addMenu(QStringLiteral("View"));
+  view->addAction(search);
+  view->addSeparator();
   view->addActions(pages);
+  view->addSeparator();
+  view->addActions({history, activity});
   view->addSeparator();
   view->addAction(fullScreen);
   auto *helpMenu = bar->addMenu(QStringLiteral("Help"));
   helpMenu->addActions({help, shortcuts});
+  // Rounded menus: without this the square window shows at the corners.
+  for (auto *menu : bar->findChildren<QMenu *>(Qt::FindDirectChildrenOnly)) {
+    menu->setWindowFlags(menu->windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+    menu->setAttribute(Qt::WA_TranslucentBackground);
+  }
   m_header->setMenuBar(bar);
 
   // ---- Each page's command bar ----------------------------------------------
+  // The usual next step on a page, filled so it is found first.
+  addVideos->setProperty("barPrimary", true);
+  importRuns->setProperty("barPrimary", true);
+  exportSummary->setProperty("barPrimary", true);
+  scanDatasets->setProperty("barPrimary", true);
   m_pageCommands[int(Page::Dashboard)] = {newProject, openProject, saveProject, nullptr,
                                           addVideos,  addFolder,   addSequenceFolderCommand, newSequence,
                                           nullptr,    exportData};
@@ -309,6 +333,9 @@ void MainWindow::refreshCommandState() {
     if (auto *action = m_commands.value(QString::fromLatin1(id)); action && action->isEnabled() != on)
       action->setEnabled(on);
   };
+  enable("history", project);
+  for (const char *id : {"exportCsv", "exportMot", "exportReport"})
+    enable(id, m_review->hasObservations());
   enable("saveProject", project && m_projectController->isDirty());
   for (const char *id : {"addVideos", "addFolder", "addSequenceFolder", "newSequence", "addFromDatasets"})
     enable(id, project);
@@ -332,7 +359,7 @@ void MainWindow::refreshCommandState() {
   enable("drawTool", editing);
   enable("selectAll", onReview && state.mediaOpen);
   enable("clearSelection", onReview && state.selected > 0);
-  enable("nextDoubtful", onReview && state.queue > 0);
+  enable("nextDoubtful", onReview && (state.queue > 0 || state.unchecked));
   enable("previousDoubtful", onReview && state.queue > 0);
   enable("detect", onReview && state.mediaOpen);
   enable("snapshot", onReview && state.mediaOpen);
@@ -359,6 +386,7 @@ void MainWindow::showShortcuts() {
       QStringLiteral(
           "<b>Anywhere</b><br>"
           "Ctrl+N new project &nbsp;·&nbsp; Ctrl+O open &nbsp;·&nbsp; Ctrl+Shift+S save project<br>"
+          "Ctrl+K search commands, videos and tracks<br>"
           "Ctrl+1–7 go to a page &nbsp;·&nbsp; Ctrl+, settings &nbsp;·&nbsp; F11 full screen "
           "&nbsp;·&nbsp; F1 help<br><br>"
           "<b>Review: playing</b><br>"

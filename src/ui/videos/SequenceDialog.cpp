@@ -55,8 +55,8 @@ SequenceDialog::SequenceDialog(const QString& title, const QString& name,
     setStyleSheet(QStringLiteral("SequenceDialog { background: %1; }").arg(palette::Surface.name()));
 
     auto* body = new QVBoxLayout(this);
-    body->setContentsMargins(22, 20, 22, 18);
-    body->setSpacing(10);
+    body->setContentsMargins(24, 24, 24, 16);
+    body->setSpacing(8);
 
     body->addWidget(sectionLabel(QStringLiteral("Name"), this));
     m_name = new QLineEdit(name, this);
@@ -68,7 +68,7 @@ SequenceDialog::SequenceDialog(const QString& title, const QString& name,
     m_problem->setWordWrap(true);
     body->addWidget(m_problem);
 
-    body->addSpacing(6);
+    body->addSpacing(8);
     auto* clipsHead = new QHBoxLayout;
     clipsHead->setContentsMargins(0, 0, 0, 0);
     clipsHead->addWidget(sectionLabel(QStringLiteral("Clips in play order"), this));
@@ -79,7 +79,7 @@ SequenceDialog::SequenceDialog(const QString& title, const QString& name,
 
     auto* row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(10);
+    row->setSpacing(8);
     m_list = new QListWidget(this);
     m_list->setObjectName(QStringLiteral("sequenceClips"));
     m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -96,9 +96,9 @@ SequenceDialog::SequenceDialog(const QString& title, const QString& name,
 
     auto* side = new QVBoxLayout;
     side->setContentsMargins(0, 0, 0, 0);
-    side->setSpacing(6);
+    side->setSpacing(8);
     auto* add = textButton(QStringLiteral("Add videos..."), this);
-    add->setIcon(glyphIcon(Glyph::Video, 15, palette::TextSecondary, palette::TextPrimary));
+    setLabelIcon(add, Glyph::Video, 15, palette::TextSecondary, palette::TextPrimary);
     connect(add, &QPushButton::clicked, this, &SequenceDialog::addVideos);
     m_up = textButton(QStringLiteral("Move up"), this);
     connect(m_up, &QPushButton::clicked, this, [this] { moveSelected(-1); });

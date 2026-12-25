@@ -56,6 +56,11 @@ private:
   QComboBox *m_mediaImport = nullptr;
   QLabel *m_recentCount = nullptr;
   QPushButton *m_clearRecent = nullptr;
+  // Appearance
+  QComboBox *m_theme = nullptr;
+  // You
+  QLineEdit *m_reviewer = nullptr;
+  QLineEdit *m_organisation = nullptr;
   // Playback
   QSpinBox *m_bufferSize = nullptr;
   // Export
