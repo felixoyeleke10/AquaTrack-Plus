@@ -48,6 +48,9 @@ bool ModelRegistry::loadManifest(const QString& path, models::ModelManifest& man
     const auto metrics = object[QStringLiteral("metrics")].toObject();
     for (auto it = metrics.begin(); it != metrics.end(); ++it)
         candidate.metrics[it.key().toStdString()] = it.value().toDouble();
+    if (const double confidence = object[QStringLiteral("confidence")].toDouble(0.0);
+        confidence > 0.0 && confidence < 1.0)
+        candidate.confidence = confidence;
 
     const QString artifact = object[QStringLiteral("artifact")].toString();
     if (artifact.isEmpty()) {

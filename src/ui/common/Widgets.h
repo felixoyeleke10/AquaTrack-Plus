@@ -5,7 +5,10 @@
 #include <QColor>
 #include <QFrame>
 #include <QString>
+#include <QStringList>
 #include <QWidget>
+
+#include <functional>
 
 class QHBoxLayout;
 class QLabel;
@@ -26,6 +29,15 @@ namespace aquatrack::ui {
                                       const char* role = "icon", int size = 17);
 [[nodiscard]] QPushButton* textButton(const QString& text, QWidget* parent,
                                       const char* role = "");
+// A segmented switch between sibling pages ("Models | Training data"):
+// `current` is lit, and choosing another option calls `chosen` with its index.
+[[nodiscard]] QWidget* segmentedSwitch(const QStringList& labels, int current, QWidget* parent,
+                                       std::function<void(int)> chosen);
+
+// The top of every page: its name, one line on what it is showing (the page
+// updates `summary`), and anything that belongs on the right.
+[[nodiscard]] QWidget* pageHeader(const QString& title, QLabel*& summary, QWidget* parent,
+                                  QWidget* trailing = nullptr);
 
 // A rounded pill of text, e.g. "Processed" or "High Confidence".
 class Badge final : public QWidget {
@@ -65,6 +77,7 @@ signals:
 protected:
     void paintEvent(QPaintEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
 
 private:
     bool m_checked = true;
@@ -83,6 +96,20 @@ signals:
 
 private:
     ToggleSwitch* m_toggle = nullptr;
+};
+
+// A thin rounded bar filled to a ratio.
+class RatioBar final : public QWidget {
+public:
+    explicit RatioBar(QWidget* parent = nullptr, int height = 6);
+    void setRatio(double ratio, const QColor& fill);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    double m_ratio = 0.0;
+    QColor m_fill;
 };
 
 // Large figure over a caption, used in the survey summary.

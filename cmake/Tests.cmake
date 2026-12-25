@@ -57,6 +57,18 @@ add_executable(aquatrack-project-store-tests
 target_link_libraries(aquatrack-project-store-tests PRIVATE aquatrack-data)
 add_test(NAME AquaTrackProjectStore COMMAND aquatrack-project-store-tests)
 
+add_executable(aquatrack-media-importer-tests
+    tests/unit/native/MediaImporterTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-media-importer-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-media-importer-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackMediaImporter COMMAND aquatrack-media-importer-tests)
+
+add_executable(aquatrack-media-pipeline-tests
+    tests/unit/native/MediaPipelineTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-media-pipeline-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-media-pipeline-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackMediaPipeline COMMAND aquatrack-media-pipeline-tests)
+
 add_executable(aquatrack-project-controller-tests
     tests/unit/native/ProjectControllerTests.cpp tests/unit/native/TestSupport.h)
 target_link_libraries(aquatrack-project-controller-tests PRIVATE aquatrack-application)
@@ -104,6 +116,31 @@ target_include_directories(aquatrack-ui-smoke-tests PRIVATE ${PROJECT_SOURCE_DIR
 target_link_libraries(aquatrack-ui-smoke-tests PRIVATE aquatrack-ui)
 add_test(NAME AquaTrackUiSmoke COMMAND aquatrack-ui-smoke-tests)
 
+add_executable(aquatrack-ui-wiring-tests tests/ui/MainWindowWiringTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-ui-wiring-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-ui-wiring-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackUiWiring COMMAND aquatrack-ui-wiring-tests)
+
+add_executable(aquatrack-workspace-tools-tests tests/ui/WorkspaceToolsTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-workspace-tools-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-workspace-tools-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackWorkspaceTools COMMAND aquatrack-workspace-tools-tests)
+
+add_executable(aquatrack-project-flow-tests tests/ui/ProjectFlowTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-project-flow-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-project-flow-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackProjectFlow COMMAND aquatrack-project-flow-tests)
+
+add_executable(aquatrack-datasets-page-tests tests/ui/DatasetsPageTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-datasets-page-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-datasets-page-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackDatasetsPage COMMAND aquatrack-datasets-page-tests)
+
+add_executable(aquatrack-glyph-tests tests/ui/GlyphTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-glyph-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-glyph-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackGlyphs COMMAND aquatrack-glyph-tests)
+
 add_executable(aquatrack-models-page-tests tests/ui/ModelsPageTests.cpp tests/unit/native/TestSupport.h)
 target_include_directories(aquatrack-models-page-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
 target_link_libraries(aquatrack-models-page-tests PRIVATE aquatrack-ui)
@@ -114,3 +151,81 @@ target_include_directories(aquatrack-videos-page-tests PRIVATE ${PROJECT_SOURCE_
 target_link_libraries(aquatrack-videos-page-tests PRIVATE aquatrack-ui)
 add_test(NAME AquaTrackVideosPage COMMAND aquatrack-videos-page-tests)
 add_test(NAME AquaTrackCliHelp COMMAND aquatrack-cli --help)
+
+add_executable(aquatrack-review-video-tests tests/ui/ReviewVideoTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-review-video-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-review-video-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackReviewVideo COMMAND aquatrack-review-video-tests)
+# It times 1080p playback, so nothing else may compete for the processor.
+set_tests_properties(AquaTrackReviewVideo PROPERTIES RUN_SERIAL TRUE)
+
+add_executable(aquatrack-project-switch-tests tests/ui/ProjectSwitchTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-project-switch-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-project-switch-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackProjectSwitch COMMAND aquatrack-project-switch-tests)
+
+add_executable(aquatrack-sequence-editing-tests
+    tests/unit/native/SequenceEditingTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-sequence-editing-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-sequence-editing-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackSequenceEditing COMMAND aquatrack-sequence-editing-tests)
+
+add_executable(aquatrack-sequence-edit-flow-tests tests/ui/SequenceEditFlowTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-sequence-edit-flow-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-sequence-edit-flow-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackSequenceEditFlow COMMAND aquatrack-sequence-edit-flow-tests)
+
+add_executable(aquatrack-inspector-tabs-tests tests/ui/InspectorTabsTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-inspector-tabs-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-inspector-tabs-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackInspectorTabs COMMAND aquatrack-inspector-tabs-tests)
+
+add_executable(aquatrack-project-summary-tests
+    tests/unit/native/ProjectSummaryTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-project-summary-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-project-summary-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackProjectSummary COMMAND aquatrack-project-summary-tests)
+
+add_executable(aquatrack-footage-reuse-tests
+    tests/unit/native/FootageReuseTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-footage-reuse-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-footage-reuse-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackFootageReuse COMMAND aquatrack-footage-reuse-tests)
+
+add_executable(aquatrack-training-export-tests
+    tests/unit/native/TrainingExportTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-training-export-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-training-export-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackTrainingExport COMMAND aquatrack-training-export-tests)
+
+add_executable(aquatrack-track-quality-tests
+    tests/unit/native/TrackQualityTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-track-quality-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-track-quality-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackTrackQuality COMMAND aquatrack-track-quality-tests)
+
+add_executable(aquatrack-detection-merge-tests
+    tests/unit/native/DetectionMergeTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-detection-merge-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-detection-merge-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackDetectionMerge COMMAND aquatrack-detection-merge-tests)
+
+add_executable(aquatrack-frame-complete-tests tests/ui/FrameCompleteTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-frame-complete-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-frame-complete-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackFrameComplete COMMAND aquatrack-frame-complete-tests)
+
+add_executable(aquatrack-retraining-tests tests/ui/RetrainingTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-retraining-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-retraining-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackRetraining COMMAND aquatrack-retraining-tests)
+
+add_executable(aquatrack-draw-box-tests tests/ui/DrawBoxTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-draw-box-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-draw-box-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackDrawBox COMMAND aquatrack-draw-box-tests)
+
+add_executable(aquatrack-cli-tests tests/unit/native/CliTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-cli-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-cli-tests PRIVATE aquatrack-data)
+add_test(NAME AquaTrackCli COMMAND aquatrack-cli-tests $<TARGET_FILE:aquatrack-cli>)

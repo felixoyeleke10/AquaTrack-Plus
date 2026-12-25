@@ -26,6 +26,8 @@ class AnalyticsPage final : public QWidget {
 public:
     explicit AnalyticsPage(QWidget* parent = nullptr);
 
+    // The model and settings behind the counts, in one line.
+    void setMethod(const QString& method);
     void setObservations(const std::vector<aquatrack::domain::Observation>& observations,
                          const QString& sourceName = {});
 
@@ -39,7 +41,7 @@ private:
 
     QLabel* m_source = nullptr;
     QLabel* m_status = nullptr;
-    QPushButton* m_export = nullptr;
+    QLabel* m_method = nullptr;
 
     aquatrack::ui::MetricTile* m_totalObservations = nullptr;
     aquatrack::ui::MetricTile* m_uniqueTracks = nullptr;

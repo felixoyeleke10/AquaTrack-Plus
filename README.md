@@ -33,7 +33,7 @@ In the app, choose **Open sequence** and select a directory containing
 `seqinfo.ini`, `img1`, and `gt\gt.txt`, for example:
 
 ```text
-C:\Users\oyele\Downloads\archive\BrackishMOT\train\brackishMOT-51
+D:\data\BrackishMOT\train\brackishMOT-51
 ```
 
 Run native tests with:
@@ -41,6 +41,48 @@ Run native tests with:
 ```powershell
 .\test_cpp.bat
 ```
+
+### Video review, detection and tracking
+
+Review opens three kinds of media, all on one frame-numbered timeline:
+
+- **Video files** (MP4, MOV, MKV, AVI, ...) play directly from the original
+  file. Frames are decoded on a worker thread by one long-running FFmpeg
+  process per clip (1080p sustains >100 fps; seeks are frame-accurate), so
+  scrubbing and playback never block the UI. The build copies `ffmpeg.exe`
+  and `ffprobe.exe` next to `AquaTrack.exe` when it can find them
+  (`winget install Gyan.FFmpeg`).
+- **Sequences**: select several videos on the Videos page and choose
+  *New sequence*. The videos are referenced, not converted; a
+  `sequence.json` in `media/sequences/<name>/` lists them in play order, beside a
+  README.txt saying how to open it. Double-click a
+  sequence to browse its clips; double-click a clip to open Review there.
+- Existing **BrackishMOT sequences** (`seqinfo.ini`, `img1/`, `gt/gt.txt`) open the same way; a sequence is a sequence whether its frames are stored as video or as images.
+
+**Detect & track** runs the active detector from the project's model registry
+(import it from `runs/` on the Models page) with BoT-SORT (the default, with
+camera-motion compensation), ByteTrack or the IoU tracker,
+using the checkout's `.venv` (`python -m aquatrack.analyze`), and loads the
+tracks for review as unverified model detections. **Import annotations** loads
+ground truth from MOTChallenge `gt.txt` or COCO tracking JSON.
+
+The same steps are scriptable:
+
+```powershell
+build\aquatrack-cli.exe project sequence <file.aqp> "Transect A" a.mp4 b.mp4
+build\aquatrack-cli.exe project model <file.aqp> runs\detect\<run>\weights\best.pt
+build\aquatrack-cli.exe project annotations <file.aqp> media\a.mp4 gt.txt
+build\aquatrack-cli.exe project analyze <file.aqp> media\a.mp4 --model <id>
+```
+
+Annotations are stored by media name, so two items in a project cannot share
+one. `analyze` keeps boxes a reviewer verified; `--replace-verified` discards
+them. `annotations` replaces everything recorded for that item.
+
+SFISHTRACK annotations are made on resampled frame extractions, so annotation
+frame k is not MP4 frame k. `tools/sfishtrack_to_mot.py` aligns each annotated
+image to its MP4 frame by content and writes a MOTChallenge `gt.txt`; it
+refuses to write one when the images do not match the video.
 
 The `src/inference/IDetector.h` interface is the extension point for an
 ONNX Runtime or TensorRT detector. Dataset parsing and tracking stay in the C++
@@ -129,14 +171,12 @@ pip install -e ".[dev]"
 Analyze a video:
 
 ```powershell
-aquatrack path\to\survey.mp4 --output outputs
+aquatrack path\to\survey.mp4 --weights models\fish_detector.pt --output outputs
 ```
 
-The first run may download the configured YOLO weights. To use custom weights:
-
-```powershell
-aquatrack survey.mp4 --weights models\fish_detector.pt --confidence 0.4
-```
+Give it a detector trained on fish. The weights named in `configs/default.yaml`
+(`yolo11n.pt`) are the general COCO model, which has no fish class; with those
+the command stops and says so. `--confidence 0.4` overrides the threshold.
 
 ## Outputs
 
@@ -205,9 +245,9 @@ Report:
 - Performance by visibility, habitat, depth, and apparent fish size
 - Throughput in frames per second on CPU and GPU
 
-The next production milestone is a ByteTrack or BoT-SORT adapter evaluated
-against this IoU baseline, followed by an annotation-correction workflow and
-fine-tuning on BrackishMOT, SFISHTRACK, or project-specific survey video.
+BoT-SORT and ByteTrack (through Ultralytics) are now available beside this IoU
+baseline. The next production milestones are an annotation-correction workflow
+and fine-tuning on BrackishMOT, SFISHTRACK, or project-specific survey video.
 
 ## Prepare BrackishMOT
 
@@ -216,8 +256,8 @@ truth, not ordinary video files. Convert it to a six-class YOLO dataset with:
 
 ```powershell
 python tools\prepare_brackishmot.py `
-  --source "C:\Users\oyele\Downloads\archive\BrackishMOT" `
-  --output "C:\Users\oyele\Downloads\archive\BrackishMOT-YOLO"
+  --source "D:\data\BrackishMOT" `
+  --output "D:\data\BrackishMOT-YOLO"
 ```
 
 The converter preserves the official test sequences, creates a deterministic
@@ -238,7 +278,7 @@ To merge the original `fish` and `small fish` categories into one binary class:
 
 ```powershell
 python tools\prepare_brackishmot.py `
-  --source "C:\Users\oyele\Downloads\archive\BrackishMOT" `
+  --source "D:\data\BrackishMOT" `
   --output data\brackishmot_fish `
   --fish-only
 ```
@@ -247,7 +287,7 @@ Render the supplied ground truth for a sequence before training:
 
 ```powershell
 python tools\preview_brackishmot.py `
-  --sequence "C:\Users\oyele\Downloads\archive\BrackishMOT\train\brackishMOT-51" `
+  --sequence "D:\data\BrackishMOT\train\brackishMOT-51" `
   --output outputs\brackishMOT-51_ground_truth.mp4 `
   --fish-only
 ```
@@ -256,7 +296,7 @@ Train a YOLO model after preparation:
 
 ```powershell
 python tools\train_brackishmot.py `
-  --data "C:\Users\oyele\Downloads\archive\BrackishMOT-YOLO\dataset.yaml" `
+  --data "D:\data\BrackishMOT-YOLO\dataset.yaml" `
   --epochs 75 `
   --image-size 960 `
   --batch 8 `

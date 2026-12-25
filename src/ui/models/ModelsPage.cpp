@@ -3,8 +3,10 @@
 #include "ui/AppTheme.h"
 #include "ui/common/Charts.h"
 #include "ui/common/Glyphs.h"
+#include "ui/common/TableKit.h"
 #include "ui/common/Widgets.h"
 
+#include <QHash>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -15,6 +17,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QTableWidget>
@@ -22,6 +25,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 using namespace aquatrack::ui;
 namespace models = aquatrack::models;
@@ -76,6 +80,28 @@ QString formatBytes(qint64 bytes)
     return QStringLiteral("%1 MB").arg(bytes / kMegabyte, 0, 'f', 1);
 }
 
+// "map50_95" as people write it: "mAP50-95".
+QString metricName(const std::string& key)
+{
+    static const QHash<QString, QString> names{
+        {QStringLiteral("map50_95"), QStringLiteral("mAP50-95")},
+        {QStringLiteral("map50"), QStringLiteral("mAP50")},
+        {QStringLiteral("map"), QStringLiteral("mAP")},
+        {QStringLiteral("f1"), QStringLiteral("F1")},
+        {QStringLiteral("precision"), QStringLiteral("Precision")},
+        {QStringLiteral("recall"), QStringLiteral("Recall")},
+        // Measured on this project's own held-out frames.
+        {QStringLiteral("project_f1"), QStringLiteral("F1 (your frames)")},
+        {QStringLiteral("project_precision"), QStringLiteral("Precision (your frames)")},
+        {QStringLiteral("project_recall"), QStringLiteral("Recall (your frames)")},
+        {QStringLiteral("tuned_f1"), QStringLiteral("F1 (tuned)")},
+        {QStringLiteral("tuned_precision"), QStringLiteral("Precision (tuned)")},
+        {QStringLiteral("tuned_recall"), QStringLiteral("Recall (tuned)")},
+    };
+    const QString name = QString::fromStdString(key);
+    return names.value(name, QString(name).replace(QLatin1Char('_'), QLatin1Char(' ')));
+}
+
 // The metric a reviewer scans a detector list for, if the manifest has one.
 QString headlineMetric(const std::map<std::string, double>& metrics)
 {
@@ -83,20 +109,21 @@ QString headlineMetric(const std::map<std::string, double>& metrics)
         const auto found = metrics.find(preferred);
         if (found != metrics.end())
             return QStringLiteral("%1 %2")
-                .arg(QString::fromStdString(found->first))
+                .arg(metricName(found->first))
                 .arg(found->second, 0, 'f', 3);
     }
     if (metrics.empty())
         return QStringLiteral("—");
     const auto& first = *metrics.begin();
     return QStringLiteral("%1 %2")
-        .arg(QString::fromStdString(first.first))
+        .arg(metricName(first.first))
         .arg(first.second, 0, 'f', 3);
 }
 
 QWidget* detailRow(const QString& caption, QLabel*& value, QWidget* parent)
 {
     auto* row = new QWidget(parent);
+    row->setProperty("role", "bare");
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
@@ -114,35 +141,15 @@ QWidget* detailRow(const QString& caption, QLabel*& value, QWidget* parent)
 ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
 {
     auto* page = new QVBoxLayout(this);
-    page->setContentsMargins(24, 20, 24, 20);
+    page->setContentsMargins(24, 24, 24, 24);
     page->setSpacing(12);
 
     // ---- Heading -------------------------------------------------------
-    auto* head = new QHBoxLayout;
-    head->setContentsMargins(0, 0, 0, 0);
-    head->setSpacing(10);
-
-    auto* titles = new QVBoxLayout;
-    titles->setContentsMargins(0, 0, 0, 0);
-    titles->setSpacing(1);
-    titles->addWidget(sectionLabel(QStringLiteral("Model registry"), this));
-    titles->addWidget(typedLabel(QStringLiteral("Models"), "display", this));
-    m_rootLabel = typedLabel(QStringLiteral("No registry open"), "dim", this);
-    titles->addWidget(m_rootLabel);
-    head->addLayout(titles);
-    head->addStretch();
-
-    m_refresh = textButton(QStringLiteral("Refresh"), this);
-    m_refresh->setIcon(glyphIcon(Glyph::Refresh, 15, palette::TextSecondary, palette::TextPrimary));
-    m_refresh->setEnabled(false);
-    connect(m_refresh, &QPushButton::clicked, this, &ModelsPage::refreshRequested);
-    head->addWidget(m_refresh, 0, Qt::AlignBottom);
-
-    auto* scan = textButton(QStringLiteral("Scan registry"), this, "primary");
-    scan->setIcon(glyphIcon(Glyph::Datasets, 15, Qt::white, Qt::white));
-    connect(scan, &QPushButton::clicked, this, &ModelsPage::scanRequested);
-    head->addWidget(scan, 0, Qt::AlignBottom);
-    page->addLayout(head);
+    page->addWidget(pageHeader(
+        QStringLiteral("Models"), m_rootLabel, this,
+        segmentedSwitch({QStringLiteral("Models"), QStringLiteral("Training data")}, 0,
+                                      this, [this](int) { emit datasetsRequested(); })));
+    m_rootLabel->setText(QStringLiteral("No models folder open"));
 
     // ---- Filters -------------------------------------------------------
     auto* filters = new QHBoxLayout;
@@ -178,13 +185,13 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
 
     auto* listColumn = new QVBoxLayout;
     listColumn->setContentsMargins(0, 0, 0, 0);
-    listColumn->setSpacing(10);
+    listColumn->setSpacing(8);
 
     m_table = new QTableWidget(0, 6, this);
     m_table->setHorizontalHeaderLabels({QStringLiteral("Model"), QStringLiteral("Type"),
                                         QStringLiteral("Backend"), QStringLiteral("Input"),
-                                        QStringLiteral("Headline metric"),
-                                        QStringLiteral("Artifact")});
+                                        QStringLiteral("Accuracy"),
+                                        QStringLiteral("File size")});
     m_table->verticalHeader()->setVisible(false);
     m_table->setShowGrid(false);
     m_table->setAlternatingRowColors(true);
@@ -192,9 +199,12 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->horizontalHeader()->setHighlightSections(false);
+    m_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < 6; ++column)
         m_table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    setUpTable(m_table, QStringLiteral("models"), {3, 4, 5});
+    filters->addWidget(tableOptionsButton(m_table, this));
     connect(m_table, &QTableWidget::currentCellChanged, this,
             [this](int row, int, int, int) { showDetail(row); });
     listColumn->addWidget(m_table, 1);
@@ -203,8 +213,8 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
     // of models, so a broken manifest cannot be mistaken for a usable one.
     m_warningCard = card(this);
     auto* warningBody = new QVBoxLayout(m_warningCard);
-    warningBody->setContentsMargins(12, 10, 12, 11);
-    warningBody->setSpacing(7);
+    warningBody->setContentsMargins(12, 12, 12, 12);
+    warningBody->setSpacing(8);
     auto* warningHead = new QHBoxLayout;
     warningHead->setContentsMargins(0, 0, 0, 0);
     auto* warningIcon = new QLabel(m_warningCard);
@@ -235,21 +245,18 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
 
     auto* detailHost = new QWidget(scroll);
     auto* detailColumn = new QVBoxLayout(detailHost);
-    detailColumn->setContentsMargins(14, 13, 14, 14);
-    detailColumn->setSpacing(10);
+    detailColumn->setContentsMargins(16, 12, 16, 16);
+    detailColumn->setSpacing(8);
 
-    m_detailEmpty = typedLabel(
-        QStringLiteral("Select a model to see its backend, input size, classes, metrics and "
-                       "artifact.\n\nA registry is any folder tree containing model.json files. "
-                       "Each one needs id, name, type, backend, input and artifact."),
-        "dim", detailHost);
+    m_detailEmpty = typedLabel(QString(), "dim", detailHost);
     m_detailEmpty->setWordWrap(true);
     detailColumn->addWidget(m_detailEmpty);
 
     m_detailBody = new QWidget(detailHost);
+    m_detailBody->setProperty("role", "bare");
     auto* detail = new QVBoxLayout(m_detailBody);
     detail->setContentsMargins(0, 0, 0, 0);
-    detail->setSpacing(9);
+    detail->setSpacing(8);
 
     m_detailName = typedLabel(QStringLiteral("—"), "subtitle", m_detailBody);
     m_detailName->setWordWrap(true);
@@ -261,7 +268,7 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
 
     auto* badges = new QHBoxLayout;
     badges->setContentsMargins(0, 0, 0, 0);
-    badges->setSpacing(6);
+    badges->setSpacing(8);
     m_detailType = new Badge(m_detailBody);
     m_detailState = new Badge(m_detailBody);
     badges->addWidget(m_detailType);
@@ -273,7 +280,7 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
     detail->addWidget(detailRow(QStringLiteral("Backend"), m_detailBackend, m_detailBody));
     detail->addWidget(detailRow(QStringLiteral("Precision"), m_detailPrecision, m_detailBody));
     detail->addWidget(detailRow(QStringLiteral("Input"), m_detailInput, m_detailBody));
-    detail->addWidget(detailRow(QStringLiteral("Artifact"), m_detailArtifact, m_detailBody));
+    detail->addWidget(detailRow(QStringLiteral("File"), m_detailArtifact, m_detailBody));
 
     detail->addWidget(divider(m_detailBody));
     detail->addWidget(sectionLabel(QStringLiteral("Classes"), m_detailBody));
@@ -284,15 +291,16 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
     detail->addWidget(divider(m_detailBody));
     detail->addWidget(sectionLabel(QStringLiteral("Reported metrics"), m_detailBody));
     m_detailMetrics = new BarList(m_detailBody);
+    m_detailMetrics->setMaximum(1.0);  // scores out of 1, not relative to the best one
     m_detailMetrics->setEmptyText(QStringLiteral("No metrics in this manifest"));
-    m_detailMetrics->setMinimumHeight(74);
+    m_detailMetrics->setMinimumHeight(74);  // grows with its rows
     detail->addWidget(m_detailMetrics);
 
     detail->addWidget(divider(m_detailBody));
     m_activate = textButton(QStringLiteral("Set as active detector"), m_detailBody, "primary");
     // Its label changes with the selection, so give it a stable handle.
     m_activate->setObjectName(QStringLiteral("activateDetector"));
-    m_activate->setIcon(glyphIcon(Glyph::Models, 15, Qt::white, Qt::white));
+    setLabelIcon(m_activate, Glyph::Models, 15, palette::OnAccent, palette::OnAccent);
     connect(m_activate, &QPushButton::clicked, this, [this] {
         if (const auto* entry = selectedEntry())
             emit activeDetectorRequested(QString::fromStdString(entry->manifest.id));
@@ -300,7 +308,7 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
     detail->addWidget(m_activate);
 
     m_reveal = textButton(QStringLiteral("Show in folder"), m_detailBody);
-    m_reveal->setIcon(glyphIcon(Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary));
+    setLabelIcon(m_reveal, Glyph::Files, 15, palette::TextSecondary, palette::TextPrimary);
     connect(m_reveal, &QPushButton::clicked, this, [this] {
         const auto* entry = selectedEntry();
         if (!entry)
@@ -324,9 +332,11 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
 void ModelsPage::setRegistry(const QString& root, const QVector<aquatrack::data::ModelEntry>& entries,
                              const QStringList& warnings)
 {
+    if (const auto* current = selectedEntry())
+        m_pendingSelection = QString::fromStdString(current->manifest.id);
+    m_visible.clear();
     m_entries = entries;
     m_rootLabel->setText(root.isEmpty() ? QStringLiteral("No registry open") : root);
-    m_refresh->setEnabled(!root.isEmpty());
 
     m_warningList->clear();
     const QString prefix = QDir::fromNativeSeparators(root) + QLatin1Char('/');
@@ -356,8 +366,8 @@ void ModelsPage::applyFilter()
 
     // Refreshing or filtering should not throw away what the operator was
     // looking at, so remember it by id and restore it afterwards.
-    QString previousId;
-    if (const auto* current = selectedEntry())
+    QString previousId = std::exchange(m_pendingSelection, QString());
+    if (const auto* current = selectedEntry(); previousId.isEmpty() && current)
         previousId = QString::fromStdString(current->manifest.id);
 
     m_visible.clear();
@@ -386,11 +396,11 @@ void ModelsPage::applyFilter()
         auto* name = new QTableWidgetItem(QString::fromStdString(manifest.displayName)
                                           + (active ? QStringLiteral("   ● active") : QString()));
         if (active)
-            name->setForeground(palette::Accent);
+            name->setForeground(palette::AccentHover);
         m_table->setItem(row, 0, name);
 
         auto* type = new QTableWidgetItem(typeLabel(manifest.type));
-        type->setForeground(typeColor(manifest.type));
+        type->setForeground(palette::TextSecondary);
         m_table->setItem(row, 1, type);
 
         m_table->setItem(row, 2,
@@ -407,10 +417,20 @@ void ModelsPage::applyFilter()
         m_table->setItem(row, 5, artifact);
     }
 
+    // Say how to fill an empty registry rather than only that it is empty.
+    m_detailEmpty->setText(
+        m_entries.isEmpty()
+            ? QStringLiteral("No models here yet.\n\nUse Import models to bring in trained "
+                             "weights: point it at a training runs folder (such as runs\\) and "
+                             "pick the runs you want, or choose a single .pt or .onnx file. "
+                             "Each model is copied into the project's models folder with a "
+                             "model.json describing it.")
+            : QStringLiteral("Select a model to see its backend, input size, classes, metrics "
+                             "and artifact."));
     if (m_entries.isEmpty())
         m_summary->setText(QStringLiteral("No models found"));
     else
-        m_summary->setText(QStringLiteral("%1 of %2 model(s)")
+        m_summary->setText(QStringLiteral("%1 of %2 models")
                                .arg(m_visible.size())
                                .arg(m_entries.size()));
 
@@ -494,7 +514,7 @@ void ModelsPage::showDetail(int entryIndex)
     QVector<BarRow> metrics;
     for (const auto& [name, value] : manifest.metrics) {
         BarRow row;
-        row.badge = QString::fromStdString(name);
+        row.badge = metricName(name);
         row.color = typeColor(manifest.type);
         // Manifest metrics are conventionally 0..1 scores; anything larger is
         // still drawn, scaled against the largest value present.

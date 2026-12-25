@@ -1,0 +1,7 @@
+<RCC>
+  <qresource prefix="/aquatrack">
+    <file>check.svg</file>
+    <file>caret-down.svg</file>
+    <file>caret-up.svg</file>
+  </qresource>
+</RCC>

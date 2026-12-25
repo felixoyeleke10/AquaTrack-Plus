@@ -14,6 +14,9 @@ struct GroundTruth {
     float confidence = 0.0F;
     int classId = 0;
     float visibility = 0.0F;
+    // Scored below the run's detection threshold and kept by the tracker
+    // because it continues a track: drawn dashed, as the tracker's guess.
+    bool keptByTracker = false;
 };
 
 class BrackishMotSequence {
@@ -28,6 +31,8 @@ public:
     [[nodiscard]] QString imagePath(int frame) const;
     [[nodiscard]] QVector<GroundTruth> annotations(int frame) const;
     [[nodiscard]] static QString className(int classId);
+    // Inverse of className; 0 for anything that is not a BrackishMOT class.
+    [[nodiscard]] static int classIdForName(const QString& name);
 
 private:
     QString m_directory;

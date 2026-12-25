@@ -93,12 +93,15 @@ public:
 
     void setRows(QVector<BarRow> rows);
     void setEmptyText(const QString& text);
+    // The value of a full bar; by default the largest row's.
+    void setMaximum(double maximum);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
     QVector<BarRow> m_rows;
+    double m_maximum = 0.0;
     QString m_emptyText = QStringLiteral("No tracks");
 };
 

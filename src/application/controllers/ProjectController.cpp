@@ -1,5 +1,8 @@
 #include "application/controllers/ProjectController.h"
 
+#include "application/ProjectLayout.h"
+#include "data/media/MediaSource.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -31,6 +34,11 @@ bool ProjectController::createProject(const QString &path, const QString &name,
       *error = QStringLiteral("Project name is required");
     return false;
   }
+  // The folder around the manifest becomes the project: media, annotations,
+  // models, exports and snapshots each get a home inside it.
+  const ProjectLayout layout(path);
+  if (!layout.create(error))
+    return false;
   const auto now = QDateTime::currentMSecsSinceEpoch();
   domain::ProjectManifest candidate{
       .projectId =
@@ -38,11 +46,13 @@ bool ProjectController::createProject(const QString &path, const QString &name,
       .name = name.trimmed().toStdString(),
       .createdAtMs = now,
       .updatedAtMs = now,
+      .databasePath = ProjectLayout::ObservationStore,
   };
   if (!m_store.save(path, candidate, error))
     return false;
   m_manifest = std::move(candidate);
   m_path = QFileInfo(path).absoluteFilePath();
+  m_dirty = false;
   emit projectChanged();
   emit projectSaved(m_path);
   return true;
@@ -54,6 +64,7 @@ bool ProjectController::openProject(const QString &path, QString *error) {
     return false;
   m_manifest = std::move(candidate);
   m_path = QFileInfo(path).absoluteFilePath();
+  m_dirty = false;
   emit projectChanged();
   return true;
 }
@@ -67,8 +78,30 @@ bool ProjectController::saveProject(QString *error) {
   m_manifest->updatedAtMs = QDateTime::currentMSecsSinceEpoch();
   if (!m_store.save(m_path, *m_manifest, error))
     return false;
+  m_dirty = false;
   emit projectSaved(m_path);
   return true;
+}
+
+QString ProjectController::mediaNamed(const QString &name,
+                                      const QString &exceptPath) const {
+  if (!m_manifest || name.isEmpty())
+    return {};
+  const QString except =
+      exceptPath.isEmpty() ? QString() : QDir::cleanPath(QFileInfo(exceptPath).absoluteFilePath());
+  for (const auto &stored : m_manifest->mediaPaths) {
+    const QString existing = QString::fromStdString(stored);
+    if (!except.isEmpty() &&
+        QDir::cleanPath(existing).compare(except, Qt::CaseInsensitive) == 0)
+      continue;
+    if (media::MediaSource::reviewIdFor(existing) == name)
+      return existing;
+  }
+  return {};
+}
+
+QString ProjectController::conflictingMedia(const QString &path) const {
+  return mediaNamed(media::MediaSource::reviewIdFor(path), path);
 }
 
 bool ProjectController::addMedia(const QString &path, QString *error) {
@@ -82,9 +115,37 @@ bool ProjectController::addMedia(const QString &path, QString *error) {
   if (std::find(m_manifest->mediaPaths.begin(), m_manifest->mediaPaths.end(),
                 normalized) == m_manifest->mediaPaths.end()) {
     m_manifest->mediaPaths.push_back(normalized);
+    m_dirty = true;
     emit projectChanged();
   }
   return true;
+}
+
+bool ProjectController::setDetector(const QString &modelId, QString *error) {
+  if (!m_manifest) {
+    if (error)
+      *error = QStringLiteral("No project is open");
+    return false;
+  }
+  const std::string id = modelId.toStdString();
+  if (m_manifest->detectorModelId == id)
+    return true;
+  const std::string previous = m_manifest->detectorModelId;
+  m_manifest->detectorModelId = id;
+  // Written to disk now, like other settings, rather than waiting for Save.
+  // Only this field: unsaved media edits stay unsaved.
+  domain::ProjectManifest onDisk;
+  if (m_store.load(m_path, onDisk)) {
+    onDisk.detectorModelId = id;
+    if (m_store.save(m_path, onDisk, error))
+      return true;
+  } else if (!m_dirty && m_store.save(m_path, *m_manifest, error)) {
+    return true;
+  }
+  if (error && error->isEmpty())
+    *error = QStringLiteral("Could not save the project file");
+  m_manifest->detectorModelId = previous;
+  return false;
 }
 
 bool ProjectController::removeMedia(const QString &path, QString *error) {
@@ -103,6 +164,7 @@ bool ProjectController::removeMedia(const QString &path, QString *error) {
     return false;
   }
   media.erase(removed, media.end());
+  m_dirty = true;
   emit projectChanged();
   return true;
 }

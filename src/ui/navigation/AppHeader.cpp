@@ -2,157 +2,233 @@
 
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
+#include "ui/common/HoverHint.h"
 #include "ui/common/Widgets.h"
 
+#include <QApplication>
+#include <QFontMetrics>
 #include <QHBoxLayout>
-#include <QLabel>
+#include <QMenuBar>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QStyle>
-#include <QVBoxLayout>
+#include <QWindow>
 
 using aquatrack::ui::Badge;
 using aquatrack::ui::Glyph;
 using aquatrack::ui::glyphIcon;
-using aquatrack::ui::glyphPixmap;
-using aquatrack::ui::iconButton;
-using aquatrack::ui::typedLabel;
 namespace palette = aquatrack::ui::palette;
 
 namespace {
 
-struct NavEntry {
-    Glyph glyph;
-    const char* label;
-};
-
-// Order matches application::AppState::Page.
-const QVector<NavEntry> kNavigation{
-    {Glyph::Dashboard, "Dashboard"}, {Glyph::Video, "Videos"},
-    {Glyph::Review, "Review"},       {Glyph::Analytics, "Analytics"},
-    {Glyph::Datasets, "Datasets"},   {Glyph::Models, "Models"},
-};
-
-constexpr int kSettingsPage = 6;
+constexpr int kBarHeight = 54;
+constexpr int kTitleMaxText = 260;  // px of project name before it is elided
+constexpr int kTitlePadding = 14;   // the style sheet's 12, and room for its border
 
 }  // namespace
 
 AppHeader::AppHeader(QWidget* parent) : QFrame(parent)
 {
     setProperty("role", "chrome");
-    setFixedHeight(62);
+    setFixedHeight(kBarHeight);
 
     auto* row = new QHBoxLayout(this);
-    row->setContentsMargins(16, 0, 16, 0);
+    // No right margin: the caption buttons run flush to the window edge.
+    row->setContentsMargins(8, 0, 0, 0);
     row->setSpacing(0);
 
-    // ---- Brand -------------------------------------------------------
-    auto* mark = new QLabel(this);
-    mark->setFixedSize(32, 32);
-    mark->setPixmap(glyphPixmap(Glyph::Drop, 19, Qt::white));
-    mark->setAlignment(Qt::AlignCenter);
-    mark->setStyleSheet(QStringLiteral("background:%1;border-radius:8px")
-                            .arg(palette::Accent.name()));
-    row->addWidget(mark);
-    row->addSpacing(10);
+    // The app menu (File, Edit, ...) opens the bar; see setMenuBar.
+    m_menuSlot = new QHBoxLayout;
+    m_menuSlot->setContentsMargins(0, 0, 0, 0);
+    row->addLayout(m_menuSlot);
+    row->addStretch(1);
 
-    auto* brand = new QVBoxLayout;
-    brand->setContentsMargins(0, 0, 0, 0);
-    brand->setSpacing(0);
-    auto* wordmark = typedLabel(QStringLiteral("AquaTrack+"), "title", this);
-    auto* tagline =
-        typedLabel(QStringLiteral("Underwater detection, tracking & survey analysis"), "dim", this);
-    brand->addWidget(wordmark);
-    brand->addWidget(tagline);
-    row->addLayout(brand);
-    row->addSpacing(34);
-
-    // ---- Primary navigation ------------------------------------------
-    for (int index = 0; index < kNavigation.size(); ++index) {
-        const auto& entry = kNavigation.at(index);
-        auto* button = new QPushButton(QString::fromLatin1(entry.label), this);
-        button->setProperty("role", "nav");
+    // ---- Tools -------------------------------------------------------
+    const auto tool = [this, row](Glyph glyph, const QString& label) {
+        auto* button = new QPushButton(this);
+        button->setProperty("role", "tool");
         button->setCursor(Qt::PointingHandCursor);
-        button->setIcon(glyphIcon(entry.glyph, 16, palette::TextSecondary, palette::Accent));
-        button->setIconSize(QSize(16, 16));
-        connect(button, &QPushButton::clicked, this, [this, index] { emit pageRequested(index); });
-        row->addWidget(button);
-        m_navButtons.push_back(button);
-    }
-    row->addStretch();
-
-    // ---- Utilities ---------------------------------------------------
-    auto* settings = new QPushButton(QStringLiteral("Settings"), this);
-    settings->setProperty("role", "nav");
-    settings->setCursor(Qt::PointingHandCursor);
-    settings->setIcon(glyphIcon(Glyph::Settings, 16, palette::TextSecondary, palette::Accent));
-    settings->setIconSize(QSize(16, 16));
-    connect(settings, &QPushButton::clicked, this,
-            [this] { emit pageRequested(kSettingsPage); });
-    row->addWidget(settings);
-    m_navButtons.push_back(settings);
-
-    auto* help = iconButton(Glyph::Help, QStringLiteral("Keyboard shortcuts and help"), this);
+        button->setFixedSize(38, 34);
+        button->setIcon(glyphIcon(glyph, 17, palette::TextSecondary, palette::TextPrimary));
+        button->setIconSize(QSize(17, 17));
+        aquatrack::ui::attachHoverHint(button, label, aquatrack::ui::HintPlacement::Below);
+        row->addWidget(button, 0, Qt::AlignVCenter);
+        return button;
+    };
+    auto* search = tool(Glyph::Search, QStringLiteral("Search everything  (Ctrl+K)"));
+    search->setObjectName(QStringLiteral("searchButton"));
+    connect(search, &QPushButton::clicked, this, &AppHeader::searchRequested);
+    row->addSpacing(4);
+    m_settings = tool(Glyph::Settings, QStringLiteral("Settings"));
+    m_settings->setObjectName(QStringLiteral("settingsButton"));
+    connect(m_settings, &QPushButton::clicked, this, &AppHeader::settingsRequested);
+    row->addSpacing(4);
+    auto* help = tool(Glyph::Help, QStringLiteral("Help"));
+    help->setObjectName(QStringLiteral("helpButton"));
     connect(help, &QPushButton::clicked, this, &AppHeader::helpRequested);
-    row->addWidget(help);
-
-    auto* bellHolder = new QWidget(this);
-    auto* bellRow = new QHBoxLayout(bellHolder);
-    bellRow->setContentsMargins(0, 0, 0, 0);
-    bellRow->setSpacing(3);
-    bellRow->addWidget(
-        iconButton(Glyph::Bell, QStringLiteral("Validation warnings"), bellHolder));
-    m_notifications = new Badge(bellHolder);
+    row->addSpacing(4);
+    auto* bell = tool(Glyph::Bell, QStringLiteral("Activity and warnings"));
+    bell->setObjectName(QStringLiteral("warningsButton"));
+    connect(bell, &QPushButton::clicked, this, &AppHeader::warningsRequested);
+    // The count rides on the bell's corner instead of widening the row.
+    m_notifications = new Badge(bell);
     m_notifications->setAccent(palette::Warning);
     m_notifications->hide();
-    bellRow->addWidget(m_notifications);
-    row->addWidget(bellHolder);
-    row->addSpacing(10);
-
-    // ---- Workspace chip ----------------------------------------------
-    m_avatar = new QLabel(this);
-    m_avatar->setFixedSize(30, 30);
-    m_avatar->setAlignment(Qt::AlignCenter);
-    m_avatar->setPixmap(glyphPixmap(Glyph::User, 17, palette::TextSecondary));
-    m_avatar->setStyleSheet(QStringLiteral("background:%1;border-radius:15px")
-                                .arg(palette::SurfaceRaised.name()));
-    row->addWidget(m_avatar);
     row->addSpacing(8);
 
-    auto* workspace = new QVBoxLayout;
-    workspace->setContentsMargins(0, 0, 0, 0);
-    workspace->setSpacing(0);
-    m_projectLabel = typedLabel(QStringLiteral("No project open"), "small", this);
-    m_projectLabel->setStyleSheet(QStringLiteral("font-weight:600;color:%1")
-                                      .arg(palette::TextPrimary.name()));
-    m_projectCaption = typedLabel(QStringLiteral("AquaTrack workspace"), "dim", this);
-    workspace->addWidget(m_projectLabel);
-    workspace->addWidget(m_projectCaption);
-    row->addLayout(workspace);
+    // ---- Window caption buttons --------------------------------------
+    const auto caption = [this, row](Glyph glyph, const QString& tip, const char* role,
+                                     const QColor& hoverColour) {
+        auto* button = new QPushButton(this);
+        button->setProperty("role", role);
+        button->setToolTip(tip);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setFixedSize(46, kBarHeight);
+        button->setIcon(glyphIcon(glyph, 14, palette::TextSecondary, hoverColour));
+        button->setIconSize(QSize(14, 14));
+        row->addWidget(button);
+        return button;
+    };
+    auto* minimize = caption(Glyph::Minimize, QStringLiteral("Minimize"), "caption",
+                             palette::TextPrimary);
+    minimize->setObjectName(QStringLiteral("captionMinimize"));
+    connect(minimize, &QPushButton::clicked, this, [this] { window()->showMinimized(); });
+    m_maximize = caption(Glyph::Maximize, QStringLiteral("Maximize"), "caption",
+                         palette::TextPrimary);
+    m_maximize->setObjectName(QStringLiteral("captionMaximize"));
+    connect(m_maximize, &QPushButton::clicked, this, &AppHeader::toggleMaximized);
+    auto* close = caption(Glyph::Close, QStringLiteral("Close"), "captionClose", palette::OnAccent);
+    close->setObjectName(QStringLiteral("captionClose"));
+    connect(close, &QPushButton::clicked, this, [this] { window()->close(); });
 
-    setCurrentPage(0);
+    // ---- Project title -----------------------------------------------
+    // Positioned by hand (centreProjectTitle) rather than by the layout, so
+    // it sits on the window's centre line like a title.
+    m_projectChip = new QPushButton(this);
+    m_projectChip->setObjectName(QStringLiteral("projectChip"));
+    m_projectChip->setProperty("role", "projectChip");
+    m_projectChip->setCursor(Qt::PointingHandCursor);
+    m_projectChip->setFixedHeight(32);
+    aquatrack::ui::attachHoverHint(m_projectChip, QStringLiteral("Project home"),
+                                   aquatrack::ui::HintPlacement::Below);
+    connect(m_projectChip, &QPushButton::clicked, this, &AppHeader::projectRequested);
+    setProjectName(QString());
 }
 
-void AppHeader::setCurrentPage(int page)
+void AppHeader::setMenuBar(QMenuBar* menuBar)
 {
-    for (int index = 0; index < m_navButtons.size(); ++index) {
-        auto* button = m_navButtons.at(index);
-        const int pageForButton = index < kNavigation.size() ? index : kSettingsPage;
-        const bool active = pageForButton == page;
-        button->setProperty("role", active ? "navActive" : "nav");
-        const Glyph glyph =
-            index < kNavigation.size() ? kNavigation.at(index).glyph : Glyph::Settings;
-        button->setIcon(glyphIcon(glyph, 16, active ? palette::Accent : palette::TextSecondary,
-                                  palette::Accent));
-        button->style()->unpolish(button);
-        button->style()->polish(button);
-    }
+    menuBar->setParent(this);
+    m_menuSlot->addWidget(menuBar, 0, Qt::AlignVCenter);
 }
 
 void AppHeader::setProjectName(const QString& name)
 {
-    m_projectLabel->setText(name.isEmpty() ? QStringLiteral("No project open") : name);
-    m_projectCaption->setText(name.isEmpty() ? QStringLiteral("AquaTrack workspace")
-                                             : QStringLiteral("Active project"));
+    m_projectName = name;
+    const bool open = !name.isEmpty();
+    // Just the name, like a window title: quieter when nothing is open.
+    m_projectChip->setProperty("empty", !open);
+    m_projectChip->style()->unpolish(m_projectChip);
+    m_projectChip->style()->polish(m_projectChip);
+    const QString title = open ? name : QStringLiteral("No project open");
+    // Long names are elided so the title never runs into the tools.
+    const QFontMetrics metrics(m_projectChip->font());
+    QString shown = metrics.elidedText(title, Qt::ElideRight, kTitleMaxText);
+    m_projectChip->setFixedWidth(metrics.horizontalAdvance(shown) + 2 * kTitlePadding);
+    m_projectChip->setText(shown.replace(QLatin1Char('&'), QStringLiteral("&&")));
+    m_projectChip->setAccessibleName(open ? QStringLiteral("Project %1").arg(name) : title);
+    centreProjectTitle();
+}
+
+void AppHeader::centreProjectTitle()
+{
+    m_projectChip->move((width() - m_projectChip->width()) / 2,
+                        (height() - m_projectChip->height()) / 2);
+    m_projectChip->raise();
+}
+
+void AppHeader::resizeEvent(QResizeEvent* event)
+{
+    QFrame::resizeEvent(event);
+    centreProjectTitle();
+}
+
+void AppHeader::showEvent(QShowEvent* event)
+{
+    QFrame::showEvent(event);
+    // The style sheet's font is only in effect now; measure the title again.
+    setProjectName(m_projectName);
+}
+
+void AppHeader::setWindowMaximized(bool maximized)
+{
+    m_maximize->setIcon(glyphIcon(maximized ? Glyph::Restore : Glyph::Maximize, 14,
+                                  palette::TextSecondary, palette::TextPrimary));
+    m_maximize->setToolTip(maximized ? QStringLiteral("Restore down") : QStringLiteral("Maximize"));
+}
+
+void AppHeader::setSettingsActive(bool active)
+{
+    m_settings->setProperty("role", active ? "toolActive" : "tool");
+    m_settings->setIcon(glyphIcon(Glyph::Settings, 17,
+                                  active ? palette::AccentHover : palette::TextSecondary,
+                                  active ? palette::AccentHover : palette::TextPrimary));
+    m_settings->style()->unpolish(m_settings);
+    m_settings->style()->polish(m_settings);
+}
+
+void AppHeader::toggleMaximized()
+{
+    QWidget* top = window();
+    if (top->isMaximized())
+        top->showNormal();
+    else
+        top->showMaximized();
+}
+
+void AppHeader::mousePressEvent(QMouseEvent* event)
+{
+    // Buttons consume their own presses, so anything arriving here is a
+    // press on empty chrome or on a label: the window's drag handle.
+    if (event->button() == Qt::LeftButton) {
+        m_dragArmed = true;
+        m_pressPosition = event->position().toPoint();
+        event->accept();
+        return;
+    }
+    QFrame::mousePressEvent(event);
+}
+
+void AppHeader::mouseMoveEvent(QMouseEvent* event)
+{
+    if (m_dragArmed && (event->buttons() & Qt::LeftButton)
+        && (event->position().toPoint() - m_pressPosition).manhattanLength()
+               >= QApplication::startDragDistance()) {
+        m_dragArmed = false;
+        // The system move loop gives Aero Snap, drag-to-restore from
+        // maximized, and multi-monitor moves for free.
+        if (QWindow* handle = window()->windowHandle())
+            handle->startSystemMove();
+        event->accept();
+        return;
+    }
+    QFrame::mouseMoveEvent(event);
+}
+
+void AppHeader::mouseReleaseEvent(QMouseEvent* event)
+{
+    m_dragArmed = false;
+    QFrame::mouseReleaseEvent(event);
+}
+
+void AppHeader::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton) {
+        m_dragArmed = false;
+        toggleMaximized();
+        event->accept();
+        return;
+    }
+    QFrame::mouseDoubleClickEvent(event);
 }
 
 void AppHeader::setNotificationCount(int count)
@@ -161,6 +237,10 @@ void AppHeader::setNotificationCount(int count)
         m_notifications->hide();
         return;
     }
-    m_notifications->setText(QString::number(count));
+    m_notifications->setText(count > 99 ? QStringLiteral("99+") : QString::number(count));
+    m_notifications->adjustSize();
+    auto* bell = m_notifications->parentWidget();
+    m_notifications->move(bell->width() - m_notifications->width(), 0);
     m_notifications->show();
+    m_notifications->raise();
 }

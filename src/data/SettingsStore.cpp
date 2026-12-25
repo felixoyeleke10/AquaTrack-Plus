@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <algorithm>
 namespace {
 void setError(QString *e, const QString &m) {
   if (e)
@@ -25,8 +26,11 @@ bool SettingsStore::save(const QString &path,
   const QJsonObject storage{
       {"defaultProjectDirectory",
        QString::fromStdString(s.storage.defaultProjectDirectory)},
-      {"externalMedia", s.storage.useExternalMediaReferences},
+      {"mediaImport", QString::fromStdString(s.storage.mediaImport)},
       {"recentProjects", recent}};
+  QJsonArray folded;
+  for (const auto &id : s.layout.foldedSections)
+    folded.append(QString::fromStdString(id));
   QJsonObject root{
       {"video", QJsonObject{{"decodeThreads", s.video.decodeThreads},
                             {"frameBufferSize", s.video.frameBufferSize},
@@ -47,9 +51,20 @@ bool SettingsStore::save(const QString &path,
       {"export",
        QJsonObject{{"includeConfidence", s.exportSettings.includeConfidence},
                    {"includeUnverified", s.exportSettings.includeUnverified}}},
+      {"analysis",
+       QJsonObject{
+           {"pythonExecutable",
+            QString::fromStdString(s.analysis.pythonExecutable)},
+           {"tracker", QString::fromStdString(s.analysis.tracker)}}},
       {"appearance",
        QJsonObject{{"theme", QString::fromStdString(s.appearance.theme)},
-                   {"interfaceScale", s.appearance.interfaceScale}}}};
+                   {"interfaceScale", s.appearance.interfaceScale}}},
+      {"reviewer",
+       QJsonObject{{"name", QString::fromStdString(s.reviewer.name)},
+                   {"organisation", QString::fromStdString(s.reviewer.organisation)}}},
+      {"layout", QJsonObject{{"reviewActivityHeight", s.layout.reviewActivityHeight},
+                             {"reviewLogHeight", s.layout.reviewLogHeight},
+                             {"foldedSections", folded}}}};
   QSaveFile file(path);
   if (!file.open(QIODevice::WriteOnly)) {
     setError(error, file.errorString());
@@ -80,7 +95,8 @@ bool SettingsStore::load(const QString &path,
   const auto root = doc.object(), v = root["video"].toObject(),
              d = root["detection"].toObject(), t = root["tracking"].toObject(),
              p = root["pipeline"].toObject(), st = root["storage"].toObject(),
-             e = root["export"].toObject(), a = root["appearance"].toObject();
+             e = root["export"].toObject(), a = root["appearance"].toObject(),
+             an = root["analysis"].toObject();
   candidate.video.decodeThreads =
       v["decodeThreads"].toInt(candidate.video.decodeThreads);
   candidate.video.frameBufferSize =
@@ -106,8 +122,11 @@ bool SettingsStore::load(const QString &path,
       p["visibleFirst"].toBool(candidate.pipeline.processVisibleFirst);
   candidate.storage.defaultProjectDirectory =
       st["defaultProjectDirectory"].toString().toStdString();
-  candidate.storage.useExternalMediaReferences =
-      st["externalMedia"].toBool(candidate.storage.useExternalMediaReferences);
+  // "externalMedia" (a yes/no flag that nothing used) is superseded.
+  candidate.storage.mediaImport =
+      st["mediaImport"]
+          .toString(QString::fromStdString(candidate.storage.mediaImport))
+          .toStdString();
   for (const auto value : st["recentProjects"].toArray()) {
     if (candidate.storage.recentProjects.size() >=
         system::settings::MaxRecentProjects)
@@ -120,12 +139,33 @@ bool SettingsStore::load(const QString &path,
       e["includeConfidence"].toBool(candidate.exportSettings.includeConfidence);
   candidate.exportSettings.includeUnverified =
       e["includeUnverified"].toBool(candidate.exportSettings.includeUnverified);
+  candidate.analysis.pythonExecutable =
+      an["pythonExecutable"].toString().toStdString();
+  candidate.analysis.tracker =
+      an["tracker"]
+          .toString(QString::fromStdString(candidate.analysis.tracker))
+          .toStdString();
   candidate.appearance.theme =
       a["theme"]
           .toString(QString::fromStdString(candidate.appearance.theme))
           .toStdString();
   candidate.appearance.interfaceScale =
       a["interfaceScale"].toDouble(candidate.appearance.interfaceScale);
+  const auto who = root["reviewer"].toObject();
+  candidate.reviewer.name = who["name"].toString().toStdString();
+  candidate.reviewer.organisation = who["organisation"].toString().toStdString();
+  // Layout is a convenience: an odd value is brought into range rather
+  // than rejecting the whole settings file.
+  const auto l = root["layout"].toObject();
+  candidate.layout.reviewActivityHeight =
+      std::clamp(l["reviewActivityHeight"].toInt(candidate.layout.reviewActivityHeight), 0,
+                 system::settings::MaxReviewPanelHeight);
+  candidate.layout.reviewLogHeight =
+      std::clamp(l["reviewLogHeight"].toInt(candidate.layout.reviewLogHeight), 0,
+                 system::settings::MaxReviewPanelHeight);
+  for (const auto item : l["foldedSections"].toArray())
+    if (item.isString() && candidate.layout.foldedSections.size() < 32)
+      candidate.layout.foldedSections.push_back(item.toString().toStdString());
   std::string reason;
   if (!system::settings::isValid(candidate, &reason)) {
     setError(error, QString::fromStdString(reason));

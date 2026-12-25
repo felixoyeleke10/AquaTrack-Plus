@@ -4,6 +4,7 @@
 #include "ui/AppTheme.h"
 #include "ui/common/Charts.h"
 #include "ui/common/Glyphs.h"
+#include "ui/common/TableKit.h"
 #include "ui/common/Widgets.h"
 
 #include <QGridLayout>
@@ -57,7 +58,7 @@ QFrame* chartCard(const QString& title, QWidget* body, QWidget* parent)
 {
     auto* frame = card(parent);
     auto* column = new QVBoxLayout(frame);
-    column->setContentsMargins(14, 12, 14, 12);
+    column->setContentsMargins(16, 12, 16, 12);
     column->setSpacing(8);
     column->addWidget(sectionLabel(title, frame));
     body->setParent(frame);
@@ -78,39 +79,29 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent)
     scroll->setFrameShape(QFrame::NoFrame);
     auto* host = new QWidget(scroll);
     auto* page = new QVBoxLayout(host);
-    page->setContentsMargins(24, 20, 24, 20);
+    page->setContentsMargins(24, 24, 24, 24);
     page->setSpacing(12);
 
     // ---- Heading -------------------------------------------------------
-    auto* head = new QHBoxLayout;
-    head->setContentsMargins(0, 0, 0, 0);
-    auto* titles = new QVBoxLayout;
-    titles->setContentsMargins(0, 0, 0, 0);
-    titles->setSpacing(1);
-    titles->addWidget(sectionLabel(QStringLiteral("Survey analytics"), host));
-    titles->addWidget(typedLabel(QStringLiteral("Observation summary"), "display", host));
-    m_source = typedLabel(QStringLiteral("No observations loaded"), "dim", host);
-    titles->addWidget(m_source);
-    head->addLayout(titles);
-    head->addStretch();
-
-    m_export = textButton(QStringLiteral("Export summary CSV"), host, "primary");
-    m_export->setIcon(glyphIcon(Glyph::Export, 15, Qt::white, Qt::white));
-    m_export->setEnabled(false);
-    connect(m_export, &QPushButton::clicked, this, &AnalyticsPage::exportSummaryRequested);
-    head->addWidget(m_export, 0, Qt::AlignBottom);
-    page->addLayout(head);
+    page->addWidget(pageHeader(QStringLiteral("Analytics"), m_source, host));
+    m_source->setText(QStringLiteral("No observations loaded"));
 
     m_status = typedLabel(
         QStringLiteral("Open a sequence in Review to populate these analytics."), "small", host);
     m_status->setWordWrap(true);
     page->addWidget(m_status);
+    m_method = typedLabel(QString(), "dim", host);
+    m_method->setObjectName(QStringLiteral("analyticsMethod"));
+    m_method->setWordWrap(true);
+    m_method->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_method->hide();
+    page->addWidget(m_method);
 
     // ---- Metric tiles ---------------------------------------------------
     auto* tileCard = card(host);
     auto* tiles = new QHBoxLayout(tileCard);
-    tiles->setContentsMargins(16, 14, 16, 14);
-    tiles->setSpacing(10);
+    tiles->setContentsMargins(16, 16, 16, 16);
+    tiles->setSpacing(8);
     m_totalObservations = new MetricTile(QStringLiteral("Observations"), tileCard);
     m_uniqueTracks = new MetricTile(QStringLiteral("Unique tracks"), tileCard);
     m_speciesCount = new MetricTile(QStringLiteral("Species"), tileCard);
@@ -160,7 +151,7 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent)
 
     auto* speciesCard = card(host);
     auto* speciesBody = new QVBoxLayout(speciesCard);
-    speciesBody->setContentsMargins(14, 12, 14, 13);
+    speciesBody->setContentsMargins(16, 12, 16, 12);
     speciesBody->setSpacing(8);
     speciesBody->addWidget(sectionLabel(QStringLiteral("Species breakdown"), speciesCard));
     m_speciesTable = new QTableWidget(0, 5, speciesCard);
@@ -173,10 +164,12 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent)
     m_speciesTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_speciesTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_speciesTable->horizontalHeader()->setHighlightSections(false);
+    m_speciesTable->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_speciesTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < 5; ++column)
         m_speciesTable->horizontalHeader()->setSectionResizeMode(column,
                                                                  QHeaderView::ResizeToContents);
+    setUpTable(m_speciesTable, QStringLiteral("species"), {1, 2, 3, 4});
     m_speciesTable->setMinimumHeight(180);
     speciesBody->addWidget(m_speciesTable);
     lower->addWidget(speciesCard, 3);
@@ -184,8 +177,8 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent)
     auto* eventCard = card(host);
     eventCard->setMinimumWidth(320);
     m_eventList = new QVBoxLayout(eventCard);
-    m_eventList->setContentsMargins(14, 12, 14, 13);
-    m_eventList->setSpacing(3);
+    m_eventList->setContentsMargins(16, 12, 16, 12);
+    m_eventList->setSpacing(4);
     m_eventList->addWidget(sectionLabel(QStringLiteral("Notable events"), eventCard));
     m_eventEmpty =
         typedLabel(QStringLiteral("Derived events appear once observations are loaded."), "dim",
@@ -214,7 +207,12 @@ void AnalyticsPage::clearAll()
     m_confidence->setSeries({});
     m_confidence->setValueBadge(QString());
     m_speciesTable->setRowCount(0);
-    m_export->setEnabled(false);
+}
+
+void AnalyticsPage::setMethod(const QString& method)
+{
+    m_method->setText(method);
+    m_method->setVisible(!method.isEmpty());
 }
 
 void AnalyticsPage::setObservations(
@@ -228,7 +226,12 @@ void AnalyticsPage::setObservations(
     while (m_eventList->count() > 1) {
         auto* item = m_eventList->takeAt(1);
         if (item->widget() && item->widget() != m_eventEmpty)
+        {
+            // Out of the layout, a row keeps painting at its last position
+            // until it is deleted; hide it now.
+            item->widget()->hide();
             item->widget()->deleteLater();
+        }
         delete item;
     }
 
@@ -254,11 +257,11 @@ void AnalyticsPage::setObservations(
     m_status->setText(QStringLiteral(
         "Derived from %1 observations. Counts are of visual detections, not absolute abundance.")
                           .arg(QLocale::system().toString(qlonglong(summary.totalObservations))));
-    m_export->setEnabled(true);
 
     m_totalObservations->setValue(
         QLocale::system().toString(qlonglong(summary.totalObservations)));
-    m_uniqueTracks->setValue(QString::number(summary.uniqueLocalTracks));
+    m_uniqueTracks->setValue(
+        QLocale::system().toString(qlonglong(summary.uniqueLocalTracks)));
     m_speciesCount->setValue(QString::number(species.size()));
     m_peakInFrame->setValue(QString::number(peak));
     m_meanConfidence->setValue(QString::number(summary.meanConfidence, 'f', 2));
@@ -271,7 +274,7 @@ void AnalyticsPage::setObservations(
     tracks.filled = true;
     ChartSeries detections;
     detections.name = QStringLiteral("Observations");
-    detections.color = QColor(0xa7, 0x8b, 0xfa);
+    detections.color = palette::Secondary;
     for (const auto& bin : bins) {
         tracks.values.push_back(double(bin.uniqueTracks));
         detections.values.push_back(double(bin.observations));
@@ -279,7 +282,7 @@ void AnalyticsPage::setObservations(
     m_abundance->setSeries({detections, tracks});
     if (!bins.empty())
         m_abundance->setAxisLabels(
-            {shortClock(bins.front().startMs), shortClock(bins.back().endMs)});
+            {shortClock(bins.front().startMs), shortClock(std::min(bins.back().endMs, summary.lastObservationMs))});
 
     // ---- Composition -----------------------------------------------------
     QVector<DonutSlice> slices;
@@ -287,7 +290,7 @@ void AnalyticsPage::setObservations(
         DonutSlice slice;
         slice.name = QString::fromStdString(species.at(std::size_t(index)).className);
         slice.value = double(species.at(std::size_t(index)).observations);
-        slice.color = speciesColor((index % 6) + 1);
+        slice.color = speciesColorForName(slice.name, index);
         slices.push_back(std::move(slice));
     }
     m_composition->setSlices(slices);
@@ -305,7 +308,9 @@ void AnalyticsPage::setObservations(
                         .arg(bucket.upperMs / 1000.0, 0, 'f', 1);
         row.color = palette::Accent;
         row.value = double(bucket.tracks);
-        row.valueText = QStringLiteral("%1 track(s)").arg(bucket.tracks);
+        row.valueText = bucket.tracks == 1 ? QStringLiteral("1 track")
+                                            : QStringLiteral("%1 tracks").arg(
+                                                  QLocale::system().toString(qlonglong(bucket.tracks)));
         durationRows.push_back(std::move(row));
     }
     m_durations->setRows(durationRows);
@@ -332,14 +337,14 @@ void AnalyticsPage::setObservations(
     m_confidence->setValueBadge(QString::number(summary.meanConfidence, 'f', 2));
     if (!bins.empty())
         m_confidence->setAxisLabels(
-            {shortClock(bins.front().startMs), shortClock(bins.back().endMs)});
+            {shortClock(bins.front().startMs), shortClock(std::min(bins.back().endMs, summary.lastObservationMs))});
 
     // ---- Species table -----------------------------------------------------
     m_speciesTable->setRowCount(int(species.size()));
     for (int row = 0; row < int(species.size()); ++row) {
         const auto& stats = species.at(std::size_t(row));
         auto* name = new QTableWidgetItem(QString::fromStdString(stats.className));
-        name->setForeground(speciesColor((row % 6) + 1));
+        name->setForeground(inkFor(speciesColorForName(name->text(), row)));
         m_speciesTable->setItem(row, 0, name);
         m_speciesTable->setItem(
             row, 1, new QTableWidgetItem(QLocale::system().toString(qlonglong(stats.observations))));
@@ -348,7 +353,8 @@ void AnalyticsPage::setObservations(
             new QTableWidgetItem(QStringLiteral("%1%").arg(
                 100.0 * double(stats.observations) / double(summary.totalObservations), 0, 'f', 1)));
         m_speciesTable->setItem(row, 3,
-                                new QTableWidgetItem(QString::number(stats.uniqueTracks)));
+                                new QTableWidgetItem(
+                                    QLocale::system().toString(qlonglong(stats.uniqueTracks))));
         m_speciesTable->setItem(
             row, 4, new QTableWidgetItem(QString::number(stats.meanConfidence, 'f', 3)));
     }
@@ -363,7 +369,12 @@ void AnalyticsPage::setObservations(
         for (const auto& event : events)
             m_eventList->addWidget(new EventRow(severityColor(event.severity),
                                                 QString::fromStdString(event.description),
-                                                shortClock(event.atMs), m_eventList->parentWidget()));
+                                                // Totals such as "very short tracks" happen at no
+                                                // particular time.
+                                                event.atMs == 0 && event.untilMs == 0
+                                                    ? QStringLiteral("—")
+                                                    : shortClock(event.atMs),
+                                                m_eventList->parentWidget()));
     }
     m_eventList->addStretch();
 }

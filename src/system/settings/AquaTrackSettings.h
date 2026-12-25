@@ -17,7 +17,9 @@ struct DetectionSettings {
 struct TrackingSettings {
   double matchIou = 0.30;
   int minimumHits = 3;
-  int maximumMissedFrames = 20;
+  // How long a lost fish keeps its ID: 3 s at 30 fps, long enough to
+  // cover a pass behind weed (1 s let most such fish come back renamed).
+  int maximumMissedFrames = 90;
 };
 struct PipelineSettings {
   int heavyJobLimit = 2;
@@ -25,7 +27,9 @@ struct PipelineSettings {
 };
 struct StorageSettings {
   std::string defaultProjectDirectory;
-  bool useExternalMediaReferences = true;
+  // What adding media to a project does: "ask" each time, "copy" it into
+  // the project's media folder, or "link" to it where it is.
+  std::string mediaImport = "ask";
   // Most recent first. Capped so the settings file cannot grow without bound.
   std::vector<std::string> recentProjects;
 };
@@ -34,10 +38,33 @@ struct ExportSettings {
   bool includeConfidence = true;
   bool includeUnverified = true;
 };
+// How "Detect & track" runs. An empty interpreter means auto-detect (the
+// checkout's .venv, then python on PATH).
+struct AnalysisSettings {
+  std::string pythonExecutable;
+  // "botsort" (BoT-SORT with camera motion compensation), "bytetrack" or
+  // "iou". BoT-SORT keeps IDs through camera pans; see aquatrack/analyze.py.
+  std::string tracker = "botsort";
+};
 struct AppearanceSettings {
   std::string theme = "dark";
   double interfaceScale = 1.0;
 };
+// Who is working: put on verified boxes, the project history and reports.
+struct ReviewerSettings {
+  std::string name;          // empty: the Windows account name
+  std::string organisation;  // heads the PDF report; may be empty
+};
+// Window layout the user chose by dragging, restored next session.
+struct LayoutSettings {
+  // The Review page's panels under the picture, in pixels; 0 = collapsed.
+  int reviewActivityHeight = 200;
+  int reviewLogHeight = 200;
+  // Review sections folded to their header ("sequence", "summary",
+  // "display", "activity", "log").
+  std::vector<std::string> foldedSections;
+};
+inline constexpr int MaxReviewPanelHeight = 4000;
 struct AquaTrackSettings {
   VideoSettings video;
   DetectionSettings detection;
@@ -45,7 +72,10 @@ struct AquaTrackSettings {
   PipelineSettings pipeline;
   StorageSettings storage;
   ExportSettings exportSettings;
+  AnalysisSettings analysis;
   AppearanceSettings appearance;
+  ReviewerSettings reviewer;
+  LayoutSettings layout;
 };
 [[nodiscard]] bool isValid(const AquaTrackSettings &,
                            std::string *reason = nullptr);

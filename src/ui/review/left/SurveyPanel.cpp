@@ -1,152 +1,216 @@
 #include "ui/review/left/SurveyPanel.h"
 
 #include "ui/AppTheme.h"
-#include "ui/common/Glyphs.h"
+#include "ui/common/SectionHeader.h"
 #include "ui/common/Widgets.h"
 
 #include <QComboBox>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QPushButton>
+#include <QListWidget>
+#include <QLocale>
+#include <QPainter>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSlider>
+#include <QStyledItemDelegate>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <limits>
 
 using namespace aquatrack::ui;
 
 namespace {
 
-// "Duration: 01:09:17" style rows inside the sequence card.
-QWidget* metaRow(const QString& caption, QLabel*& value, QWidget* parent)
+constexpr int kEntryHeight = 30;
+constexpr int kFewestEntries = 4;  // shown even in a short window
+constexpr int kMargin = 16;        // one left edge for titles and what is under them
+constexpr int kTrailingRole = Qt::UserRole + 1;
+
+// A layout-only container; plain QWidgets otherwise take the canvas colour.
+QWidget* bare(QWidget* parent)
 {
-    auto* row = new QWidget(parent);
+    auto* widget = new QWidget(parent);
+    widget->setProperty("role", "bare");
+    return widget;
+}
+
+// A name on the left, its figure on the right.
+QWidget* figureRow(const QString& name, QLabel*& value, QWidget* parent)
+{
+    auto* row = bare(parent);
     auto* layout = new QHBoxLayout(row);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(6);
-    layout->addWidget(typedLabel(caption, "dim", row));
-    value = typedLabel(QStringLiteral("—"), "small", row);
-    value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    layout->setContentsMargins(0, 4, 0, 4);
+    layout->setSpacing(8);
+    layout->addWidget(typedLabel(name, "small", row));
     layout->addStretch();
+    value = typedLabel(QStringLiteral("—"), "small", row);
+    value->setStyleSheet(QStringLiteral("font-weight:600;color:%1").arg(palette::TextPrimary.name()));
     layout->addWidget(value);
     return row;
 }
 
-// Icon + name on the left, count chip on the right.
-QWidget* countRow(Glyph glyph, const QString& name, QLabel*& count, QWidget* parent)
-{
-    auto* row = new QWidget(parent);
-    auto* layout = new QHBoxLayout(row);
-    layout->setContentsMargins(0, 4, 0, 4);
-    layout->setSpacing(9);
+// A clip row: the label, elided in the middle so the clip number and the
+// extension survive, and the duration right-aligned in a fixed column.
+class EntryDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
 
-    auto* icon = new QLabel(row);
-    icon->setPixmap(glyphPixmap(glyph, 16, palette::TextSecondary));
-    icon->setFixedWidth(16);
-    layout->addWidget(icon);
-    layout->addWidget(typedLabel(name, "small", row));
-    layout->addStretch();
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override
+    {
+        return {0, kEntryHeight};
+    }
 
-    count = typedLabel(QStringLiteral("—"), "small", row);
-    count->setStyleSheet(QStringLiteral("font-weight:600;color:%1").arg(palette::TextPrimary.name()));
-    layout->addWidget(count);
-    return row;
-}
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override
+    {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        const QRectF row = QRectF(option.rect).adjusted(2, 1, -2, -1);
+        const bool selected = option.state & QStyle::State_Selected;
+        const bool hovered = option.state & QStyle::State_MouseOver;
+        if (selected || hovered) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(selected ? palette::AccentTint : palette::Surface);
+            painter->drawRoundedRect(row, 8, 8);
+        }
+        if (selected) {
+            painter->setBrush(palette::Accent);
+            painter->drawRoundedRect(QRectF(row.left(), row.top() + 7, 2.5, row.height() - 14), 1.2, 1.2);
+        }
 
-QString formatDuration(qint64 milliseconds)
-{
-    const qint64 totalSeconds = milliseconds / 1000;
-    return QStringLiteral("%1:%2:%3")
-        .arg(totalSeconds / 3600, 2, 10, QLatin1Char('0'))
-        .arg((totalSeconds / 60) % 60, 2, 10, QLatin1Char('0'))
-        .arg(totalSeconds % 60, 2, 10, QLatin1Char('0'));
-}
+        QFont font = option.font;
+        font.setPixelSize(12);
+        const QFontMetrics metrics(font);
+        const QString trailing = index.data(kTrailingRole).toString();
+        const int trailingWidth = trailing.isEmpty() ? 0 : metrics.horizontalAdvance(trailing);
+        const QRectF text = row.adjusted(10, 0, -10, 0);
+        painter->setFont(font);
+        if (!trailing.isEmpty()) {
+            painter->setPen(selected ? palette::TextSecondary : palette::TextDim);
+            painter->drawText(text, Qt::AlignRight | Qt::AlignVCenter, trailing);
+        }
+        const int labelWidth = int(text.width()) - (trailingWidth > 0 ? trailingWidth + 12 : 0);
+        painter->setPen(selected ? palette::TextPrimary : palette::TextSecondary);
+        painter->drawText(QRectF(text.left(), text.top(), labelWidth, text.height()),
+                          Qt::AlignLeft | Qt::AlignVCenter,
+                          metrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideMiddle,
+                                             labelWidth));
+        painter->restore();
+    }
+};
 
 }  // namespace
 
 SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
 {
     setFixedWidth(248);
-    setStyleSheet(QStringLiteral("background:transparent"));
+    // Scoped to this panel: an unscoped rule cascades onto every child and
+    // strips buttons (the primary gradient included) of their background.
+    setStyleSheet(QStringLiteral("SurveyPanel { background: transparent; }"));
 
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setFrameShape(QFrame::NoFrame);
 
-    auto* content = new QWidget(scroll);
+    // One panel, like VS Code's side bar: the sections inside it are not
+    // boxed; their headers (with a hairline above) divide them.
+    scroll->viewport()->setProperty("role", "bare");
+    auto* content = bare(scroll);
     auto* column = new QVBoxLayout(content);
-    column->setContentsMargins(0, 0, 6, 0);
-    column->setSpacing(10);
+    column->setContentsMargins(0, 4, 0, 8);
+    column->setSpacing(0);
 
-    // ---- Sequence card -----------------------------------------------
-    column->addWidget(sectionLabel(QStringLiteral("Video & survey"), content));
-
-    auto* sequenceCard = card(content);
+    // ---- What is open --------------------------------------------------
+    auto* sequenceCard = bare(content);
     auto* sequenceBody = new QVBoxLayout(sequenceCard);
-    sequenceBody->setContentsMargins(12, 11, 12, 12);
+    sequenceBody->setContentsMargins(kMargin, 0, 4, 12);
+    // No taller than its rows: spare height goes to the clips first, and
+    // what is left over to the bottom of the panel.
+    sequenceBody->setSizeConstraint(QLayout::SetMinAndMaxSize);
     sequenceBody->setSpacing(4);
+    m_sequenceName = typedLabel(QStringLiteral("No sequence loaded"), "body", sequenceCard);
+    m_sequenceName->setStyleSheet(QStringLiteral("font-weight:600"));
+    m_sequenceName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    sequenceBody->addWidget(m_sequenceName);
+    m_sequenceDetail = typedLabel(QString(), "dim", sequenceCard);
+    m_sequenceDetail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    sequenceBody->addWidget(m_sequenceDetail);
+    sequenceBody->addSpacing(8);
+    m_sequenceFiles = new QListWidget(sequenceCard);
+    m_sequenceFiles->setObjectName(QStringLiteral("sequenceFiles"));
+    m_sequenceFiles->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    m_sequenceFiles->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_sequenceFiles->setFrameShape(QFrame::NoFrame);
+    m_sequenceFiles->setUniformItemSizes(true);
+    m_sequenceFiles->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_sequenceFiles->setMouseTracking(true);
+    m_sequenceFiles->setItemDelegate(new EntryDelegate(m_sequenceFiles));
+    m_sequenceFiles->setStyleSheet(QStringLiteral(
+        "QListWidget#sequenceFiles { background: transparent; border: none; }"));
+    connect(m_sequenceFiles, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        const int frame = item->data(Qt::UserRole).toInt();
+        if (frame > 0)
+            emit sequenceFileRequested(frame);
+    });
+    sequenceBody->addWidget(m_sequenceFiles);
+    addSection(QStringLiteral("sequence"), QStringLiteral("Sequence"), sequenceCard, column, content);
 
-    auto* titleRow = new QHBoxLayout;
-    titleRow->setContentsMargins(0, 0, 0, 0);
-    titleRow->setSpacing(6);
-    m_sequenceName = typedLabel(QStringLiteral("No sequence loaded"), "subtitle", sequenceCard);
-    m_sequenceName->setWordWrap(true);
-    m_stateBadge = new Badge(sequenceCard);
-    m_stateBadge->setText(QStringLiteral("Empty"));
-    m_stateBadge->setAccent(palette::TextDim);
-    titleRow->addWidget(m_sequenceName, 1);
-    titleRow->addWidget(m_stateBadge, 0, Qt::AlignTop);
-    sequenceBody->addLayout(titleRow);
-    sequenceBody->addSpacing(4);
+    // ---- What it adds up to --------------------------------------------
+    auto* summaryCard = bare(content);
+    auto* summaryBody = new QVBoxLayout(summaryCard);
+    summaryBody->setContentsMargins(kMargin, 0, kMargin, 12);
+    summaryBody->setSpacing(0);
+    // How far the checking has got comes first: it is what the page is for.
+    auto* progress = new QHBoxLayout;
+    m_checked = typedLabel(QString(), "body", summaryCard);
+    m_checked->setStyleSheet(QStringLiteral("font-weight:600"));
+    progress->addWidget(m_checked);
+    progress->addStretch();
+    m_left = typedLabel(QString(), "dim", summaryCard);
+    progress->addWidget(m_left);
+    summaryBody->addLayout(progress);
+    summaryBody->addSpacing(8);
+    m_progress = new RatioBar(summaryCard, 4);
+    summaryBody->addWidget(m_progress);
+    summaryBody->addSpacing(8);
+    summaryBody->addWidget(figureRow(QStringLiteral("Boxes"), m_annotationCount, summaryCard));
+    summaryBody->addWidget(figureRow(QStringLiteral("Tracks"), m_trackCount, summaryCard));
+    summaryBody->addWidget(figureRow(QStringLiteral("Most in one frame"), m_peakCount, summaryCard));
+    summaryBody->addWidget(figureRow(QStringLiteral("Species"), m_speciesCount, summaryCard));
+    summaryBody->addWidget(figureRow(QStringLiteral("Events"), m_eventCount, summaryCard));
+    summaryBody->addWidget(figureRow(QStringLiteral("Ready for training"), m_trainingReady, summaryCard));
+    m_trainingReady->setObjectName(QStringLiteral("trainingReady"));
+    addSection(QStringLiteral("summary"), QStringLiteral("Summary"), summaryCard, column, content);
 
-    sequenceBody->addWidget(metaRow(QStringLiteral("Frames"), m_recorded, sequenceCard));
-    sequenceBody->addWidget(metaRow(QStringLiteral("Duration"), m_duration, sequenceCard));
-    sequenceBody->addWidget(metaRow(QStringLiteral("Frame rate"), m_frameRate, sequenceCard));
-    sequenceBody->addWidget(metaRow(QStringLiteral("Resolution"), m_resolution, sequenceCard));
-    sequenceBody->addWidget(metaRow(QStringLiteral("Annotations"), m_source, sequenceCard));
-    column->addWidget(sequenceCard);
-
-    m_open = textButton(QStringLiteral("Open sequence"), content, "primary");
-    m_open->setIcon(glyphIcon(Glyph::Video, 15, Qt::white, Qt::white));
-    connect(m_open, &QPushButton::clicked, this, &SurveyPanel::openSequenceRequested);
-    column->addWidget(m_open);
-
-    // ---- Contents ----------------------------------------------------
-    column->addSpacing(2);
-    column->addWidget(sectionLabel(QStringLiteral("Contents"), content));
-    auto* contentsCard = card(content);
-    auto* contentsBody = new QVBoxLayout(contentsCard);
-    contentsBody->setContentsMargins(12, 6, 12, 6);
-    contentsBody->setSpacing(0);
-    contentsBody->addWidget(
-        countRow(Glyph::Annotations, QStringLiteral("Annotations"), m_annotationCount, contentsCard));
-    contentsBody->addWidget(
-        countRow(Glyph::Tracks, QStringLiteral("Tracks"), m_trackCount, contentsCard));
-    contentsBody->addWidget(
-        countRow(Glyph::Species, QStringLiteral("Species"), m_speciesCount, contentsCard));
-    contentsBody->addWidget(
-        countRow(Glyph::Events, QStringLiteral("Events"), m_eventCount, contentsCard));
-    column->addWidget(contentsCard);
-
-    // ---- Filters -----------------------------------------------------
-    column->addSpacing(2);
-    column->addWidget(sectionLabel(QStringLiteral("Filters"), content));
-    auto* filterCard = card(content);
+    // ---- What is drawn ---------------------------------------------------
+    auto* filterCard = bare(content);
     auto* filterBody = new QVBoxLayout(filterCard);
-    filterBody->setContentsMargins(12, 11, 12, 12);
+    filterBody->setContentsMargins(kMargin, 0, kMargin, 12);
     filterBody->setSpacing(8);
 
-    filterBody->addWidget(typedLabel(QStringLiteral("Species"), "dim", filterCard));
-    m_species = new QComboBox(filterCard);
-    m_species->addItem(QStringLiteral("All species"), 0);
+    // Only worth asking when there is more than one (see setSpecies).
+    m_speciesFilter = bare(filterCard);
+    auto* speciesBody = new QVBoxLayout(m_speciesFilter);
+    speciesBody->setContentsMargins(0, 0, 0, 4);
+    speciesBody->setSpacing(8);
+    speciesBody->addWidget(typedLabel(QStringLiteral("Species"), "small", m_speciesFilter));
+    m_species = new QComboBox(m_speciesFilter);
+    m_species->addItem(QStringLiteral("All species"), -1);
     connect(m_species, &QComboBox::currentIndexChanged, this, &SurveyPanel::filtersChanged);
-    filterBody->addWidget(m_species);
+    speciesBody->addWidget(m_species);
+    m_speciesFilter->hide();
+    filterBody->addWidget(m_speciesFilter);
 
     auto* confidenceHead = new QHBoxLayout;
     confidenceHead->setContentsMargins(0, 0, 0, 0);
-    confidenceHead->addWidget(typedLabel(QStringLiteral("Minimum confidence"), "dim", filterCard));
+    confidenceHead->addWidget(typedLabel(QStringLiteral("Minimum confidence"), "small", filterCard));
     confidenceHead->addStretch();
     m_confidenceValue = typedLabel(QStringLiteral("0.00"), "small", filterCard);
+    m_confidenceValue->setStyleSheet(QStringLiteral("font-weight:600;color:%1").arg(palette::TextPrimary.name()));
     confidenceHead->addWidget(m_confidenceValue);
     filterBody->addLayout(confidenceHead);
 
@@ -159,80 +223,212 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     });
     filterBody->addWidget(m_confidence);
 
-    filterBody->addWidget(divider(filterCard));
+    filterBody->addSpacing(4);
 
-    auto* detections = new ToggleRow(QStringLiteral("Show detections"), true, filterCard);
-    auto* tracks = new ToggleRow(QStringLiteral("Show tracks"), true, filterCard);
-    auto* ids = new ToggleRow(QStringLiteral("Show track IDs"), true, filterCard);
+    auto* detections = new ToggleRow(QStringLiteral("Boxes"), true, filterCard);
+    auto* tracks = new ToggleRow(QStringLiteral("Track trails"), true, filterCard);
+    auto* ids = new ToggleRow(QStringLiteral("Track IDs"), true, filterCard);
+    detections->setToolTip(QStringLiteral("Draw a box around each detection"));
+    tracks->setToolTip(QStringLiteral("Draw the recent path of each track"));
+    ids->setToolTip(QStringLiteral("Label each box with its track ID"));
     m_showDetections = detections->toggle();
     m_showTracks = tracks->toggle();
     m_showIds = ids->toggle();
     for (auto* row : {detections, tracks, ids}) {
+        row->setProperty("role", "bare");
         connect(row, &ToggleRow::toggled, this, &SurveyPanel::filtersChanged);
         filterBody->addWidget(row);
     }
-    column->addWidget(filterCard);
+    addSection(QStringLiteral("display"), QStringLiteral("Display"), filterCard, column, content);
 
-    // ---- Export ------------------------------------------------------
-    column->addSpacing(2);
-    column->addWidget(sectionLabel(QStringLiteral("Export"), content));
-    m_csv = textButton(QStringLiteral("Observations CSV"), content);
-    m_csv->setIcon(glyphIcon(Glyph::Export, 15, palette::TextSecondary, palette::TextPrimary));
-    m_mot = textButton(QStringLiteral("MOTChallenge"), content);
-    m_mot->setIcon(glyphIcon(Glyph::Export, 15, palette::TextSecondary, palette::TextPrimary));
-    m_csv->setEnabled(false);
-    m_mot->setEnabled(false);
-    connect(m_csv, &QPushButton::clicked, this, &SurveyPanel::exportCsvRequested);
-    connect(m_mot, &QPushButton::clicked, this, &SurveyPanel::exportMotRequested);
-    column->addWidget(m_csv);
-    column->addWidget(m_mot);
-
-    column->addStretch();
+    column->setStretchFactor(sequenceCard, 100);
+    column->addStretch(1);
     scroll->setWidget(content);
 
+    auto* rail = card(this);
+    rail->setObjectName(QStringLiteral("surveyRail"));
+    auto* railLayout = new QVBoxLayout(rail);
+    railLayout->setContentsMargins(1, 1, 1, 1);
+    railLayout->addWidget(scroll);
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
-    outer->addWidget(scroll);
+    outer->addWidget(rail);
+    clearSequence();
+    setTotals({});
+    setTrainingReady(0, 0, 0);
 }
 
-void SurveyPanel::setSequenceInfo(const QString& name, int frames, int frameRate, int width,
-                                  int height)
+void SurveyPanel::setTrainingReady(int frames, int videos, int here)
 {
-    m_sequenceName->setText(name);
-    m_stateBadge->setText(QStringLiteral("Loaded"));
-    m_stateBadge->setAccent(palette::Success);
-    m_recorded->setText(QString::number(frames));
-    m_duration->setText(
-        formatDuration(frameRate > 0 ? qint64(frames) * 1000 / frameRate : 0));
-    m_frameRate->setText(QStringLiteral("%1 fps").arg(frameRate));
-    m_resolution->setText(QStringLiteral("%1 x %2").arg(width).arg(height));
-    m_source->setText(QStringLiteral("MOTChallenge"));
+    const QLocale locale = QLocale::system();
+    m_trainingReady->setText(frames == 0 ? QStringLiteral("No frames yet")
+                                         : QStringLiteral("%1 %2, %3 %4")
+                                               .arg(locale.toString(frames),
+                                                    frames == 1 ? QStringLiteral("frame") : QStringLiteral("frames"),
+                                                    locale.toString(videos),
+                                                    videos == 1 ? QStringLiteral("video") : QStringLiteral("videos")));
+    QString tip = QStringLiteral("Frames in this project marked complete with F: every fish boxed and "
+                                 "checked. %1 of them are in what is open now.")
+                      .arg(locale.toString(here));
+    if (videos < 2)
+        tip += QStringLiteral("\n\nMark frames in at least two videos: one is held back to measure "
+                              "whether the retrained detector is better.");
+    m_trainingReady->parentWidget()->setToolTip(tip);
 }
 
-void SurveyPanel::setCounts(int annotations, int tracks, int species, int events)
+void SurveyPanel::showEveryBox()
 {
-    m_annotationCount->setText(QString::number(annotations));
-    m_trackCount->setText(QString::number(tracks));
-    m_speciesCount->setText(QString::number(species));
-    m_eventCount->setText(QString::number(events));
+    m_species->setCurrentIndex(0);
+    m_confidence->setValue(0);
+    m_showDetections->setChecked(true);
+}
+
+void SurveyPanel::setSequence(const QString& name, const QString& location, const QString& detail,
+                              const QVector<Entry>& entries)
+{
+    m_sequenceName->setText(name.isEmpty() ? QStringLiteral("Unnamed sequence") : name);
+    m_sequenceName->setToolTip(location);
+    m_sequenceDetail->setText(detail);
+    m_sequenceDetail->setVisible(!detail.isEmpty());
+    m_sequenceFiles->setUpdatesEnabled(false);
+    m_sequenceFiles->clear();
+    m_rowsByFrame.clear();
+    m_highlightedRow = -1;
+    for (int index = 0; index < entries.size(); ++index) {
+        const Entry& entry = entries.at(index);
+        auto* item = new QListWidgetItem(entry.label, m_sequenceFiles);
+        item->setData(Qt::UserRole, entry.frame);
+        item->setData(kTrailingRole, entry.trailing);
+        item->setToolTip(entry.frame > 0
+                             ? QStringLiteral("%1\nClick to jump to frame %2")
+                                   .arg(entry.label, QLocale::system().toString(entry.frame))
+                             : entry.label);
+        if (entry.frame > 0)
+            m_rowsByFrame.push_back({entry.frame, index});
+    }
+    std::sort(m_rowsByFrame.begin(), m_rowsByFrame.end());
+    m_sequenceFiles->setUpdatesEnabled(true);
+    // As tall as its rows when there is room; longer lists scroll.
+    const int rows = int(entries.size());
+    m_sequenceFiles->setMinimumHeight(std::min(rows, kFewestEntries) * kEntryHeight + 2);
+    m_sequenceFiles->setMaximumHeight(rows * kEntryHeight + 2);
+    m_sequenceFiles->setVisible(rows > 0);
+}
+
+void SurveyPanel::setCurrentFrame(int frame)
+{
+    // The row whose first frame is the last one at or before the playhead.
+    const auto found = std::upper_bound(m_rowsByFrame.cbegin(), m_rowsByFrame.cend(),
+                                        QPair<int, int>{frame, std::numeric_limits<int>::max()});
+    const int row = found == m_rowsByFrame.cbegin() ? -1 : std::prev(found)->second;
+    if (row == m_highlightedRow)
+        return;
+    m_highlightedRow = row;
+    const QSignalBlocker blocker(m_sequenceFiles);
+    if (row < 0) {
+        m_sequenceFiles->clearSelection();
+        return;
+    }
+    m_sequenceFiles->setCurrentRow(row);
+    m_sequenceFiles->scrollToItem(m_sequenceFiles->item(row), QAbstractItemView::EnsureVisible);
+}
+
+void SurveyPanel::clearSequence()
+{
+    setSequence(QStringLiteral("No sequence loaded"), QString(),
+                QStringLiteral("Open a video or sequence to review it"), {});
+}
+
+void SurveyPanel::setTotals(const Totals& totals)
+{
+    const QLocale locale = QLocale::system();
+    const auto figure = [&](QLabel* label, int value) {
+        label->setText(value > 0 ? locale.toString(value) : QStringLiteral("—"));
+    };
+    figure(m_annotationCount, totals.annotations);
+    // Rounded down: 100% only when nothing is left to check.
+    const int left = totals.annotations - totals.verified;
+    m_checked->setText(totals.annotations > 0
+                           ? QStringLiteral("%1% checked").arg(qint64(totals.verified) * 100 / totals.annotations)
+                           : QStringLiteral("Nothing to check yet"));
+    m_left->setText(totals.annotations == 0 ? QString()
+                    : left > 0 ? QStringLiteral("%1 left").arg(locale.toString(left))
+                               : QStringLiteral("All done"));
+    m_left->setToolTip(totals.annotations > 0
+                           ? QStringLiteral("%1 of %2 boxes checked by a person")
+                                 .arg(locale.toString(totals.verified), locale.toString(totals.annotations))
+                           : QString());
+    m_progress->setRatio(totals.annotations > 0 ? double(totals.verified) / totals.annotations : 0.0,
+                         left > 0 ? palette::Accent : palette::Success);
+    figure(m_trackCount, totals.tracks);
+    figure(m_peakCount, totals.peakInFrame);
+    figure(m_eventCount, totals.events);
+    // One species is named outright; several are counted, the most common
+    // named in the tooltip.
+    if (totals.species == 1 && !totals.dominantSpecies.isEmpty())
+        m_speciesCount->setText(totals.dominantSpecies);
+    else
+        figure(m_speciesCount, totals.species);
+    m_speciesCount->setToolTip(totals.dominantSpecies.isEmpty()
+                                   ? QString()
+                                   : QStringLiteral("Most observed: %1").arg(totals.dominantSpecies));
 }
 
 void SurveyPanel::setSpecies(const QVector<QPair<int, QString>>& species)
 {
-    const int previous = m_species->currentData().toInt();
-    QSignalBlocker blocker(m_species);
-    m_species->clear();
-    m_species->addItem(QStringLiteral("All species"), 0);
-    for (const auto& [classId, name] : species)
-        m_species->addItem(name, classId);
-    const int index = m_species->findData(previous);
-    m_species->setCurrentIndex(index >= 0 ? index : 0);
+    const int previous = m_species->currentData().isValid() ? m_species->currentData().toInt() : -1;
+    int index = 0;
+    {
+        QSignalBlocker blocker(m_species);
+        m_species->clear();
+        m_species->addItem(QStringLiteral("All species"), -1);
+        for (const auto& [classId, name] : species)
+            m_species->addItem(name, classId);
+        index = m_species->findData(previous);
+        m_species->setCurrentIndex(index >= 0 ? index : 0);
+    }
+    m_speciesFilter->setVisible(species.size() > 1);
+    // The selected species disappeared (for example after a relabel), so the
+    // filter fell back to every species; the canvas must hear about it.
+    if (index < 0)
+        emit filtersChanged();
 }
 
-void SurveyPanel::setExportEnabled(bool enabled)
+void SurveyPanel::addSection(const QString& id, const QString& title, QWidget* body,
+                             QVBoxLayout* column, QWidget* parent)
 {
-    m_csv->setEnabled(enabled);
-    m_mot->setEnabled(enabled);
+    auto* header = new SectionHeader(title, parent);
+    header->setObjectName(QStringLiteral("fold_%1").arg(id));
+    // A roomier row than the inline headers, and a hairline between
+    // sections (not above the first).
+    header->layout()->setContentsMargins(kMargin, 12, 32, 8);
+    header->setChevronAtEnd();
+    header->setDivider(!m_sections.isEmpty());
+    column->addWidget(header);
+    column->addWidget(body);
+    connect(header, &SectionHeader::toggled, this, [this, body](bool expanded) {
+        body->setVisible(expanded);
+        emit foldingChanged();
+    });
+    m_sections.push_back({id, header, body});
+}
+
+QStringList SurveyPanel::foldedSections() const
+{
+    QStringList folded;
+    for (const auto& section : m_sections)
+        if (!section.header->isExpanded())
+            folded << section.id;
+    return folded;
+}
+
+void SurveyPanel::setFoldedSections(const QStringList& ids)
+{
+    for (const auto& section : m_sections) {
+        const bool expanded = !ids.contains(section.id);
+        section.header->setExpanded(expanded);
+        section.body->setVisible(expanded);
+    }
 }
 
 SurveyPanel::Filters SurveyPanel::filters() const
@@ -241,7 +437,8 @@ SurveyPanel::Filters SurveyPanel::filters() const
     filters.showDetections = m_showDetections->isChecked();
     filters.showTracks = m_showTracks->isChecked();
     filters.showIds = m_showIds->isChecked();
-    filters.speciesClassId = m_species->currentData().toInt();
+    filters.speciesClassId =
+        m_species->currentData().isValid() ? m_species->currentData().toInt() : -1;
     filters.minConfidence = m_confidence->value() / 100.0;
     return filters;
 }

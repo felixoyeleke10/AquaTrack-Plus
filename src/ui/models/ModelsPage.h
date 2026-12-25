@@ -33,8 +33,13 @@ public:
 
 signals:
     void scanRequested();
+    // Bring trained models into the project's models folder.
+    void importRunsRequested();
+    void importWeightsRequested();
     void refreshRequested();
     void activeDetectorRequested(QString modelId);
+    // The Datasets page, its sibling in "Models & data".
+    void datasetsRequested();
 
 private:
     void applyFilter();
@@ -43,11 +48,13 @@ private:
 
     QVector<aquatrack::data::ModelEntry> m_entries;
     QVector<int> m_visible;  // row -> index into m_entries
+    // Selection captured before the backing list is replaced. m_visible maps
+    // rows into the *old* list, so it must not be read once the list changes.
+    QString m_pendingSelection;
     QString m_activeDetector;
 
     QLabel* m_rootLabel = nullptr;
     QLabel* m_summary = nullptr;
-    QPushButton* m_refresh = nullptr;
     QLineEdit* m_search = nullptr;
     QComboBox* m_typeFilter = nullptr;
     QTableWidget* m_table = nullptr;

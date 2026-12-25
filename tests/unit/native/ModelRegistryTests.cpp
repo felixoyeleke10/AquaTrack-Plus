@@ -18,7 +18,7 @@ int main(int argc, char *argv[]) {
   QFile file(root.filePath("detector-v1/model.json"));
   requireTest(file.open(QIODevice::WriteOnly), "manifest");
   file.write(
-      R"({"id":"detector-v1","name":"Fish Detector v1","type":"detector","backend":"ONNX Runtime","precision":"FP16","input":[1280,1280],"classes":["fish"],"metrics":{"map50":0.91},"artifact":"model.onnx"})");
+      R"({"id":"detector-v1","name":"Fish Detector v1","type":"detector","backend":"ONNX Runtime","precision":"FP16","input":[1280,1280],"classes":["fish"],"metrics":{"map50":0.91},"confidence":0.22,"artifact":"model.onnx"})");
   file.close();
   aquatrack::data::ModelRegistry registry;
   const auto result = registry.scan(d.path());
@@ -26,6 +26,7 @@ int main(int argc, char *argv[]) {
               "registry discovery");
   requireTest(result.entries.front().manifest.metrics.at("map50") == 0.91, "metric");
   requireTest(result.entries.front().artifactExists, "artifact located");
+  requireTest(result.entries.front().manifest.confidence == 0.22, "tuned threshold read");
 
   // A manifest whose weights file is absent is still listed, but flagged.
   requireTest(root.mkpath("detector-v2"), "second model directory");
@@ -42,5 +43,6 @@ int main(int argc, char *argv[]) {
       [](const auto &entry) { return entry.manifest.id == "detector-v2"; });
   requireTest(missing != second.entries.cend() && !missing->isUsable(),
               "missing artifact is not usable");
+  requireTest(missing->manifest.confidence == 0.0, "no tuned threshold means 0 (use the setting)");
   return 0;
 }

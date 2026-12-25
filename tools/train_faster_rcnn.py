@@ -25,8 +25,8 @@ from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY_ROOT / "src"))
 
-from aquatrack.benchmark import count_matches, save_detector_metrics  # noqa: E402
-from aquatrack.torchvision_detection import (  # noqa: E402
+from aquatrack.benchmark import count_matches, save_detector_metrics
+from aquatrack.torchvision_detection import (
     YoloFormatDetectionDataset,
     collate_fn,
     ensure_finite_loss,
@@ -38,7 +38,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--dataset-yaml",
         type=Path,
-        default=Path(r"C:\Users\oyele\AquaTrack_data\sfishtrack_yolo\dataset.yaml"),
+        required=True,
+        help="YOLO dataset.yaml to train and validate on (as written by notebook 04)",
     )
     parser.add_argument("--max-epochs", type=int, default=50)
     parser.add_argument("--patience", type=int, default=5)

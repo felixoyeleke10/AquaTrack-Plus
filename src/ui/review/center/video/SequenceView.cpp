@@ -1,48 +1,293 @@
 #include "ui/review/center/video/SequenceView.h"
 
 #include "ui/AppTheme.h"
+#include "ui/common/Glyphs.h"
+#include "ui/common/Widgets.h"
 
+#include <QContextMenuEvent>
 #include <QFontMetrics>
+#include <QKeyEvent>
+#include <QLineF>
+#include <QLocale>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QPushButton>
 #include <QPainterPath>
 #include <QPaintEvent>
 #include <QSizePolicy>
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 using namespace aquatrack::ui;
 
-namespace {
-
-QString formatClock(qint64 milliseconds)
-{
-    const qint64 seconds = milliseconds / 1000;
-    return QStringLiteral("%1:%2:%3")
-        .arg(seconds / 3600, 2, 10, QLatin1Char('0'))
-        .arg((seconds / 60) % 60, 2, 10, QLatin1Char('0'))
-        .arg(seconds % 60, 2, 10, QLatin1Char('0'));
-}
-
-// Rounded translucent plate behind canvas read-outs, so text stays legible
-// over bright water as well as dark seabed.
-void drawPlate(QPainter& painter, const QRectF& box)
-{
-    painter.setPen(QPen(QColor(255, 255, 255, 28), 1.0));
-    painter.setBrush(QColor(6, 16, 28, 205));
-    painter.drawRoundedRect(box, 7, 7);
-}
-
-}  // namespace
-
 SequenceView::SequenceView(QWidget* parent) : QWidget(parent)
 {
-    setMinimumSize(420, 190);
+    // Small enough that a 720 px tall window fits the canvas card's header
+    // and transport around it.
+    setMinimumSize(320, 130);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    setMouseTracking(true);              // cursor hints over boxes and handles
+    setFocusPolicy(Qt::ClickFocus);      // Esc cancels a drag
+
+    m_open = new QPushButton(QStringLiteral("Choose a video"), this);
+    m_open->setObjectName(QStringLiteral("reviewOpenMedia"));
+    m_open->setProperty("role", "primary");
+    aquatrack::ui::setLabelIcon(m_open, aquatrack::ui::Glyph::Video, 16, Qt::white, Qt::white);
+    m_open->setCursor(Qt::PointingHandCursor);
+    connect(m_open, &QPushButton::clicked, this, &SequenceView::openRequested);
 }
 
-void SequenceView::setFrame(QImage image, QVector<aquatrack::GroundTruth> annotations)
+void SequenceView::setNothingOpen(bool nothing)
 {
+    m_open->setVisible(nothing);
+    update();
+}
+
+void SequenceView::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    m_open->adjustSize();
+    m_open->move((width() - m_open->width()) / 2, height() / 2 + 6);
+}
+
+// ------------------------------------------------------- Working on the picture
+
+void SequenceView::setTool(Tool tool)
+{
+    if (tool == m_tool)
+        return;
+    m_tool = tool;
+    m_drag = Drag::None;
+    setCursor(tool == Tool::Draw && m_editable ? Qt::CrossCursor : Qt::ArrowCursor);
+    emit toolChanged(tool);
+    update();
+}
+
+void SequenceView::setEditable(bool editable)
+{
+    m_editable = editable;
+    if (!editable)
+        m_drag = Drag::None;
+    update();
+}
+
+void SequenceView::setSelectedTrack(int track)
+{
+    if (track == m_selectedTrack)
+        return;
+    m_selectedTrack = track;
+    update();
+}
+
+void SequenceView::setSelectedTracks(QSet<int> tracks)
+{
+    m_selectedTracks = std::move(tracks);
+    update();
+}
+
+void SequenceView::setFrameComplete(bool complete)
+{
+    if (complete == m_frameComplete)
+        return;
+    m_frameComplete = complete;
+    update();
+}
+
+void SequenceView::contextMenuEvent(QContextMenuEvent* event)
+{
+    if (m_image.isNull())
+        return;
+    m_drag = Drag::None;
+    const auto* fish = fishAt(event->pos());
+    emit contextMenuRequested(event->globalPos(), fish ? fish->trackId : 0);
+}
+
+QRect SequenceView::pictureRect() const
+{
+    const QSize scaled = (m_sourceSize.isValid() ? m_sourceSize : m_image.size())
+                             .scaled(size(), Qt::KeepAspectRatio);
+    return {(width() - scaled.width()) / 2, (height() - scaled.height()) / 2, scaled.width(),
+            scaled.height()};
+}
+
+QPointF SequenceView::toSource(const QPointF& view) const
+{
+    const QRect target = pictureRect();
+    const QSize space = m_sourceSize.isValid() ? m_sourceSize : m_image.size();
+    if (target.isEmpty() || space.isEmpty())
+        return {};
+    const double x = (view.x() - target.x()) * space.width() / double(target.width());
+    const double y = (view.y() - target.y()) * space.height() / double(target.height());
+    return {std::clamp(x, 0.0, double(space.width())), std::clamp(y, 0.0, double(space.height()))};
+}
+
+QRectF SequenceView::toView(const QRectF& source) const
+{
+    const QRect target = pictureRect();
+    const QSize space = m_sourceSize.isValid() ? m_sourceSize : m_image.size();
+    if (space.isEmpty())
+        return {};
+    const double sx = target.width() / double(space.width());
+    const double sy = target.height() / double(space.height());
+    return {target.x() + source.x() * sx, target.y() + source.y() * sy, source.width() * sx,
+            source.height() * sy};
+}
+
+const aquatrack::GroundTruth* SequenceView::fishAt(const QPointF& view) const
+{
+    const aquatrack::GroundTruth* best = nullptr;
+    double bestArea = 0.0;
+    for (const auto& annotation : m_annotations) {
+        if (!passes(annotation))
+            continue;
+        // A little slack around small boxes, so tiny fish can be clicked.
+        const QRectF box = toView(annotation.box).adjusted(-3, -3, 3, 3);
+        const double area = box.width() * box.height();
+        if (box.contains(view) && (!best || area < bestArea)) {
+            best = &annotation;
+            bestArea = area;
+        }
+    }
+    return best;
+}
+
+const aquatrack::GroundTruth* SequenceView::selectedBox() const
+{
+    if (m_selectedTrack <= 0)
+        return nullptr;
+    for (const auto& annotation : m_annotations)
+        if (annotation.trackId == m_selectedTrack)
+            return &annotation;
+    return nullptr;
+}
+
+int SequenceView::handleAt(const QPointF& view) const
+{
+    const auto* selected = selectedBox();
+    if (!selected || !m_editable || m_tool != Tool::Select)
+        return -1;
+    const QRectF box = toView(selected->box);
+    const QPointF corners[4] = {box.topLeft(), box.topRight(), box.bottomRight(), box.bottomLeft()};
+    for (int i = 0; i < 4; ++i)
+        if (QLineF(corners[i], view).length() <= 7.0)
+            return i;
+    return -1;
+}
+
+void SequenceView::updateCursor(const QPointF& view)
+{
+    if (m_tool == Tool::Draw) {
+        setCursor(m_editable ? Qt::CrossCursor : Qt::ForbiddenCursor);
+        return;
+    }
+    const int corner = handleAt(view);
+    if (corner == 0 || corner == 2)
+        setCursor(Qt::SizeFDiagCursor);
+    else if (corner == 1 || corner == 3)
+        setCursor(Qt::SizeBDiagCursor);
+    else if (const auto* selected = selectedBox();
+             selected && m_editable && toView(selected->box).contains(view))
+        setCursor(Qt::SizeAllCursor);
+    else
+        setCursor(fishAt(view) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+}
+
+void SequenceView::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() != Qt::LeftButton || m_image.isNull()) {
+        QWidget::mousePressEvent(event);
+        return;
+    }
+    const QPointF view = event->position();
+    m_dragStart = toSource(view);
+    if (m_tool == Tool::Draw) {
+        if (m_editable && pictureRect().contains(view.toPoint())) {
+            m_drag = Drag::Draw;
+            m_dragBox = QRectF(m_dragStart, m_dragStart);
+        }
+        return;
+    }
+    // Select: a corner resizes the selected box, its inside moves it, and
+    // anywhere else picks whichever fish is there (or none).
+    if (const int corner = handleAt(view); corner >= 0) {
+        m_drag = Drag::Resize;
+        m_dragCorner = corner;
+        m_dragOrigin = m_dragBox = selectedBox()->box;
+        return;
+    }
+    if (const auto* selected = selectedBox();
+        selected && m_editable && toView(selected->box).contains(view)) {
+        m_drag = Drag::Move;
+        m_dragOrigin = m_dragBox = selected->box;
+        return;
+    }
+    const auto* fish = fishAt(view);
+    const int track = fish ? fish->trackId : 0;
+    const bool toggle = event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier);
+    if (!toggle)
+        setSelectedTrack(track);
+    emit fishClicked(track, toggle);
+}
+
+void SequenceView::mouseMoveEvent(QMouseEvent* event)
+{
+    const QPointF view = event->position();
+    if (m_drag == Drag::None) {
+        updateCursor(view);
+        return;
+    }
+    const QPointF point = toSource(view);
+    const QSize space = m_sourceSize.isValid() ? m_sourceSize : m_image.size();
+    if (m_drag == Drag::Draw) {
+        m_dragBox = QRectF(m_dragStart, point).normalized();
+    } else if (m_drag == Drag::Move) {
+        QRectF moved = m_dragOrigin.translated(point - m_dragStart);
+        // Keep the whole box on the picture.
+        moved.moveLeft(std::clamp(moved.left(), 0.0, space.width() - moved.width()));
+        moved.moveTop(std::clamp(moved.top(), 0.0, space.height() - moved.height()));
+        m_dragBox = moved;
+    } else {  // Resize: the dragged corner follows, the opposite one stays put
+        const QPointF corners[4] = {m_dragOrigin.topLeft(), m_dragOrigin.topRight(),
+                                    m_dragOrigin.bottomRight(), m_dragOrigin.bottomLeft()};
+        m_dragBox = QRectF(corners[(m_dragCorner + 2) % 4], point).normalized();
+    }
+    update();
+}
+
+void SequenceView::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (event->button() != Qt::LeftButton || m_drag == Drag::None) {
+        QWidget::mouseReleaseEvent(event);
+        return;
+    }
+    const Drag drag = std::exchange(m_drag, Drag::None);
+    const QRectF box = m_dragBox.normalized();
+    update();
+    // Ignore slips: a box needs some size, and a move or resize must change it.
+    if (box.width() < 3.0 || box.height() < 3.0)
+        return;
+    if (drag == Drag::Draw)
+        emit boxDrawn(box);
+    else if (box != m_dragOrigin)
+        emit boxAdjusted(m_selectedTrack, box);
+}
+
+void SequenceView::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Escape && m_drag != Drag::None) {
+        m_drag = Drag::None;  // cancel the drag, nothing changes
+        update();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+void SequenceView::setFrame(QImage image, QVector<aquatrack::GroundTruth> annotations,
+                            QSize sourceSize)
+{
+    m_sourceSize = sourceSize.isValid() ? sourceSize : image.size();
     m_image = std::move(image);
     m_annotations = std::move(annotations);
     update();
@@ -71,8 +316,10 @@ void SequenceView::setTrails(QHash<int, QVector<QPointF>> trails)
 void SequenceView::clear()
 {
     m_image = QImage();
+    m_sourceSize = QSize();
     m_annotations.clear();
     m_trails.clear();
+    m_lastTagged.clear();
     m_frame = m_total = 0;
     m_timeMs = 0;
     update();
@@ -80,7 +327,7 @@ void SequenceView::clear()
 
 bool SequenceView::passes(const aquatrack::GroundTruth& annotation) const
 {
-    if (m_overlays.speciesClassId != 0 && annotation.classId != m_overlays.speciesClassId)
+    if (m_overlays.speciesClassId >= 0 && annotation.classId != m_overlays.speciesClassId)
         return false;
     return double(annotation.confidence) >= m_overlays.minConfidence;
 }
@@ -102,26 +349,28 @@ void SequenceView::paintEvent(QPaintEvent* event)
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
 
     // Letterbox background.
-    painter.fillRect(rect(), QColor(0x05, 0x0f, 0x1b));
+    painter.fillRect(rect(), aquatrack::ui::palette::Backdrop);
 
     if (m_image.isNull()) {
         painter.setPen(palette::TextDim);
         QFont font = painter.font();
-        font.setPointSizeF(10.0);
+        font.setPixelSize(13);
         painter.setFont(font);
-        painter.drawText(rect(), Qt::AlignCenter,
-                         QStringLiteral("Open a BrackishMOT sequence to begin review"));
+        if (!m_open->isHidden())
+            painter.drawText(QRect(0, 0, width(), height() / 2 - 8), Qt::AlignHCenter | Qt::AlignBottom,
+                             QStringLiteral("Choose a video or sequence to review"));
         return;
     }
 
-    const QSize scaled = m_image.size().scaled(size(), Qt::KeepAspectRatio);
-    const QRect target((width() - scaled.width()) / 2, (height() - scaled.height()) / 2,
-                       scaled.width(), scaled.height());
+    const QRect target = pictureRect();
     painter.drawImage(target, m_image);
 
-    const qreal scaleX = qreal(target.width()) / m_image.width();
-    const qreal scaleY = qreal(target.height()) / m_image.height();
-    const auto toView = [&](const QPointF& point) {
+    // Annotations are in source pixels, which differ from the decoded image's
+    // when a large video was scaled down for display.
+    const QSize space = m_sourceSize.isValid() ? m_sourceSize : m_image.size();
+    const qreal scaleX = qreal(target.width()) / space.width();
+    const qreal scaleY = qreal(target.height()) / space.height();
+    const auto pointToView = [&](const QPointF& point) {
         return QPointF(target.x() + point.x() * scaleX, target.y() + point.y() * scaleY);
     };
 
@@ -133,9 +382,9 @@ void SequenceView::paintEvent(QPaintEvent* event)
                 continue;
             const QColor colour = trackColor(it.key());
             QPainterPath path;
-            path.moveTo(toView(points.first()));
+            path.moveTo(pointToView(points.first()));
             for (int i = 1; i < points.size(); ++i)
-                path.lineTo(toView(points.at(i)));
+                path.lineTo(pointToView(points.at(i)));
             // Fade the tail so the newest motion reads strongest.
             QPen pen(colour, 1.8, Qt::DashLine, Qt::RoundCap);
             QColor faded = colour;
@@ -148,102 +397,199 @@ void SequenceView::paintEvent(QPaintEvent* event)
         }
     }
 
-    // ---- Boxes and labels --------------------------------------------
-    QFont labelFont = painter.font();
-    labelFont.setPointSizeF(8.0);
-    labelFont.setBold(true);
-    painter.setFont(labelFont);
-    const QFontMetrics metrics(labelFont);
-
-    QVector<QPair<QString, QColor>> legend;
+    // ---- Boxes -------------------------------------------------------
+    // Species on screen and how many of each. Their colour only means
+    // something when boxes are coloured by species (track colours off).
+    struct LegendEntry {
+        QString name;
+        QColor colour;
+        int count = 0;
+    };
+    QVector<LegendEntry> legend;
+    struct Tag {
+        QRectF box;
+        QColor colour;
+        int trackId = 0;
+        float confidence = 0.0F;
+    };
+    QVector<Tag> tags;
     for (const auto& annotation : m_annotations) {
         if (!passes(annotation))
             continue;
-        const QColor colour = m_overlays.showTracks ? trackColor(annotation.trackId)
-                                                    : speciesColor(annotation.classId);
-        const QRectF box(target.x() + annotation.box.x() * scaleX,
-                         target.y() + annotation.box.y() * scaleY,
-                         annotation.box.width() * scaleX, annotation.box.height() * scaleY);
+        QColor colour = m_overlays.showTracks ? trackColor(annotation.trackId)
+                                              : speciesColor(annotation.classId);
+        // With fish selected, they stand out and the others step back.
+        const bool primary = m_selectedTrack > 0 && annotation.trackId == m_selectedTrack;
+        const bool selected = primary || m_selectedTracks.contains(annotation.trackId);
+        if ((m_selectedTrack > 0 || !m_selectedTracks.isEmpty()) && !selected)
+            colour.setAlpha(90);
+        // The primary box follows a move or resize while it is dragged.
+        const bool dragging = primary && (m_drag == Drag::Move || m_drag == Drag::Resize);
+        const QRectF box = dragging ? toView(m_dragBox)
+                                    : QRectF(target.x() + annotation.box.x() * scaleX,
+                                             target.y() + annotation.box.y() * scaleY,
+                                             annotation.box.width() * scaleX,
+                                             annotation.box.height() * scaleY);
 
-        if (m_overlays.showDetections) {
+        if (m_overlays.showDetections || selected) {
             painter.setBrush(Qt::NoBrush);
-            painter.setPen(QPen(colour, 1.8));
-            painter.drawRoundedRect(box, 3, 3);
-
+            // A box the tracker kept below the detection threshold is its
+            // guess at where the fish went: dashed, so it reads as weaker.
+            QPen outline(colour, selected ? 2.6 : 1.5);
+            if (annotation.keptByTracker)
+                outline.setDashPattern({3, 3});
+            painter.setPen(outline);
+            painter.drawRoundedRect(box, 2.5, 2.5);
             // Corner ticks read as a targeting reticle at small box sizes.
-            const qreal tick = std::min<qreal>(7.0, std::min(box.width(), box.height()) / 3.0);
-            painter.setPen(QPen(colour, 2.6));
+            const qreal tick = std::min<qreal>(6.0, std::min(box.width(), box.height()) / 3.0);
+            painter.setPen(QPen(colour, 2.4, Qt::SolidLine, Qt::RoundCap));
             painter.drawLine(box.topLeft(), box.topLeft() + QPointF(tick, 0));
             painter.drawLine(box.topLeft(), box.topLeft() + QPointF(0, tick));
             painter.drawLine(box.bottomRight(), box.bottomRight() - QPointF(tick, 0));
             painter.drawLine(box.bottomRight(), box.bottomRight() - QPointF(0, tick));
         }
-
-        if (m_overlays.showIds) {
-            const QString text = QStringLiteral("ID: %1").arg(annotation.trackId);
-            QRectF plate(box.left(), box.top() - metrics.height() - 5,
-                         metrics.horizontalAdvance(text) + 12, metrics.height() + 4);
-            if (plate.top() < target.top())
-                plate.moveTop(box.top() + 3);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(colour);
-            painter.drawRoundedRect(plate, 3, 3);
-            painter.setPen(QColor(8, 18, 30));
-            painter.drawText(plate, Qt::AlignCenter, text);
-        }
+        if (m_overlays.showIds)
+            tags.push_back({box, colour, annotation.trackId, annotation.confidence});
 
         const QString species = aquatrack::BrackishMotSequence::className(annotation.classId);
-        const auto known = std::find_if(legend.cbegin(), legend.cend(),
-                                        [&](const auto& item) { return item.first == species; });
-        if (known == legend.cend())
-            legend.push_back({species, speciesColor(annotation.classId)});
+        const auto known = std::find_if(legend.begin(), legend.end(),
+                                        [&](const auto& item) { return item.name == species; });
+        if (known == legend.end())
+            legend.push_back({species, speciesColor(annotation.classId), 1});
+        else
+            ++known->count;
     }
 
-    // ---- Frame and time plate, top left -------------------------------
-    QFont plateFont = painter.font();
-    plateFont.setPointSizeF(8.2);
-    plateFont.setBold(false);
-    painter.setFont(plateFont);
-    const QFontMetrics plateMetrics(plateFont);
-
-    if (m_total > 0) {
-        const QString frameText =
-            QStringLiteral("Frame: %1 / %2").arg(m_frame).arg(m_total);
-        const QString timeText = QStringLiteral("Time: %1").arg(formatClock(m_timeMs));
-        const int textWidth = std::max(plateMetrics.horizontalAdvance(frameText),
-                                       plateMetrics.horizontalAdvance(timeText));
-        const QRectF plate(target.left() + 10, target.top() + 10, textWidth + 20,
-                           plateMetrics.height() * 2 + 14);
-        drawPlate(painter, plate);
-        painter.setPen(palette::TextPrimary);
-        painter.drawText(plate.adjusted(10, 6, -10, 0), Qt::AlignLeft | Qt::AlignTop, frameText);
-        painter.setPen(palette::TextSecondary);
-        painter.drawText(plate.adjusted(10, 0, -10, -6), Qt::AlignLeft | Qt::AlignBottom, timeText);
+    // ---- ID tags ------------------------------------------------------
+    // Small tags hugging a corner of their box. Each tries above-left,
+    // below-left, above-right and below-right; a tag that would cover
+    // another is left out (its box keeps its colour), so a school of fish
+    // stays readable instead of turning into a pile of labels. Tags shown
+    // on the last frame are placed first, so in a crowd a name stays on its
+    // fish instead of hopping between neighbours as their scores trade
+    // places; then the most confident detections.
+    QFont tagFont = painter.font();
+    tagFont.setPixelSize(11);
+    tagFont.setWeight(QFont::DemiBold);
+    painter.setFont(tagFont);
+    const QFontMetricsF tagMetrics(tagFont);
+    std::stable_sort(tags.begin(), tags.end(), [this](const Tag& left, const Tag& right) {
+        const bool leftShown = m_lastTagged.contains(left.trackId);
+        const bool rightShown = m_lastTagged.contains(right.trackId);
+        if (leftShown != rightShown)
+            return leftShown;
+        return left.confidence > right.confidence;
+    });
+    QSet<int> tagged;
+    QVector<QRectF> placed;
+    const QRectF bounds = QRectF(target).adjusted(2, 2, -2, -2);
+    for (const Tag& tag : tags) {
+        const QString text = QString::number(tag.trackId);
+        const QSizeF size(tagMetrics.horizontalAdvance(text) + 8, tagMetrics.height() + 1);
+        const QRectF& box = tag.box;
+        const QPointF candidates[] = {
+            {box.left(), box.top() - size.height() - 2},
+            {box.left(), box.bottom() + 2},
+            {box.right() - size.width(), box.top() - size.height() - 2},
+            {box.right() - size.width(), box.bottom() + 2},
+        };
+        std::optional<QRectF> spot;
+        for (const QPointF& corner : candidates) {
+            const QRectF rect(corner, size);
+            if (!bounds.contains(rect))
+                continue;
+            const bool clash = std::any_of(placed.cbegin(), placed.cend(), [&](const QRectF& other) {
+                return other.adjusted(-1, -1, 1, 1).intersects(rect);
+            });
+            if (!clash) {
+                spot = rect;
+                break;
+            }
+        }
+        if (!spot)
+            continue;
+        placed.push_back(*spot);
+        tagged.insert(tag.trackId);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(tag.colour);
+        painter.drawRoundedRect(*spot, 4, 4);
+        // Dark text on light tags, white on dark ones.
+        painter.setPen(tag.colour.lightnessF() > 0.55 ? QColor(8, 10, 14) : QColor(Qt::white));
+        painter.drawText(*spot, Qt::AlignCenter, text);
     }
 
-    // ---- Species legend, top right ------------------------------------
+    m_lastTagged = std::move(tagged);
+
+    // ---- Editing feedback -------------------------------------------------
+    // Corner handles on the selected box (drag to resize, inside to move).
+    if (const auto* chosen = selectedBox(); chosen && m_editable && m_tool == Tool::Select) {
+        const QRectF box = (m_drag == Drag::Move || m_drag == Drag::Resize) ? toView(m_dragBox)
+                                                                            : toView(chosen->box);
+        painter.setPen(QPen(palette::Canvas, 1));
+        painter.setBrush(Qt::white);
+        for (const QPointF& corner : {box.topLeft(), box.topRight(), box.bottomRight(), box.bottomLeft()})
+            painter.drawRect(QRectF(corner - QPointF(3.5, 3.5), QSizeF(7, 7)));
+    }
+    // A frame marked complete says so, top left: it is training data now.
+    if (m_frameComplete) {
+        QFont chipFont = painter.font();
+        chipFont.setPixelSize(11);
+        chipFont.setWeight(QFont::DemiBold);
+        painter.setFont(chipFont);
+        const QString text = QStringLiteral("✓  Frame complete");
+        const QRectF chip(target.left() + 10, target.top() + 10,
+                          QFontMetricsF(chipFont).horizontalAdvance(text) + 20, 22);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(22, 120, 72, 220));
+        painter.drawRoundedRect(chip, 11, 11);
+        painter.setPen(Qt::white);
+        painter.drawText(chip, Qt::AlignCenter, text);
+    }
+    // The box being drawn around a missed fish.
+    if (m_drag == Drag::Draw) {
+        QPen pen(palette::Accent, 2, Qt::DashLine);
+        painter.setPen(pen);
+        painter.setBrush(QColor(255, 255, 255, 25));
+        painter.drawRect(toView(m_dragBox));
+    }
+
+    // ---- Species count, top right -------------------------------------
+    // One quiet chip per species; the frame number and time are already in
+    // the transport bar, so nothing else covers the picture.
     if (!legend.isEmpty()) {
-        const QString heading = QStringLiteral("Species in frame");
-        int widest = plateMetrics.horizontalAdvance(heading);
-        for (const auto& [name, colour] : legend)
-            widest = std::max(widest, plateMetrics.horizontalAdvance(name) + 16);
-        const qreal rowHeight = plateMetrics.height() + 3;
-        const QRectF plate(target.right() - widest - 26, target.top() + 10, widest + 24,
-                           rowHeight * (legend.size() + 1) + 12);
-        drawPlate(painter, plate);
-
-        painter.setPen(palette::TextDim);
-        painter.drawText(QRectF(plate.left() + 11, plate.top() + 5, plate.width() - 22, rowHeight),
-                         Qt::AlignLeft | Qt::AlignVCenter, heading);
-        qreal y = plate.top() + 5 + rowHeight;
-        for (const auto& [name, colour] : legend) {
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(colour);
-            painter.drawEllipse(QRectF(plate.left() + 11, y + rowHeight / 2 - 3.5, 7, 7));
-            painter.setPen(palette::TextPrimary);
-            painter.drawText(QRectF(plate.left() + 25, y, plate.width() - 34, rowHeight),
-                             Qt::AlignLeft | Qt::AlignVCenter, name);
-            y += rowHeight;
+        QFont chipFont = painter.font();
+        chipFont.setPixelSize(11);
+        chipFont.setWeight(QFont::Medium);
+        painter.setFont(chipFont);
+        const QFontMetricsF chipMetrics(chipFont);
+        const bool dots = !m_overlays.showTracks;
+        qreal right = target.right() - 10;
+        const qreal top = target.top() + 10;
+        const qreal height = chipMetrics.height() + 8;
+        for (auto it = legend.crbegin(); it != legend.crend(); ++it) {
+            const QString count = QLocale::system().toString(it->count);
+            const qreal width = 10 + (dots ? 12 : 0) + chipMetrics.horizontalAdvance(it->name) + 6 +
+                                chipMetrics.horizontalAdvance(count) + 10;
+            const QRectF chip(right - width, top, width, height);
+            if (chip.left() < target.left() + 10)
+                break;
+            painter.setPen(QPen(QColor(255, 255, 255, 26), 1.0));
+            painter.setBrush(palette::Plate);
+            painter.drawRoundedRect(chip, height / 2, height / 2);
+            qreal x = chip.left() + 10;
+            if (dots) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(it->colour);
+                painter.drawEllipse(QRectF(x, chip.center().y() - 3.5, 7, 7));
+                x += 12;
+            }
+            painter.setPen(palette::OnPlate);
+            const QRectF nameRect(x, chip.top(), chipMetrics.horizontalAdvance(it->name) + 1, height);
+            painter.drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter, it->name);
+            painter.drawText(QRectF(nameRect.right() + 6, chip.top(),
+                                    chipMetrics.horizontalAdvance(count) + 1, height),
+                             Qt::AlignLeft | Qt::AlignVCenter, count);
+            right = chip.left() - 6;
         }
     }
 }
