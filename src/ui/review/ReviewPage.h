@@ -127,6 +127,9 @@ public:
     [[nodiscard]] const QStringList& projectMedia() const { return m_projectMedia; }
     [[nodiscard]] const QString& storePath() const { return m_storePath; }
     void appendLog(const QString& text, int kind);
+    // For the Retrain button: how far it is, -1 while there is no telling,
+    // nothing when it is not running.
+    void setRetraining(std::optional<int> percent);
     // Where earlier analysis of the same footage may be: this project's media
     // items and store, other projects (their .aqp files), and the model the
     // project runs (preferred when several analysed the same footage).
@@ -188,6 +191,7 @@ signals:
     void sequenceOpened(QString directory);
     // The reviewer asked to detect and track; the window resolves the model.
     void analyzeRequested();
+    void retrainRequested();
     // The reviewer picked a detector next to Detect & track.
     void detectorChosen(QString modelId);
     void manageModelsRequested();
@@ -256,9 +260,10 @@ private:
     void rebuildFrameIndex();
     void chooseAnnotationFile();
     // `askFirst`: confirm before overwriting existing annotations.
+    // `keepMarks`: complete frames were not touched, so they stay complete.
     bool replaceObservations(const aquatrack::media::MediaSource& media,
                              std::vector<aquatrack::domain::Observation> observations,
-                             const QString& what, bool askFirst = true);
+                             const QString& what, bool askFirst = true, bool keepMarks = false);
     // Detector output for `media`: keeps verified boxes unless the reviewer
     // chooses to replace everything. Returns false if nothing was applied.
     bool applyDetections(const aquatrack::media::MediaSource& media,
@@ -287,6 +292,7 @@ private:
     QString m_analysisModelName;
     QString m_analysisTracker;
     double m_analysisConfidence = 0.0;
+    int m_analysisClip = 0;  // 1-based; 0: the whole of it
     QHash<qint64, aquatrack::application::TrackQuality> m_trackQuality;
     qint64 m_evidenceTrack = 0;  // the fish in the evidence card
     qint64 m_continueTrack = 0;  // the fish the next drawn box belongs to; 0: a new one

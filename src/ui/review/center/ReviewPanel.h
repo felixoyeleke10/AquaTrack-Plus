@@ -73,6 +73,9 @@ public:
     void setMediaActionsEnabled(bool enabled);
     // Detection/tracking run state. `total` <= 0 shows a busy indicator.
     void setAnalysisRunning(bool running);
+    // The Retrain button: complete frames so far, and how far a retraining is.
+    void setTrainingReady(int frames);
+    void setRetraining(std::optional<int> percent);
     void setAnalysisProgress(int done, int total, const QString& text);
     void setPlaying(bool playing);
     void setEventsTable(const std::vector<aquatrack::analytics::SurveyEvent>& events);
@@ -99,6 +102,7 @@ signals:
     void fullscreenRequested();
     void importAnnotationsRequested();
     void analyzeRequested();
+    void retrainRequested();
     void analysisCancelRequested();
     void reuseAccepted();
     void reuseDismissed();
@@ -137,6 +141,10 @@ private:
     QString m_detectorCurrent;
     QString m_detectorName;
     void updateDetectorButton();
+    QPushButton* m_retrain = nullptr;
+    int m_trainingFrames = 0;
+    std::optional<int> m_retraining;
+    void updateRetrainButton();
     QWidget* m_progressRow = nullptr;
     QWidget* m_reuseRow = nullptr;
     QLabel* m_reuseText = nullptr;

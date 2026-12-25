@@ -67,6 +67,26 @@ def test_video_sequence_frames_continue_and_tracks_stay_unique(tmp_path, monkeyp
     assert events[-1]["event"] == "done" and events[-1]["observations"] == 10
 
 
+def test_one_video_of_a_sequence_keeps_its_frame_numbers(tmp_path, monkeypatch, capsys):
+    for name, frames in (("a", 6), ("b", 4), ("c", 5)):
+        _write_video(tmp_path / f"{name}.mp4", frames)
+    (tmp_path / "sequence.json").write_text(json.dumps({
+        "format": "aquatrack-video-sequence", "version": 1, "name": "Transect",
+        "clips": [{"path": "a.mp4", "frames": 6}, {"path": "b.mp4", "frames": 4},
+                  {"path": "c.mp4", "frames": 5}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(analyze, "build_tracker", lambda args, device: _StubTracker())
+    output = tmp_path / "out.json"
+    assert analyze.main([*_args(tmp_path, output), "--clip", "2"]) == 0
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["frames"] == 15
+    assert [row[0] for row in result["observations"]] == [7, 8, 9, 10]
+    progress = [json.loads(line) for line in capsys.readouterr().out.splitlines()
+                if '"progress"' in line]
+    assert (progress[-1]["done"], progress[-1]["total"]) == (4, 4)
+    assert analyze.main([*_args(tmp_path, output), "--clip", "4"]) == 1
+
+
 def test_image_sequence_reads_seqinfo(tmp_path, monkeypatch):
     sequence = tmp_path / "seq"
     (sequence / "img1").mkdir(parents=True)

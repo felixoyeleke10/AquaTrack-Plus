@@ -2,6 +2,8 @@
 
 #include "domain/ScientificTypes.h"
 
+#include <cstdint>
+#include <set>
 #include <vector>
 
 namespace aquatrack::application {
@@ -16,10 +18,21 @@ struct DetectionMerge {
     int continuedTracks = 0;  // new tracks that took over a verified track's ID
 };
 
+// What the run covered.
+struct MergeScope {
+    // Only these frames were analysed (last 0: all of them); boxes on the
+    // others stay, verified or not.
+    std::int64_t firstFrame = 1;
+    std::int64_t lastFrame = 0;
+    // A reviewer boxed every fish on these: nothing is added to them.
+    std::set<std::int64_t> completeFrames;
+};
+
 // Keeps every verified box in `existing` and replaces the unverified rest
 // with `detections`:
-//  - a detection overlapping a verified box on the same frame (IoU >=
-//    `overlap`) is the same fish already confirmed, so it is dropped;
+//  - a detection on a verified box of the same frame is the same fish already
+//    confirmed, so it is dropped. Detectors draw looser or tighter boxes than
+//    each other: overlapping by IoU 0.3, or lying mostly inside, is enough;
 //  - a new track whose dropped boxes all matched one verified track carries
 //    that track's ID on, so a reviewed fish keeps its identity in the frames
 //    the reviewer has not reached yet (unless the two would share a frame);
@@ -27,6 +40,6 @@ struct DetectionMerge {
 // Ids are rebuilt as "<video>:<frame>:<track>", made unique if needed.
 [[nodiscard]] DetectionMerge mergeDetections(const std::vector<domain::Observation>& existing,
                                              std::vector<domain::Observation> detections,
-                                             float overlap = 0.5F);
+                                             const MergeScope& scope = {});
 
 }  // namespace aquatrack::application

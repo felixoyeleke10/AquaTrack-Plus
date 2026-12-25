@@ -26,6 +26,7 @@
 #include <QTextStream>
 
 #include <optional>
+#include <set>
 
 namespace {
 void usage(QTextStream &stream) {
@@ -345,11 +346,12 @@ int importModels(const QString &file, const QStringList &weights) {
 // old boxes, so the marks go.
 bool storeObservations(const OpenProject &project, const aquatrack::media::MediaSource &media,
                        const std::vector<aquatrack::domain::Observation> &observations,
-                       const std::optional<aquatrack::data::DetectorRun> &run) {
+                       const std::optional<aquatrack::data::DetectorRun> &run,
+                       const std::set<std::int64_t> &completeFrames = {}) {
   aquatrack::data::JsonObservationRepository repository(project.controller.observationStorePath());
   std::string message;
   const std::string id = media.name().toStdString();
-  if (!repository.open(message) || !repository.moveVideo(id, id, observations, {}, message) ||
+  if (!repository.open(message) || !repository.moveVideo(id, id, observations, completeFrames, message) ||
       !repository.setDetector(id, run, message)) {
     QTextStream(stderr) << "error: " << QString::fromStdString(message) << '\n';
     return false;
@@ -486,6 +488,7 @@ int analyze(const QString &file, const QString &mediaPath, const QStringList &op
   for (const auto &warning : result.warnings)
     err << "warning: " << warning << '\n';
   const std::size_t found = result.observations.size();
+  aquatrack::application::MergeScope scope;
   if (!options.contains(QStringLiteral("--replace-verified"))) {
     aquatrack::data::JsonObservationRepository repository(project.controller.observationStorePath());
     std::string message;
@@ -494,7 +497,8 @@ int analyze(const QString &file, const QString &mediaPath, const QStringList &op
       return 2;
     }
     const auto existing = repository.observationsForVideo(media.name().toStdString());
-    auto merge = aquatrack::application::mergeDetections(existing, std::move(result.observations));
+    scope.completeFrames = repository.completeFrames(media.name().toStdString());
+    auto merge = aquatrack::application::mergeDetections(existing, std::move(result.observations), scope);
     if (merge.keptVerified > 0)
       out << "kept " << merge.keptVerified << " verified boxes; " << merge.added
           << " new detections added around them\n";
@@ -503,7 +507,7 @@ int analyze(const QString &file, const QString &mediaPath, const QStringList &op
   const aquatrack::data::DetectorRun run{model->manifest.id, model->manifest.displayName,
                                          QDateTime::currentMSecsSinceEpoch(),
                                          request.tracker.toStdString(), request.confidence};
-  if (!storeObservations(project, media, result.observations, run))
+  if (!storeObservations(project, media, result.observations, run, scope.completeFrames))
     return 2;
   out << "stored " << found << " detections in " << result.tracks
       << " tracks for " << media.name() << " (" << result.seconds << " s)\n";

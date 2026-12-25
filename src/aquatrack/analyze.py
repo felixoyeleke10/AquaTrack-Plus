@@ -136,13 +136,14 @@ FRAMES_MISSING_TOLERATED = 2
 
 
 def iterate_frames(
-    media: Media, problems: list[str] | None = None
+    media: Media, problems: list[str] | None = None, only_clip: int = 0
 ) -> Iterator[tuple[int, int, np.ndarray]]:
     """Yields (global 1-based frame, clip index, BGR image).
 
     A clip that ends early (a damaged or cut-off recording) yields only the
     frames it has; the next clip still starts at its own frame number. What
-    was left out is described in `problems`.
+    was left out is described in `problems`. `only_clip` (1-based) reads just
+    that clip, under the same frame numbers.
     """
     import cv2
 
@@ -156,6 +157,9 @@ def iterate_frames(
 
     first = 1
     for clip_index, clip in enumerate(media.clips):
+        if only_clip and clip_index != only_clip - 1:
+            first += clip.frames
+            continue
         capture = cv2.VideoCapture(str(clip.path))
         if not capture.isOpened():
             raise OSError(f"Could not open {clip.path}")
@@ -494,9 +498,15 @@ def write_results(path: Path, media: Media, args: argparse.Namespace,
 def run(args: argparse.Namespace) -> int:
     media = open_media(Path(args.source))
     total = media.total_frames
+    before = 0  # frames ahead of the ones to analyse
+    if args.clip:
+        if not 1 <= args.clip <= len(media.clips):
+            raise ValueError(f"There is no video {args.clip} in {media.name}")
+        before = sum(clip.frames for clip in media.clips[: args.clip - 1])
+        total = media.clips[args.clip - 1].frames
     device = _resolve_device(args.device)
     emit("start", total=total, name=media.name, device=device,
-         model=args.model_name or Path(args.weights).name, clips=len(media.clips) or 1)
+         model=args.model_name or Path(args.weights).name, clips=1 if args.clip else len(media.clips) or 1)
 
     emit("stage", text="Loading the model")
     tracker = build_tracker(args, device)
@@ -512,7 +522,7 @@ def run(args: argparse.Namespace) -> int:
     last_report = 0.0
     done = 0
     try:
-        for frame, clip_index, image in iterate_frames(media, problems):
+        for frame, clip_index, image in iterate_frames(media, problems, args.clip):
             if clip_index != current_clip:
                 tracker.reset()
                 track_offset += clip_max_id
@@ -534,9 +544,9 @@ def run(args: argparse.Namespace) -> int:
                 rows.append([frame, track_offset + int(box.track_id), class_index[name],
                              round(float(box.confidence), 4), round(x1, 1), round(y1, 1),
                              round(x2, 1), round(y2, 1)])
-            done = frame
+            done = frame - before
             now = time.perf_counter()
-            if now - last_report >= 0.4 or frame == total:
+            if now - last_report >= 0.4 or done == total:
                 last_report = now
                 emit("progress", done=done, total=total,
                      fps=round(done / max(now - started, 1e-6), 1))
@@ -560,6 +570,8 @@ def run(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="aquatrack.analyze", description=__doc__.split("\n")[0])
     parser.add_argument("--source", required=True, help="Video, video sequence or image sequence")
+    parser.add_argument("--clip", type=int, default=0,
+                        help="Only this video of a sequence, counted from 1 (0 = all)")
     parser.add_argument("--weights", required=True)
     parser.add_argument("--backend", default="ultralytics")
     parser.add_argument("--model-name", default="")

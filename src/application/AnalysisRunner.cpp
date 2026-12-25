@@ -129,6 +129,8 @@ void AnalysisRunner::start(const AnalysisRequest& request)
                           QStringLiteral("--match-iou"), QString::number(request.matchIou),
                           QStringLiteral("--min-hits"), QString::number(request.minimumHits),
                           QStringLiteral("--max-missed"), QString::number(request.maximumMissed)};
+    if (request.clip > 0)
+        arguments << QStringLiteral("--clip") << QString::number(request.clip);
     if (!request.classNames.isEmpty())
         arguments << QStringLiteral("--class-names") << request.classNames;
     run({request.python, request.packageRoot, QStringLiteral("aquatrack.analyze"), arguments, request.output});

@@ -421,6 +421,7 @@ MainWindow::MainWindow(QWidget *parent)
   // on the dashboard and the analytics page.
   connect(m_review, &ReviewPage::sequenceOpened, this, &MainWindow::includeInProject);
   connect(m_review, &ReviewPage::analyzeRequested, this, &MainWindow::runAnalysis);
+  connect(m_review, &ReviewPage::retrainRequested, this, &MainWindow::showRetraining);
   connect(m_review, &ReviewPage::detectorChosen, this, [this](const QString &modelId) {
     if (!chooseDetector(modelId, false))
       return;
@@ -1478,6 +1479,31 @@ void MainWindow::runAnalysis() {
               .arg(aquatrack::application::ProjectLayout::folderNameFor(m_review->source().name())));
   }
   m_appState->setCurrentPage(Page::Review);
+  // A long sequence takes a while, and often only the video on screen needs it.
+  const auto &source = m_review->source();
+  if (source.clips().size() > 1) {
+    const int at = std::max(0, source.clipIndexForFrame(std::max(1, m_review->currentFrame())));
+    const auto &clip = source.clips().at(at);
+    const QLocale locale = QLocale::system();
+    const QString name = QFileInfo(clip.path).completeBaseName();
+    QMessageBox box(QMessageBox::Question, QStringLiteral("Detect & track"),
+                    QStringLiteral("Where should %1 look for fish?").arg(request.modelName), QMessageBox::NoButton, this);
+    box.setObjectName(QStringLiteral("detectScope"));
+    box.setInformativeText(
+        QStringLiteral("Only %1 has %2 frames; all %3 videos have %4.\n\nChecking only this video keeps every box "
+                       "you checked and every complete frame, and replaces its unchecked boxes.")
+            .arg(name, locale.toString(clip.frameCount), locale.toString(source.clips().size()),
+                 locale.toString(source.frameCount())));
+    auto *one = box.addButton(QStringLiteral("Only %1").arg(name), QMessageBox::AcceptRole);
+    auto *all = box.addButton(QStringLiteral("All %1 videos").arg(source.clips().size()), QMessageBox::ActionRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(one);
+    box.exec();
+    if (box.clickedButton() == one)
+      request.clip = at + 1;
+    else if (box.clickedButton() != all)
+      return;
+  }
   m_review->startAnalysis(request);
 }
 
@@ -1498,6 +1524,7 @@ void MainWindow::openSettings() {
 }
 
 void MainWindow::showActivity() {
+  m_review->setRetraining(m_retrainActivity.isEmpty() ? std::nullopt : std::optional(m_retrainPercent));
   const bool review = !m_reviewActivity.isEmpty();
   m_dock->setActivity(review ? m_reviewActivity : m_retrainActivity,
                       review ? m_reviewPercent : m_retrainPercent);
@@ -1508,8 +1535,11 @@ void MainWindow::showActivity() {
 }
 
 void MainWindow::showRetraining() {
-  if (!m_projectController->project())
+  if (!m_projectController->project()) {
+    aquatrack::ui::notify::information(this, QStringLiteral("Open a project first"),
+                                       QStringLiteral("Retraining learns from the frames you check in a project."));
     return;
+  }
   if (!m_retrainDialog) {
     m_retrainDialog = new aquatrack::ui::RetrainDialog(this);
     connect(m_retrainDialog, &aquatrack::ui::RetrainDialog::startRequested, this, &MainWindow::startRetraining);
