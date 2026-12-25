@@ -1,6 +1,7 @@
 #include "ui/common/InspectorSections.h"
 
 #include "ui/common/SectionHeader.h"
+#include "ui/common/SectionSorter.h"
 
 #include <QLabel>
 #include <QLocale>
@@ -14,16 +15,16 @@ InspectorSections::InspectorSections(QWidget* parent) : QWidget(parent)
     m_column = new QVBoxLayout(this);
     m_column->setContentsMargins(0, 4, 0, 4);
     m_column->setSpacing(0);
+    m_sorter = new SectionSorter(m_column);
     m_column->addStretch(0);  // takes the room while every section is folded
 }
 
-int InspectorSections::addPage(const QString& label, QWidget* page, const QString& tooltip)
+int InspectorSections::addPage(const QString& id, const QString& label, QWidget* page, const QString& tooltip)
 {
     const int index = int(m_pages.size());
     auto* header = new SectionHeader(label, this);
     header->setObjectName(QStringLiteral("inspectorSection%1").arg(index));
     header->setChevronAtEnd();
-    header->setDivider(index > 0);
     header->setContentsInset(16);
     header->setFixedHeight(38);
     header->setExpanded(false);
@@ -33,11 +34,15 @@ int InspectorSections::addPage(const QString& label, QWidget* page, const QStrin
     m_column->insertWidget(m_column->count() - 1, header);
     m_column->insertWidget(m_column->count() - 1, page, 1);
     m_pages.push_back({header, page, tooltip});
+    m_sorter->add(id, header, page);
     connect(header, &SectionHeader::toggled, this, [this, index](bool open) { this->open(open ? index : -1); });
     if (index == 0)
         open(0);
     return index;
 }
+
+QStringList InspectorSections::order() const { return m_sorter->order(); }
+void InspectorSections::setOrder(const QStringList& ids) { m_sorter->setOrder(ids); }
 
 void InspectorSections::setPageCount(int index, int count)
 {

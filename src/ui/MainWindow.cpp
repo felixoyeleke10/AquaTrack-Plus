@@ -749,6 +749,10 @@ MainWindow::MainWindow(QWidget *parent)
     QStringList folded;
     for (const auto &id : layout.foldedSections)
       folded << QString::fromStdString(id);
+    QStringList sectionOrder;
+    for (const auto &id : layout.sectionOrder)
+      sectionOrder << QString::fromStdString(id);
+    m_review->setSectionOrder(sectionOrder);
     ReviewPanel::PanelHeights heights{layout.reviewActivityHeight, layout.reviewLogHeight};
     // Before folding, a panel was hidden by dragging it to 0: that now
     // means folded, opening to the usual height.
@@ -916,13 +920,18 @@ void MainWindow::rememberLayout() {
   std::vector<std::string> folded;
   for (const QString &id : m_review->foldedSections())
     folded.push_back(id.toStdString());
+  std::vector<std::string> sectionOrder;
+  for (const QString &id : m_review->sectionOrder())
+    sectionOrder.push_back(id.toStdString());
   auto updated = m_settingsController->settings();
   if (updated.layout.reviewActivityHeight == heights.activity &&
-      updated.layout.reviewLogHeight == heights.log && updated.layout.foldedSections == folded)
+      updated.layout.reviewLogHeight == heights.log && updated.layout.foldedSections == folded &&
+      updated.layout.sectionOrder == sectionOrder)
     return;
   updated.layout.reviewActivityHeight = heights.activity;
   updated.layout.reviewLogHeight = heights.log;
   updated.layout.foldedSections = folded;
+  updated.layout.sectionOrder = sectionOrder;
   QString ignored;
   (void)m_settingsController->save(updated, &ignored);
 }
@@ -1689,7 +1698,7 @@ QString MainWindow::effectiveDetectorId() const {
 }
 
 void MainWindow::refreshDetectorChoices() {
-  QVector<ReviewPanel::DetectorOption> options;
+  QVector<DetectorBar::DetectorOption> options;
   for (const auto *entry : usableDetectors())
     options.push_back({QString::fromStdString(entry->manifest.id),
                        QString::fromStdString(entry->manifest.displayName.empty()

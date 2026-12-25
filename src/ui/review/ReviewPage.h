@@ -11,6 +11,7 @@
 #include "data/media/MediaSource.h"
 #include "domain/ScientificTypes.h"
 #include "ui/review/center/ReviewPanel.h"
+#include "ui/review/right/DetectorBar.h"
 
 #include <QHash>
 #include <QImage>
@@ -178,11 +179,14 @@ public:
     // ("sequence", "summary", "display", "activity", "log").
     [[nodiscard]] QStringList foldedSections() const;
     void setFoldedSections(const QStringList& ids);
+    // Side panel sections as the reviewer arranged them.
+    [[nodiscard]] QStringList sectionOrder() const;
+    void setSectionOrder(const QStringList& ids);
     // Adds an app status message to the Review page's log.
     void logStatus(const QString& message);
     // The detectors Detect & track can use, and the one it will use.
     // `forProject`: the choice is remembered by the open project.
-    void setDetectorChoices(const QVector<ReviewPanel::DetectorOption>& options,
+    void setDetectorChoices(const QVector<DetectorBar::DetectorOption>& options,
                             const QString& current, bool forProject);
 
 signals:

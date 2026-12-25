@@ -133,7 +133,7 @@ ReviewPage::ReviewPage(QWidget* parent)
     });
     connect(m_reviewPanel, &ReviewPanel::importAnnotationsRequested, this,
             &ReviewPage::chooseAnnotationFile);
-    connect(m_reviewPanel, &ReviewPanel::analyzeRequested, this, [this] {
+    connect(m_insightPanel->detectorBar(), &DetectorBar::analyzeRequested, this, [this] {
         if (!m_annotationController) {
             aquatrack::ui::notify::information(this, QStringLiteral("Detect & track"),
                                      QStringLiteral("Create or open a project first: detected "
@@ -142,10 +142,10 @@ ReviewPage::ReviewPage(QWidget* parent)
         }
         emit analyzeRequested();
     });
-    connect(m_reviewPanel, &ReviewPanel::retrainRequested, this, &ReviewPage::retrainRequested);
-    connect(m_reviewPanel, &ReviewPanel::analysisCancelRequested, this, &ReviewPage::cancelAnalysis);
-    connect(m_reviewPanel, &ReviewPanel::detectorChosen, this, &ReviewPage::detectorChosen);
-    connect(m_reviewPanel, &ReviewPanel::manageModelsRequested, this,
+    connect(m_insightPanel->detectorBar(), &DetectorBar::retrainRequested, this, &ReviewPage::retrainRequested);
+    connect(m_insightPanel->detectorBar(), &DetectorBar::analysisCancelRequested, this, &ReviewPage::cancelAnalysis);
+    connect(m_insightPanel->detectorBar(), &DetectorBar::detectorChosen, this, &ReviewPage::detectorChosen);
+    connect(m_insightPanel->detectorBar(), &DetectorBar::manageModelsRequested, this,
             &ReviewPage::manageModelsRequested);
 
     // ---- Keyboard -----------------------------------------------------
@@ -386,6 +386,7 @@ ReviewPage::ReviewPage(QWidget* parent)
                 m_currentImage = QImage();
                 m_groundTruth = m_controller->observations();
 
+                m_insightPanel->detectorBar()->setMediaOpen(frames > 0);
                 m_reviewPanel->configureSequence(frames, frameRate, source.durationMs());
                 updateSequenceNavigator();
                 startAnnotationSession();
@@ -409,7 +410,7 @@ ReviewPage::ReviewPage(QWidget* parent)
     // ---- Detection ----------------------------------------------------
     connect(m_analysis, &aquatrack::application::AnalysisRunner::progress, this,
             [this](int done, int total, const QString& text) {
-                m_reviewPanel->setAnalysisProgress(done, total, text);
+                m_insightPanel->detectorBar()->setAnalysisProgress(done, total, text);
                 emit activityChanged(QStringLiteral("Detect & track · %1").arg(text),
                                      total > 0 ? int(qint64(done) * 100 / total) : -1);
             });
@@ -422,7 +423,7 @@ ReviewPage::ReviewPage(QWidget* parent)
             });
     connect(m_analysis, &aquatrack::application::AnalysisRunner::failed, this,
             [this](const QString& error) {
-                m_reviewPanel->setAnalysisRunning(false);
+                m_insightPanel->detectorBar()->setAnalysisRunning(false);
                 emit activityChanged(QString());
                 if (error != QLatin1String("Cancelled"))
                     aquatrack::ui::notify::warning(this, QStringLiteral("Detection failed"), error);
@@ -519,7 +520,7 @@ void ReviewPage::closeMedia()
 {
     if (m_analysis->isRunning())
         m_analysis->cancel();
-    m_reviewPanel->setAnalysisRunning(false);
+    m_insightPanel->detectorBar()->setAnalysisRunning(false);
     emit activityChanged(QString());
     ++m_edits;
     aquatrack::ui::NoticeCenter::instance().retire(QStringLiteral("edit"));
@@ -540,6 +541,7 @@ void ReviewPage::closeMedia()
     m_filmstripGeneration->fetch_add(1);
     m_reviewPanel->activity()->setThumbnails({});
     m_reviewPanel->sequenceView()->clear();
+    m_insightPanel->detectorBar()->setMediaOpen(false);
     m_reviewPanel->configureSequence(0, m_frameRate, 0);
     // A session on the old media would otherwise keep showing (and saving)
     // its annotations until the store switches.
@@ -662,9 +664,9 @@ void ReviewPage::refreshHeader()
     const auto& source = m_controller->source();
     m_reviewPanel->sequenceView()->setNothingOpen(!source.isOpen());
     if (!source.isOpen()) {
-        m_reviewPanel->setMediaTitle(QStringLiteral("Nothing open"),
-                                     QStringLiteral("Choose a video to start"));
-        m_reviewPanel->setAnnotationSource(QString(), aquatrack::ui::palette::TextDim);
+        m_reviewPanel->setMediaTitle(QStringLiteral("Nothing open"), {});
+        m_reviewPanel->setAnnotationSource(QStringLiteral("Choose a video to start"),
+                                           aquatrack::ui::palette::TextDim);
         return;
     }
     const QLocale locale = QLocale::system();
@@ -674,19 +676,17 @@ void ReviewPage::refreshHeader()
         parts << QStringLiteral("Sequence of image frames");
         break;
     case media::MediaKind::VideoFile:
-        parts << QStringLiteral("Video");
         break;
     case media::MediaKind::VideoSequence:
-        parts << QStringLiteral("Sequence of %1 videos").arg(source.clips().size());
+        parts << QStringLiteral("%1 videos").arg(source.clips().size());
         break;
     default:
         break;
     }
-    parts << QStringLiteral("%1 frames").arg(locale.toString(source.frameCount()))
-          << QStringLiteral("%1 fps").arg(frameRateText(source.frameRate()))
-          << QStringLiteral("%1×%2").arg(source.frameSize().width()).arg(source.frameSize().height())
-          << media::formatDuration(source.durationMs());
-    m_reviewPanel->setMediaTitle(source.name(), parts.join(QStringLiteral("  ·  ")));
+    parts << QStringLiteral("%1 × %2").arg(source.frameSize().width()).arg(source.frameSize().height())
+          << QStringLiteral("%1 fps").arg(frameRateText(source.frameRate()));
+    // (Length and frames are under the picture.)
+    m_reviewPanel->setMediaTitle(source.name(), parts);
 
     const auto& all = allObservations();
     if (all.empty()) {
@@ -736,9 +736,10 @@ void ReviewPage::refreshHeader()
     const QString trackCount = locale.toString(int(tracks.size()));
     if (unverified > 0 && unverified < all.size())
         m_reviewPanel->setAnnotationSource(
-            QStringLiteral("%1 of %2 boxes left to check")
-                .arg(locale.toString(qlonglong(unverified)), locale.toString(qlonglong(all.size()))),
-            aquatrack::ui::palette::Warning, provenance);
+            QStringLiteral("%1 boxes left to check").arg(locale.toString(qlonglong(unverified))),
+            aquatrack::ui::palette::Warning,
+            QStringLiteral("%1 boxes in all").arg(locale.toString(qlonglong(all.size()))) +
+                (provenance.isEmpty() ? QString() : QLatin1Char('\n') + provenance));
     else if (unverified > 0)
         m_reviewPanel->setAnnotationSource(
             detector.isEmpty() ? QStringLiteral("Model detections · %1 tracks").arg(trackCount)
@@ -1431,7 +1432,7 @@ void ReviewPage::syncTraining(const std::set<std::int64_t>& reopened, bool count
 {
     if (!m_repository) {
         m_surveyPanel->setTrainingReady(0, 0, 0);
-        m_reviewPanel->setTrainingReady(0);
+        m_insightPanel->detectorBar()->setTrainingReady(0);
         return;
     }
     struct Frame {
@@ -1482,7 +1483,7 @@ void ReviewPage::syncTraining(const std::set<std::int64_t>& reopened, bool count
                     return;
                 if (request == guard->m_trainingRequest->load()) {
                     guard->m_surveyPanel->setTrainingReady(ready.frames, ready.videos, here);
-                    guard->m_reviewPanel->setTrainingReady(ready.frames);
+                    guard->m_insightPanel->detectorBar()->setTrainingReady(ready.frames);
                 }
                 if (!problem.isEmpty())
                     guard->m_reviewPanel->activityLog()->append(
@@ -1582,7 +1583,7 @@ void ReviewPage::appendLog(const QString& text, int kind)
 
 void ReviewPage::setRetraining(std::optional<int> percent)
 {
-    m_reviewPanel->setRetraining(percent);
+    m_insightPanel->detectorBar()->setRetraining(percent);
 }
 
 void ReviewPage::exportForRetraining()
@@ -2372,7 +2373,7 @@ void ReviewPage::startAnalysis(aquatrack::application::AnalysisRequest request)
             QStringLiteral("%1.detections.json")
                 .arg(aquatrack::application::ProjectLayout::folderNameFor(m_analysisMedia.name())));
     }
-    m_reviewPanel->setAnalysisRunning(true);
+    m_insightPanel->detectorBar()->setAnalysisRunning(true);
     m_analysis->start(request);
 }
 
@@ -2388,7 +2389,7 @@ void ReviewPage::cancelAnalysis()
 
 void ReviewPage::analysisFinished(const QString& resultsPath)
 {
-    m_reviewPanel->setAnalysisRunning(false);
+    m_insightPanel->detectorBar()->setAnalysisRunning(false);
     emit activityChanged(QString());
     aquatrack::application::AnalysisResult result;
     QString error;
@@ -2529,6 +2530,17 @@ void ReviewPage::setPanelHeights(ReviewPanel::PanelHeights heights)
     m_reviewPanel->setPanelHeights(heights);
 }
 
+QStringList ReviewPage::sectionOrder() const
+{
+    return m_surveyPanel->sectionOrder() + m_insightPanel->sectionOrder();
+}
+
+void ReviewPage::setSectionOrder(const QStringList& ids)
+{
+    m_surveyPanel->setSectionOrder(ids);
+    m_insightPanel->setSectionOrder(ids);
+}
+
 QStringList ReviewPage::foldedSections() const
 {
     return m_surveyPanel->foldedSections() + m_reviewPanel->foldedPanels();
@@ -2557,8 +2569,8 @@ void ReviewPage::logStatus(const QString& message)
                                                             : LogView::Kind::Info);
 }
 
-void ReviewPage::setDetectorChoices(const QVector<ReviewPanel::DetectorOption>& options,
+void ReviewPage::setDetectorChoices(const QVector<DetectorBar::DetectorOption>& options,
                                     const QString& current, bool forProject)
 {
-    m_reviewPanel->setDetectorChoices(options, current, forProject);
+    m_insightPanel->detectorBar()->setDetectorChoices(options, current, forProject);
 }

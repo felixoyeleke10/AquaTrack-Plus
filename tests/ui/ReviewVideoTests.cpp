@@ -32,6 +32,9 @@
 #include <QTableWidget>
 #include <QProcess>
 #include <QPushButton>
+#include <QLocale>
+#include <QMouseEvent>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -310,6 +313,31 @@ int main(int argc, char* argv[])
     playButton->click();
     settle(2500);
     playButton->click();
+
+    // The scrubber goes to where it is clicked, and the controls sit in the
+    // middle under it.
+    auto* scrubber = window.findChild<QSlider*>(QStringLiteral("frameScrubber"));
+    const auto clickAt = [scrubber](double share) {
+        const QPointF at(scrubber->width() * share, scrubber->height() / 2.0);
+        for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent event(type, at, scrubber->mapToGlobal(at), Qt::LeftButton,
+                              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(scrubber, &event);
+        }
+    };
+    const int before = scrubber->value();
+    clickAt(0.5);
+    requireTest(std::abs(scrubber->value() - (scrubber->maximum() + 1) / 2) <= 1, "a click in the middle goes there");
+    clickAt(1.0);
+    requireTest(scrubber->value() == scrubber->maximum(), "a click at the end goes to the last frame");
+    requireTest(waitFor([&] {
+                    return label(window, "frameCounter")->text().startsWith(
+                        QStringLiteral("Frame %1 of").arg(QLocale::system().toString(scrubber->maximum())));
+                }),
+                "the frame on screen follows");
+    const auto centre = [](const QWidget* widget) { return widget->mapToGlobal(widget->rect().center()).x(); };
+    requireTest(std::abs(centre(playButton) - centre(scrubber)) <= 2, "play is in the middle under the scrubber");
+    scrubber->setValue(before);
     probe.stop();
     std::cout << "longest UI stall during 1080p playback: " << longestStall << " ms\n";
     requireTest(longestStall < 120, "playback keeps the UI responsive (no frame-sized freezes)");

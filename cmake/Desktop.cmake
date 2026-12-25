@@ -16,6 +16,8 @@ add_library(aquatrack-ui
     src/ui/common/InspectorSections.cpp
     src/ui/common/SectionHeader.cpp
     src/ui/common/SectionHeader.h
+    src/ui/common/SectionSorter.cpp
+    src/ui/common/SectionSorter.h
     src/ui/common/InspectorSections.h
     src/ui/common/WindowChrome.cpp
     src/ui/common/WindowChrome.h
@@ -69,6 +71,8 @@ add_library(aquatrack-ui
     src/ui/review/center/ReviewPanel.h
     src/ui/review/center/video/SequenceView.cpp
     src/ui/review/center/video/SequenceView.h
+    src/ui/review/right/DetectorBar.cpp
+    src/ui/review/right/DetectorBar.h
     src/ui/review/right/InsightPanel.cpp
     src/ui/review/right/InsightPanel.h
     src/ui/videos/VideosPage.cpp

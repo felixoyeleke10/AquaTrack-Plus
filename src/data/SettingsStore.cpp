@@ -29,6 +29,9 @@ bool SettingsStore::save(const QString &path,
       {"mediaImport", QString::fromStdString(s.storage.mediaImport)},
       {"recentProjects", recent}};
   QJsonArray folded;
+  QJsonArray sectionOrder;
+  for (const auto &id : s.layout.sectionOrder)
+    sectionOrder.append(QString::fromStdString(id));
   for (const auto &id : s.layout.foldedSections)
     folded.append(QString::fromStdString(id));
   QJsonObject root{
@@ -64,7 +67,8 @@ bool SettingsStore::save(const QString &path,
                    {"organisation", QString::fromStdString(s.reviewer.organisation)}}},
       {"layout", QJsonObject{{"reviewActivityHeight", s.layout.reviewActivityHeight},
                              {"reviewLogHeight", s.layout.reviewLogHeight},
-                             {"foldedSections", folded}}}};
+                             {"foldedSections", folded},
+                             {"sectionOrder", sectionOrder}}}};
   QSaveFile file(path);
   if (!file.open(QIODevice::WriteOnly)) {
     setError(error, file.errorString());
@@ -163,6 +167,10 @@ bool SettingsStore::load(const QString &path,
   candidate.layout.reviewLogHeight =
       std::clamp(l["reviewLogHeight"].toInt(candidate.layout.reviewLogHeight), 0,
                  system::settings::MaxReviewPanelHeight);
+  candidate.layout.sectionOrder.clear();
+  for (const auto item : l["sectionOrder"].toArray())
+    if (item.isString() && candidate.layout.sectionOrder.size() < 32)
+      candidate.layout.sectionOrder.push_back(item.toString().toStdString());
   for (const auto item : l["foldedSections"].toArray())
     if (item.isString() && candidate.layout.foldedSections.size() < 32)
       candidate.layout.foldedSections.push_back(item.toString().toStdString());

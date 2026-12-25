@@ -1,5 +1,7 @@
 #include "ui/review/right/InsightPanel.h"
 
+#include "ui/review/right/DetectorBar.h"
+
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
 #include "ui/common/InspectorSections.h"
@@ -309,7 +311,7 @@ public:
     explicit PairPicture(QWidget* parent) : QWidget(parent)
     {
         setProperty("role", "bare");
-        setMinimumHeight(110);
+        setMinimumHeight(96);
         setMaximumHeight(210);
     }
 
@@ -462,15 +464,18 @@ InsightPanel::InsightPanel(QWidget* parent) : QFrame(parent)
     auto* panelBody = new QVBoxLayout(panel);
     panelBody->setContentsMargins(1, 1, 1, 1);
     m_sections = new InspectorSections(panel);
-    panelBody->addWidget(m_sections);
-    m_framePage = m_sections->addPage(QStringLiteral("In frame"), buildFramePage(),
+    panelBody->setSpacing(0);
+    panelBody->addWidget(m_sections, 1);
+    m_detectorBar = new DetectorBar(panel);
+    panelBody->addWidget(m_detectorBar);
+    m_framePage = m_sections->addPage(QStringLiteral("frame"), QStringLiteral("In frame"), buildFramePage(),
                                   QStringLiteral("What is annotated in this frame, and its edits"));
-    m_queuePage = m_sections->addPage(QStringLiteral("To check"), buildQueuePage(),
+    m_queuePage = m_sections->addPage(QStringLiteral("queue"), QStringLiteral("To check"), buildQueuePage(),
                                   QStringLiteral("Unverified tracks, most doubtful first: A accepts, "
                                                  "R rejects"));
-    m_switchPage = m_sections->addPage(QStringLiteral("ID switches"), buildSwitchPage(),
+    m_switchPage = m_sections->addPage(QStringLiteral("switches"), QStringLiteral("ID switches"), buildSwitchPage(),
                                    QStringLiteral("Tracks that are probably the same animal"));
-    m_duplicatePage = m_sections->addPage(QStringLiteral("Duplicates"), buildDuplicatePage(),
+    m_duplicatePage = m_sections->addPage(QStringLiteral("duplicates"), QStringLiteral("Duplicates"), buildDuplicatePage(),
                                       QStringLiteral("Fish that may have been boxed twice"));
     connect(m_sections, &InspectorSections::currentPageChanged, this, [this](int page) {
         if (page != m_duplicatePage)
@@ -873,6 +878,9 @@ void InsightPanel::setFramePicture(int frame, const QImage& image, const QSize& 
     if (shownDuplicate() && frame == m_pair.bestFrame)
         m_pairPicture->setImage(image, sourceSize);
 }
+
+QStringList InsightPanel::sectionOrder() const { return m_sections->order(); }
+void InsightPanel::setSectionOrder(const QStringList& ids) { m_sections->setOrder(ids); }
 
 void InsightPanel::showDuplicatesPage() { m_sections->setCurrentPage(m_duplicatePage); }
 

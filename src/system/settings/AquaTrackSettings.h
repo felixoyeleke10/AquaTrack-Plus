@@ -63,6 +63,8 @@ struct LayoutSettings {
   // Review sections folded to their header ("sequence", "summary",
   // "display", "activity", "log").
   std::vector<std::string> foldedSections;
+  // Side panel sections as the reviewer arranged them.
+  std::vector<std::string> sectionOrder;
 };
 inline constexpr int MaxReviewPanelHeight = 4000;
 struct AquaTrackSettings {

@@ -12,6 +12,7 @@
 
 #include <vector>
 
+class DetectorBar;
 class QCheckBox;
 class QLabel;
 class QListWidget;
@@ -31,6 +32,12 @@ class InsightPanel final : public QFrame {
 
 public:
     explicit InsightPanel(QWidget* parent = nullptr);
+
+    // Detect & track and Retrain, at the foot of the panel.
+    [[nodiscard]] DetectorBar* detectorBar() const { return m_detectorBar; }
+    // The order the reviewer dragged the sections into, by id.
+    [[nodiscard]] QStringList sectionOrder() const;
+    void setSectionOrder(const QStringList& ids);
 
     void setIdSwitches(const std::vector<aquatrack::analytics::IdSwitchCandidate>& candidates);
     // Tracks that may be one fish boxed twice, the closest first.
@@ -148,6 +155,7 @@ private:
     QHash<qint64, aquatrack::application::TrackQuality> m_trackQuality;
     double m_threshold = 0.0;
     aquatrack::ui::InspectorSections* m_sections = nullptr;
+    DetectorBar* m_detectorBar = nullptr;
     int m_framePage = -1;
     int m_queuePage = -1;
     int m_switchPage = -1;

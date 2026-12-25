@@ -1,7 +1,5 @@
 #include "ui/review/center/ReviewPanel.h"
 
-#include "application/Retraining.h"
-
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
 #include "ui/common/SectionHeader.h"
@@ -9,17 +7,14 @@
 #include "ui/review/center/LogView.h"
 #include "ui/review/center/video/SequenceView.h"
 
-#include <QActionGroup>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLocale>
-#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSignalBlocker>
@@ -101,54 +96,101 @@ private:
     Qt::TextElideMode m_mode;
 };
 
-namespace {
-
-// The detector half of the Detect & track capsule: the model's name and a
-// chevron, painted over the capsule's own gradient so the two halves read
-// as one control. Lights up while hovered or while its menu is open.
-class ModelMenuButton final : public QPushButton {
+// What the open footage is, as short facts in a row at the right, a hairline
+// between them. The last ones go first when there is no room for all.
+class FactStrip final : public QWidget {
 public:
-    using QPushButton::QPushButton;
-
-    [[nodiscard]] QSize sizeHint() const override
+    explicit FactStrip(QWidget* parent) : QWidget(parent)
     {
-        const int name = text().isEmpty() ? 0 : fontMetrics().horizontalAdvance(text()) + 12;
-        return {name + 30, QPushButton::sizeHint().height()};
+        setProperty("role", "bare");
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
-    [[nodiscard]] QSize minimumSizeHint() const override { return sizeHint(); }
+    void setFacts(const QStringList& facts)
+    {
+        m_facts = facts;
+        setAccessibleName(facts.join(QStringLiteral(", ")));
+        fit();
+    }
 
 protected:
+    void resizeEvent(QResizeEvent*) override { fit(); }
     void paintEvent(QPaintEvent*) override
     {
         QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const QRectF area = rect();
-        const bool open = menu() && menu()->isVisible();
-        if (isEnabled() && (underMouse() || isDown() || open)) {
-            // Rounded on the capsule's outer side only.
-            QPainterPath shape;
-            shape.setFillRule(Qt::WindingFill);
-            shape.addRoundedRect(area.adjusted(0, 0, -1, 0), 7, 7);
-            shape.addRect(area.adjusted(0, 0, -area.width() / 2, 0));
-            painter.fillPath(shape, QColor(255, 255, 255, isDown() || open ? 34 : 24));
+        painter.setFont(captionFont());
+        const QFontMetrics metrics(painter.font());
+        int right = width();
+        for (int index = m_shown - 1; index >= 0; --index) {
+            const int wide = metrics.horizontalAdvance(m_facts[index]);
+            painter.setPen(palette::TextDim);
+            painter.drawText(QRect(right - wide, 0, wide + 1, height()), Qt::AlignVCenter | Qt::AlignLeft,
+                             m_facts[index]);
+            right -= wide + 2 * kGap + 1;
+            if (index > 0)
+                painter.fillRect(right + kGap, height() / 2 - 6, 1, 12, palette::Line);
         }
-        const QColor ink = isEnabled() ? QColor(255, 255, 255, underMouse() || open ? 255 : 220)
-                                       : palette::TextDisabled;
-        if (!text().isEmpty()) {
-            painter.setPen(ink);
-            painter.setFont(font());
-            painter.drawText(area.adjusted(12, 0, -28, 0), Qt::AlignLeft | Qt::AlignVCenter,
-                             fontMetrics().elidedText(text(), Qt::ElideRight,
-                                                      int(area.width()) - 40));
+    }
+
+private:
+    static constexpr int kGap = 12;
+    [[nodiscard]] QFont captionFont() const
+    {
+        QFont caption = font();
+        caption.setPixelSize(12);
+        return caption;
+    }
+    void fit()
+    {
+        const QFontMetrics metrics(captionFont());
+        int used = 24;  // clear of the status
+        m_shown = 0;
+        for (const auto& fact : std::as_const(m_facts)) {
+            used += metrics.horizontalAdvance(fact) + (m_shown > 0 ? 2 * kGap + 1 : 0);
+            if (used > width())
+                break;
+            ++m_shown;
         }
-        // A light chevron rather than the style's solid triangle.
-        const QPointF centre(area.right() - 15, area.center().y() + (open ? -1 : 1));
-        QPen pen(ink, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-        painter.setPen(pen);
-        const qreal flip = open ? -1 : 1;
-        painter.drawPolyline(QVector<QPointF>{centre + QPointF(-4, -2 * flip),
-                                              centre + QPointF(0, 2 * flip),
-                                              centre + QPointF(4, -2 * flip)});
+        setToolTip(m_shown < m_facts.size() ? m_facts.join(QStringLiteral("  ·  ")) : QString());
+        update();
+    }
+
+    QStringList m_facts;
+    int m_shown = 0;
+};
+
+namespace {
+
+// Goes straight to where it is clicked (a plain slider moves by a few
+// frames), and follows the pointer from there.
+class Scrubber final : public QSlider {
+public:
+    using QSlider::QSlider;
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() != Qt::LeftButton)
+            return;
+        setSliderDown(true);
+        follow(event);
+    }
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (isSliderDown())
+            follow(event);
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton)
+            setSliderDown(false);
+    }
+
+private:
+    void follow(const QMouseEvent* event)
+    {
+        constexpr int handle = 12;  // its width in the style sheet
+        setValue(QStyle::sliderValueFromPosition(minimum(), maximum(),
+                                                 int(event->position().x()) - handle / 2, width() - handle));
     }
 };
 
@@ -584,116 +626,46 @@ QWidget* ReviewPanel::buildHeader()
     header->setStyleSheet(QStringLiteral("#reviewHeader{background:%1;border-bottom:1px solid %2}")
                               .arg(palette::Chrome.name(), palette::Line.name()));
     auto* column = new QVBoxLayout(header);
-    column->setContentsMargins(12, 8, 12, 8);
-    column->setSpacing(8);
+    column->setContentsMargins(16, 0, 16, 0);
+    column->setSpacing(0);
 
-    auto* row = new QHBoxLayout;
+    // One line: what is open and how far its checking is, then its facts.
+    auto* line = new QWidget(header);
+    line->setProperty("role", "bare");
+    line->setFixedHeight(44);
+    auto* row = new QHBoxLayout(line);
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(8);
-    // Left: what is open. The name comes first and keeps its room; its
-    // status badge sits right beside it.
-    auto* titles = new QWidget(header);
-    titles->setProperty("role", "bare");
-    titles->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto* titleColumn = new QVBoxLayout(titles);
-    titleColumn->setContentsMargins(0, 0, 0, 0);
-    titleColumn->setSpacing(0);
-    m_titleRow = new QWidget(titles);
-    m_titleRow->setProperty("role", "bare");
-    auto* titleLine = new QHBoxLayout(m_titleRow);
-    titleLine->setContentsMargins(0, 0, 0, 0);
-    titleLine->setSpacing(8);
+    row->setSpacing(16);
     // Middle elision keeps both ends of names like "video_001 to video_054".
-    m_title = new ElidedLabel(QStringLiteral("Nothing open"), Qt::ElideMiddle, m_titleRow);
+    m_title = new ElidedLabel(QStringLiteral("Nothing open"), Qt::ElideMiddle, line);
     m_title->setObjectName(QStringLiteral("reviewTitle"));
     m_title->setProperty("role", "reviewTitle");
     m_title->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
-    titleLine->addWidget(m_title, 0, Qt::AlignVCenter);
-    m_source = new QLabel(m_titleRow);
+    row->addWidget(m_title, 0, Qt::AlignVCenter);
+    m_status = new QWidget(line);
+    m_status->setProperty("role", "bare");
+    auto* statusRow = new QHBoxLayout(m_status);
+    statusRow->setContentsMargins(0, 0, 0, 0);
+    statusRow->setSpacing(8);
+    m_statusDot = new QWidget(m_status);
+    m_statusDot->setAttribute(Qt::WA_StyledBackground, true);
+    m_statusDot->setFixedSize(8, 8);
+    statusRow->addWidget(m_statusDot, 0, Qt::AlignVCenter);
+    m_source = typedLabel(QString(), "small", m_status);
     m_source->setObjectName(QStringLiteral("annotationSource"));
-    m_source->hide();
-    titleLine->addWidget(m_source, 0, Qt::AlignVCenter);
-    titleLine->addStretch(1);
-    titleColumn->addWidget(m_titleRow);
-    m_detail = new ElidedLabel(QStringLiteral("Open a sequence or video from the Video library"),
-                               Qt::ElideRight, titles);
-    m_detail->setProperty("type", "dim");
-    m_detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    titleColumn->addWidget(m_detail);
-    row->addWidget(titles, 1);
-
-    // (Tools and Import annotations live in the window's command bar; the
-    // header keeps the one primary action.)
-
-    // Next to detection, since it is how detection gets better.
-    m_retrain = textButton(QString(), header);
-    m_retrain->setObjectName(QStringLiteral("retrainModel"));
-    setLabelIcon(m_retrain, Glyph::Train, 15, palette::TextSecondary, palette::TextPrimary);
-    connect(m_retrain, &QPushButton::clicked, this, &ReviewPanel::retrainRequested);
-    row->addWidget(m_retrain, 0, Qt::AlignVCenter);
-    updateRetrainButton();
-
-    // Detect & track with its detector as one split button: the action on
-    // the left, which model runs it on the right.
-    auto* split = new QFrame(header);
-    split->setObjectName(QStringLiteral("detectCapsule"));
-    m_split = split;
-    split->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-    auto* splitRow = new QHBoxLayout(split);
-    splitRow->setContentsMargins(0, 0, 0, 0);
-    splitRow->setSpacing(0);
-    m_analyze = textButton(QStringLiteral("Detect && track"), split);
-    m_analyze->setObjectName(QStringLiteral("analyzeMedia"));
-    setLabelIcon(m_analyze, Glyph::Sparkle, 15, palette::OnAccent, palette::OnAccent);
-    m_analyze->setToolTip(QStringLiteral(
-        "Run the detector and tracker over every frame and load the tracks for review"));
-    connect(m_analyze, &QPushButton::clicked, this, &ReviewPanel::analyzeRequested);
-    splitRow->addWidget(m_analyze);
-    auto* divider = new QFrame(split);
-    divider->setObjectName(QStringLiteral("detectCapsuleDivider"));
-    divider->setFixedWidth(1);
-    splitRow->addWidget(divider);
-    // Which detector Detect & track runs, switchable without leaving Review.
-    m_detector = new ModelMenuButton(QStringLiteral("No detector"), split);
-    m_detector->setObjectName(QStringLiteral("detectorPicker"));
-    m_detector->setCursor(Qt::PointingHandCursor);
-    m_detector->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-    auto* menu = new QMenu(m_detector);
-    connect(menu, &QMenu::aboutToShow, m_detector, qOverload<>(&QWidget::update));
-    connect(menu, &QMenu::aboutToHide, m_detector, qOverload<>(&QWidget::update));
-    m_detector->setMenu(menu);
-    splitRow->addWidget(m_detector);
-    splitRow->setAlignment(divider, Qt::AlignVCenter);
-    divider->setFixedHeight(18);
-    row->addWidget(split, 0, Qt::AlignVCenter);
-    setDetectorChoices({}, {}, false);
-    column->addLayout(row);
-
-    m_progressRow = new QWidget(header);
-    auto* progressLayout = new QHBoxLayout(m_progressRow);
-    progressLayout->setContentsMargins(0, 0, 0, 0);
-    progressLayout->setSpacing(8);
-    m_progress = new QProgressBar(m_progressRow);
-    m_progress->setObjectName(QStringLiteral("analysisProgress"));
-    m_progress->setTextVisible(false);
-    m_progress->setFixedHeight(6);
-    progressLayout->addWidget(m_progress, 1);
-    m_progressText = typedLabel(QString(), "dim", m_progressRow);
-    m_progressText->setMinimumWidth(240);
-    progressLayout->addWidget(m_progressText);
-    auto* cancel = textButton(QStringLiteral("Cancel"), m_progressRow);
-    cancel->setObjectName(QStringLiteral("cancelAnalysis"));
-    connect(cancel, &QPushButton::clicked, this, &ReviewPanel::analysisCancelRequested);
-    progressLayout->addWidget(cancel);
-    m_progressRow->hide();
-    column->addWidget(m_progressRow);
+    statusRow->addWidget(m_source, 0, Qt::AlignVCenter);
+    m_status->hide();
+    row->addWidget(m_status, 0, Qt::AlignVCenter);
+    m_facts = new FactStrip(line);
+    row->addWidget(m_facts, 1);
+    column->addWidget(line);
 
     // Analysis of this footage found elsewhere (a sequence it is a clip of,
     // another project): offered, never applied without asking.
     m_reuseRow = new QWidget(header);
     m_reuseRow->setObjectName(QStringLiteral("reuseOffer"));
     auto* reuseLayout = new QHBoxLayout(m_reuseRow);
-    reuseLayout->setContentsMargins(0, 2, 0, 0);
+    reuseLayout->setContentsMargins(0, 0, 0, 10);
     reuseLayout->setSpacing(8);
     m_reuseText = typedLabel(QString(), "small", m_reuseRow);
     m_reuseText->setWordWrap(true);
@@ -711,9 +683,9 @@ QWidget* ReviewPanel::buildHeader()
     m_drawRow = new QWidget(header);
     m_drawRow->setObjectName(QStringLiteral("drawHint"));
     m_drawRow->setProperty("role", "bare");
-    m_drawRow->setFixedHeight(36);  // with or without buttons: the picture must not jump
+    m_drawRow->setFixedHeight(44);  // with or without buttons: the picture must not jump
     auto* drawLayout = new QHBoxLayout(m_drawRow);
-    drawLayout->setContentsMargins(0, 2, 0, 0);
+    drawLayout->setContentsMargins(0, 0, 0, 10);
     drawLayout->setSpacing(8);
     m_drawText = typedLabel(QString(), "small", m_drawRow);
     m_drawText->setObjectName(QStringLiteral("drawHintText"));
@@ -733,7 +705,6 @@ QWidget* ReviewPanel::buildHeader()
     m_drawRow->hide();
     column->addWidget(m_drawRow);
 
-    setMediaActionsEnabled(false);
     return header;
 }
 
@@ -755,120 +726,22 @@ void ReviewPanel::setDrawHint(const DrawHint& hint)
     m_drawRow->setVisible(!hint.text.isEmpty());
 }
 
-void ReviewPanel::setMediaTitle(const QString& title, const QString& detail)
+void ReviewPanel::setMediaTitle(const QString& title, const QStringList& facts)
 {
     m_title->setFullText(title);
-    m_detail->setFullText(detail);
+    m_facts->setFacts(facts);
 }
 
 void ReviewPanel::setAnnotationSource(const QString& text, const QColor& accent,
                                       const QString& details)
 {
     m_sourceText = text;
-    m_source->setToolTip(details.isEmpty() ? text : text + QStringLiteral("\n") + details);
-    m_source->setVisible(!text.isEmpty() && !m_compactHeader);
-    m_source->setText(m_source->fontMetrics().elidedText(text, Qt::ElideMiddle, 220));
-    m_source->setStyleSheet(
-        QStringLiteral("padding:1px 8px;border-radius:8px;font-size:11px;font-weight:600;color:%1;"
-                       "background:rgba(%2,%3,%4,30);border:1px solid rgba(%2,%3,%4,90)")
-            .arg(accent.name())
-            .arg(accent.red())
-            .arg(accent.green())
-            .arg(accent.blue()));
-}
-
-void ReviewPanel::setDetectorChoices(const QVector<DetectorOption>& options,
-                                     const QString& current, bool forProject)
-{
-    QMenu* menu = m_detector->menu();
-    menu->clear();
-    if (m_detectorGroup)
-        m_detectorGroup->deleteLater();
-    m_detectorGroup = new QActionGroup(menu);
-    m_detectorCurrent = current;
-    m_detectorName.clear();
-
-    menu->addSection(forProject ? QStringLiteral("Detector for this project")
-                                : QStringLiteral("Detector"));
-    for (const auto& option : options) {
-        QAction* action = menu->addAction(QString(option.name).replace(QLatin1Char('&'), QStringLiteral("&&")));
-        action->setCheckable(true);
-        action->setChecked(option.id == current);
-        action->setToolTip(option.id);
-        m_detectorGroup->addAction(action);
-        if (option.id == current)
-            m_detectorName = option.name;
-        connect(action, &QAction::triggered, this, [this, id = option.id] {
-            if (id != m_detectorCurrent)
-                emit detectorChosen(id);
-        });
-    }
-    if (options.isEmpty())
-        menu->addAction(QStringLiteral("No usable detectors in the registry"))->setEnabled(false);
-    menu->addSeparator();
-    menu->addAction(options.isEmpty() ? QStringLiteral("Import models...")
-                                      : QStringLiteral("Manage models..."),
-                    this, &ReviewPanel::manageModelsRequested);
-
-    if (m_detectorName.isEmpty())
-        m_detectorName = options.isEmpty() ? QStringLiteral("No detector")
-                                           : QStringLiteral("Choose a detector");
-    m_detector->setToolTip(
-        m_detectorName == QStringLiteral("No detector")
-            ? QStringLiteral("Import a fish detector on the Models page to run Detect & track")
-            : QStringLiteral("Detect & track runs %1%2. Click to switch.")
-                  .arg(m_detectorName, forProject ? QStringLiteral(" in this project")
-                                                  : QString()));
-    updateDetectorButton();
-}
-
-void ReviewPanel::updateDetectorButton()
-{
-    // The short name ("RT-DETR-L", not "RT-DETR-L (rtdetr_l_converged)");
-    // narrow headers keep only the arrow, with the name in the tooltip.
-    QString name = m_detectorName;
-    if (const int open = name.indexOf(QStringLiteral(" (")); open > 0)
-        name.truncate(open);
-    // Painted by ModelMenuButton, which elides it itself; no mnemonic to escape.
-    m_detector->setText(m_compactHeader ? QString()
-                                        : m_detector->fontMetrics().elidedText(
-                                              name, Qt::ElideRight, 130));
-    m_detector->updateGeometry();
-}
-
-void ReviewPanel::setTrainingReady(int frames)
-{
-    m_trainingFrames = frames;
-    updateRetrainButton();
-}
-
-void ReviewPanel::setRetraining(std::optional<int> percent)
-{
-    m_retraining = percent;
-    updateRetrainButton();
-}
-
-void ReviewPanel::updateRetrainButton()
-{
-    const int needed = aquatrack::application::MinimumRetrainFrames;
-    QString text = QStringLiteral("Retrain");
-    QString tip = QStringLiteral("Teach the detector with your %1 complete frames, and see whether it got better")
-                      .arg(m_trainingFrames);
-    if (m_retraining) {
-        text = QStringLiteral("Retraining");
-        if (*m_retraining >= 0)
-            text += QStringLiteral(" %1%").arg(*m_retraining);
-        tip = QStringLiteral("The detector is being retrained. Click to see how far it is, or to stop it.");
-    } else if (m_trainingFrames < needed) {
-        if (!m_compactHeader)
-            text += QStringLiteral("  %1/%2").arg(m_trainingFrames).arg(needed);
-        tip = QStringLiteral("Retrain: teach the detector with frames you have checked.\n%1 of the %2 it needs are "
-                             "complete: box every fish in a frame, then press F.")
-                  .arg(m_trainingFrames)
-                  .arg(needed);
-    }
-    m_retrain->setText(text);
-    m_retrain->setToolTip(tip);
+    m_status->setToolTip(details.isEmpty() ? text : text + QStringLiteral("\n") + details);
+    m_status->setVisible(!text.isEmpty() && !m_compactHeader);
+    m_source->setText(m_source->fontMetrics().elidedText(text, Qt::ElideMiddle, 320));
+    // A colour only where it says something.
+    m_statusDot->setVisible(accent != palette::TextDim);
+    m_statusDot->setStyleSheet(QStringLiteral("background:%1;border-radius:4px").arg(accent.name()));
 }
 
 void ReviewPanel::showEvent(QShowEvent* event)
@@ -881,7 +754,7 @@ void ReviewPanel::showEvent(QShowEvent* event)
 void ReviewPanel::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
-    setCompactHeader(width() < 820);
+    setCompactHeader(width() < 640);
     // Heights saved last session go in at the first real layout.
     applyPanelHeights();
     fitLogToHeight();
@@ -890,6 +763,7 @@ void ReviewPanel::resizeEvent(QResizeEvent* event)
     if (!m_transport.isEmpty()) {
         m_transport.first()->setVisible(!narrow);
         m_transport.last()->setVisible(!narrow);
+        m_frameCounter->setVisible(width() >= 680);
     }
 }
 
@@ -898,38 +772,7 @@ void ReviewPanel::setCompactHeader(bool compact)
     if (compact == m_compactHeader)
         return;
     m_compactHeader = compact;
-    m_analyze->setText(compact ? QStringLiteral("Detect") : QStringLiteral("Detect && track"));
-    updateDetectorButton();
-    updateRetrainButton();
-    m_source->setVisible(!m_sourceText.isEmpty() && !compact);
-}
-
-void ReviewPanel::setMediaActionsEnabled(bool enabled)
-{
-    m_analyze->setEnabled(enabled && !m_analysisRunning);
-    // One capsule: both halves enable together.
-    m_detector->setEnabled(enabled && !m_analysisRunning);
-    m_split->setEnabled(enabled && !m_analysisRunning);
-}
-
-void ReviewPanel::setAnalysisRunning(bool running)
-{
-    m_analysisRunning = running;
-    m_progressRow->setVisible(running);
-    setMediaActionsEnabled(m_totalFrames > 0);
-    if (running)
-        setAnalysisProgress(0, 0, QStringLiteral("Starting the detector..."));
-}
-
-void ReviewPanel::setAnalysisProgress(int done, int total, const QString& text)
-{
-    if (total > 0) {
-        m_progress->setRange(0, total);
-        m_progress->setValue(std::clamp(done, 0, total));
-    } else {
-        m_progress->setRange(0, 0);  // busy indicator
-    }
-    m_progressText->setText(text);
+    m_status->setVisible(!m_sourceText.isEmpty() && !compact);
 }
 
 QWidget* ReviewPanel::buildTransport()
@@ -937,16 +780,53 @@ QWidget* ReviewPanel::buildTransport()
     auto* bar = new QWidget(this);
     bar->setObjectName(QStringLiteral("transportBar"));
     bar->setAttribute(Qt::WA_StyledBackground, true);
-    bar->setFixedHeight(54);
-    auto* row = new QHBoxLayout(bar);
-    row->setContentsMargins(12, 0, 12, 0);
-    row->setSpacing(8);
+    bar->setFixedHeight(68);
+    auto* column = new QVBoxLayout(bar);
+    column->setContentsMargins(16, 6, 16, 6);
+    column->setSpacing(0);
 
-    // The deck: jump, step, play, step, jump, in one capsule.
-    auto* deck = new QFrame(bar);
-    deck->setProperty("role", "transportDeck");
+    // The whole width under the picture, so a pixel is as few frames as it
+    // can be.
+    m_frameSlider = new Scrubber(Qt::Horizontal, bar);
+    m_frameSlider->setObjectName(QStringLiteral("frameScrubber"));
+    m_frameSlider->setFixedHeight(18);
+    m_frameSlider->setEnabled(false);
+    m_frameSlider->setCursor(Qt::PointingHandCursor);
+    connect(m_frameSlider, &QSlider::valueChanged, this, &ReviewPanel::frameRequested);
+    column->addWidget(m_frameSlider);
+
+    // Under it, the time at the left, the controls in the exact middle, and
+    // the frame with the picture's own actions at the right.
+    auto* row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(0);
+    column->addLayout(row, 1);
+    const auto side = [bar, row] {
+        auto* part = new QWidget(bar);
+        part->setProperty("role", "bare");
+        part->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // equal halves
+        auto* parts = new QHBoxLayout(part);
+        parts->setContentsMargins(0, 0, 0, 0);
+        parts->setSpacing(4);
+        return std::pair(part, parts);
+    };
+
+    const auto [left, leftRow] = side();
+    m_clock = new QLabel(QStringLiteral("00:00"), left);
+    m_clock->setProperty("role", "clock");
+    m_clock->setEnabled(false);
+    leftRow->addWidget(m_clock);
+    m_clockTotal = new QLabel(QStringLiteral("/ 00:00"), left);
+    m_clockTotal->setProperty("role", "clockTotal");
+    m_clockTotal->setToolTip(QStringLiteral("Duration"));
+    leftRow->addWidget(m_clockTotal);
+    leftRow->addStretch(1);
+    row->addWidget(left, 1);
+
+    auto* deck = new QWidget(bar);
+    deck->setProperty("role", "bare");
     auto* controls = new QHBoxLayout(deck);
-    controls->setContentsMargins(4, 3, 4, 3);
+    controls->setContentsMargins(0, 0, 0, 0);
     controls->setSpacing(4);
     const auto control = [this, deck, controls](Glyph glyph, const QString& tip, auto&& action) {
         auto* button = new QPushButton(deck);
@@ -995,53 +875,21 @@ QWidget* ReviewPanel::buildTransport()
             [this] { emit frameRequested(std::max(1, m_totalFrames)); })
         ->setObjectName(QStringLiteral("transportEnd"));
     row->addWidget(deck, 0, Qt::AlignVCenter);
-    row->addSpacing(12);
 
-    // Where the playhead is: timecode over the frame number, stacked so the
-    // scrubber keeps the width.
-    auto* readout = new QWidget(bar);
-    readout->setProperty("role", "bare");
-    auto* readoutColumn = new QVBoxLayout(readout);
-    readoutColumn->setContentsMargins(0, 0, 0, 0);
-    readoutColumn->setSpacing(0);
-    m_clock = new QLabel(QStringLiteral("00:00:00:00"), readout);
-    m_clock->setProperty("role", "timecode");
-    m_clock->setToolTip(QStringLiteral("Hours:minutes:seconds:frames"));
-    m_clock->setEnabled(false);
-    readoutColumn->addWidget(m_clock);
-    m_frameCounter = new QLabel(QStringLiteral("Frame –"), readout);
-    m_frameCounter->setProperty("role", "frameCounter");
-    readoutColumn->addWidget(m_frameCounter);
-    row->addWidget(readout, 0, Qt::AlignVCenter);
-    row->addSpacing(16);
-
-    m_frameSlider = new QSlider(Qt::Horizontal, bar);
-    m_frameSlider->setObjectName(QStringLiteral("frameScrubber"));
-    m_frameSlider->setEnabled(false);
-    m_frameSlider->setCursor(Qt::PointingHandCursor);
-    connect(m_frameSlider, &QSlider::valueChanged, this, &ReviewPanel::frameRequested);
-    row->addWidget(m_frameSlider, 1);
-    row->addSpacing(12);
-
-    // How long it all is, at the scrubber's end.
-    m_clockTotal = new QLabel(QStringLiteral("00:00:00"), bar);
-    m_clockTotal->setProperty("role", "timecodeTotal");
-    m_clockTotal->setToolTip(QStringLiteral("Duration"));
-    row->addWidget(m_clockTotal, 0, Qt::AlignVCenter);
-
-    auto* divider = new QFrame(bar);
-    divider->setProperty("role", "transportDivider");
-    divider->setFixedSize(1, 22);
-    row->addSpacing(8);
-    row->addWidget(divider, 0, Qt::AlignVCenter);
-    row->addSpacing(4);
-
-    auto* snapshot = iconButton(Glyph::Camera, QStringLiteral("Save a snapshot of this frame"), bar);
+    const auto [right, rightRow] = side();
+    rightRow->addStretch(1);
+    m_frameCounter = new QLabel(QStringLiteral("No frames"), right);
+    m_frameCounter->setObjectName(QStringLiteral("frameCounter"));
+    m_frameCounter->setProperty("role", "clockTotal");
+    rightRow->addWidget(m_frameCounter);
+    rightRow->addSpacing(8);
+    auto* snapshot = iconButton(Glyph::Camera, QStringLiteral("Save a snapshot of this frame"), right);
     connect(snapshot, &QPushButton::clicked, this, &ReviewPanel::snapshotRequested);
-    row->addWidget(snapshot);
-    auto* fullscreen = iconButton(Glyph::Fullscreen, QStringLiteral("Toggle full screen"), bar);
+    rightRow->addWidget(snapshot);
+    auto* fullscreen = iconButton(Glyph::Fullscreen, QStringLiteral("Toggle full screen"), right);
     connect(fullscreen, &QPushButton::clicked, this, &ReviewPanel::fullscreenRequested);
-    row->addWidget(fullscreen);
+    rightRow->addWidget(fullscreen);
+    row->addWidget(right, 1);
     return bar;
 }
 
@@ -1050,7 +898,6 @@ void ReviewPanel::configureSequence(int frames, int frameRate, qint64 durationMs
     m_totalFrames = frames;
     m_frameRate = std::max(1, frameRate);
     m_durationMs = durationMs >= 0 ? durationMs : qint64(frames) * 1000 / m_frameRate;
-    setMediaActionsEnabled(frames > 0);
     m_play->setEnabled(frames > 0);
     for (auto* button : m_transport)
         button->setEnabled(frames > 0);
@@ -1083,24 +930,25 @@ void ReviewPanel::showFrame(const QImage& image, const QVector<aquatrack::Ground
 void ReviewPanel::showClock(int frame, int total, qint64 timeMs)
 {
     if (total <= 0) {
-        m_clock->setText(QStringLiteral("00:00:00:00"));
-        m_clockTotal->setText(QStringLiteral("00:00:00"));
-        m_frameCounter->setText(QStringLiteral("Frame –"));
+        m_clock->setText(QStringLiteral("00:00"));
+        m_clock->setToolTip(QString());
+        m_clockTotal->setText(QStringLiteral("/ 00:00"));
+        m_frameCounter->setText(QStringLiteral("No frames"));
         return;
     }
+    // Hours only in footage that has them.
+    const qint64 length = m_durationMs > 0 ? m_durationMs : qint64(total) * 1000 / m_frameRate;
+    const auto brief = [length](qint64 ms) { return clock(ms).mid(length < 3'600'000 ? 3 : 0); };
     const QLocale locale = QLocale::system();
-    m_clock->setText(timecode(timeMs, m_frameRate));
-    m_clockTotal->setText(
-        clock(m_durationMs > 0 ? m_durationMs : qint64(total) * 1000 / m_frameRate));
-    m_frameCounter->setText(QStringLiteral("Frame %1 / %2")
-                                .arg(locale.toString(frame), locale.toString(total)));
+    m_clock->setText(brief(timeMs));
+    m_clock->setToolTip(QStringLiteral("Timecode %1  (hours:minutes:seconds:frames)").arg(timecode(timeMs, m_frameRate)));
+    m_clockTotal->setText(QStringLiteral("/ ") + brief(length));
+    m_frameCounter->setText(QStringLiteral("Frame %1 of %2").arg(locale.toString(frame), locale.toString(total)));
 }
 
 void ReviewPanel::setPlaying(bool playing)
 {
-    // White on the accent disc; the triangle sits a hair right of centre,
-    // where the eye expects it.
-    m_play->setIcon(glyphIcon(playing ? Glyph::Pause : Glyph::Play, 16, palette::OnAccent, palette::OnAccent));
+    m_play->setIcon(glyphIcon(playing ? Glyph::Pause : Glyph::Play, 16, palette::TextPrimary, palette::TextPrimary));
     m_play->setToolTip(playing ? QStringLiteral("Pause  (Space or K)")
                                : QStringLiteral("Play  (Space or K)"));
     m_play->setProperty("playing", playing);

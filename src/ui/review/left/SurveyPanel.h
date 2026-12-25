@@ -17,6 +17,7 @@ class ToggleSwitch;
 namespace aquatrack::ui {
 class RatioBar;
 class SectionHeader;
+class SectionSorter;
 }
 
 class SurveyPanel final : public QFrame {
@@ -74,6 +75,9 @@ public:
     // between sessions.
     [[nodiscard]] QStringList foldedSections() const;
     void setFoldedSections(const QStringList& ids);
+    // The order the reviewer dragged the sections into, by id.
+    [[nodiscard]] QStringList sectionOrder() const;
+    void setSectionOrder(const QStringList& ids);
 
 signals:
     void filtersChanged();
@@ -87,6 +91,7 @@ private:
         QWidget* body = nullptr;
     };
     QVector<Section> m_sections;
+    aquatrack::ui::SectionSorter* m_sorter = nullptr;
     // A folding header above `body`, added to `column`.
     void addSection(const QString& id, const QString& title, QWidget* body,
                     class QVBoxLayout* column, QWidget* parent);

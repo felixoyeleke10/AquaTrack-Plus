@@ -2,6 +2,7 @@
 
 #include "ui/AppTheme.h"
 #include "ui/common/SectionHeader.h"
+#include "ui/common/SectionSorter.h"
 #include "ui/common/Widgets.h"
 
 #include <QComboBox>
@@ -403,7 +404,6 @@ void SurveyPanel::addSection(const QString& id, const QString& title, QWidget* b
     // sections (not above the first).
     header->layout()->setContentsMargins(kMargin, 12, 32, 8);
     header->setChevronAtEnd();
-    header->setDivider(!m_sections.isEmpty());
     column->addWidget(header);
     column->addWidget(body);
     connect(header, &SectionHeader::toggled, this, [this, body](bool expanded) {
@@ -411,7 +411,13 @@ void SurveyPanel::addSection(const QString& id, const QString& title, QWidget* b
         emit foldingChanged();
     });
     m_sections.push_back({id, header, body});
+    if (!m_sorter)
+        m_sorter = new SectionSorter(column);
+    m_sorter->add(id, header, body);
 }
+
+QStringList SurveyPanel::sectionOrder() const { return m_sorter->order(); }
+void SurveyPanel::setSectionOrder(const QStringList& ids) { m_sorter->setOrder(ids); }
 
 QStringList SurveyPanel::foldedSections() const
 {

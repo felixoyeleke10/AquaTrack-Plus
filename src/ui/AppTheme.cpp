@@ -236,7 +236,8 @@ QPushButton:checked  { background: @accentTint; border-color: @accent; }
 QPushButton:focus, QToolButton:focus, QCheckBox:focus { border-color: @accentHover; outline: none; }
 QPushButton:disabled { background: @sunken; color: @disabled; border-color: @lineSoft; }
 /* A button that opens a list of choices: the arrow sits centred on the right. */
-/* Review header: Detect & track and its detector as one split button. */
+/* Right rail: Detect & track and its detector as one split button. */
+QLabel#reviewTitle { font-size: 16px; }
 QLabel[role="reviewTitle"] { font-size: 13px; font-weight: 600; color: @text; }
 #detectCapsule {
     background: @accent;
@@ -248,7 +249,7 @@ QLabel[role="reviewTitle"] { font-size: 13px; font-weight: 600; color: @text; }
 QPushButton#analyzeMedia {
     background: transparent; border: none; border-radius: 0;
     border-top-left-radius: 8px; border-bottom-left-radius: 8px;
-    padding: 7px 14px 7px 13px; color: @onAccent; font-weight: 600;
+    padding: 7px 6px; color: @onAccent; font-weight: 600;
 }
 QPushButton#analyzeMedia:hover   { background: rgba(255, 255, 255, 24); }
 QPushButton#analyzeMedia:pressed { background: rgba(255, 255, 255, 34); }
@@ -403,9 +404,6 @@ QListWidget#settingsCategories::item:selected { background: @surfaceRaised; colo
 
 /* ---- Review transport ------------------------------------------------ */
 #transportBar { background: @chrome; border-top: 1px solid @line; }
-QFrame[role="transportDeck"] {
-    background: @sunken; border: 1px solid @lineSoft; border-radius: 21px;
-}
 QPushButton[role="transport"] {
     background: transparent; border: none; border-radius: 15px; padding: 0;
     min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px;
@@ -413,34 +411,22 @@ QPushButton[role="transport"] {
 QPushButton[role="transport"]:hover   { background: @surfaceRaised; }
 QPushButton[role="transport"]:pressed { background: @surface; }
 QPushButton[role="play"] {
-    background: @accent;
-    border: 1px solid @accent; border-radius: 17px; padding: 0 0 0 1px;
-    min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px;
+    background: @surfaceHover; border: none; border-radius: 17px;
+    min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px; padding: 0;
 }
-QPushButton[role="play"][playing="true"] { padding: 0; }
-QPushButton[role="play"]:hover {
-    background: @accentSunken;
-}
-QPushButton[role="play"]:pressed { background: @accent; }
-QPushButton[role="play"]:disabled { background: @surfaceRaised; border-color: @line; }
-QLabel[role="timecode"] {
-    font-family: "Cascadia Mono", "Consolas", monospace; font-size: 13px; font-weight: 600;
-    color: @text;
-}
-QLabel[role="timecode"]:disabled { color: @textDim; }
-QLabel[role="timecodeTotal"] {
-    font-family: "Cascadia Mono", "Consolas", monospace; font-size: 12px; color: @textDim;
-}
-QLabel[role="frameCounter"] {
-    font-family: "Cascadia Mono", "Consolas", monospace; font-size: 11px; color: @textDim;
-}
-QFrame[role="transportDivider"] { background: @line; border: none; }
-#frameScrubber::groove:horizontal { height: 4px; }
+QPushButton[role="play"]:hover    { background: @lineStrong; }
+QPushButton[role="play"]:pressed  { background: @surfaceRaised; }
+QPushButton[role="play"]:disabled { background: @surfaceRaised; }
+QLabel[role="clock"] { font-size: 13px; font-weight: 600; color: @text; }
+QLabel[role="clock"]:disabled { color: @textDim; }
+QLabel[role="clockTotal"] { font-size: 12px; color: @textDim; }
 #frameScrubber::handle:horizontal {
-    width: 12px; height: 12px; margin: -6px 0; border-radius: 7px;
-    background: @onAccent; border: 2px solid @accent;
+    width: 12px; height: 12px; margin: -4px 0; border-radius: 6px;
+    background: @accentHover; border: none;
 }
-#frameScrubber::handle:horizontal:disabled { background: @surfaceRaised; border-color: @line; }
+#frameScrubber::handle:horizontal:hover { background: @text; }
+#frameScrubber::handle:horizontal:disabled { background: @lineStrong; }
+#frameScrubber::sub-page:horizontal:disabled { background: @line; }
 
 /* ---- Sliders --------------------------------------------------------- */
 QSlider { background: transparent; }
