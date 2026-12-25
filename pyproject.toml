@@ -11,6 +11,7 @@ requires-python = ">=3.11"
 dependencies = [
   "numpy>=1.26,<3",
   "opencv-python-headless>=4.9,<5",
+  "pandas>=2.2,<3",
   "PyYAML>=6.0,<7",
   "ultralytics>=8.3,<9",
   # ByteTrack association (Detect & track in the desktop app).
