@@ -22,6 +22,12 @@ public:
                      QString *error = nullptr);
   bool openProject(const QString &path, QString *error = nullptr);
   bool saveProject(QString *error = nullptr);
+  // Annotations are stored by media name, so two items may not share one.
+  // The project's item already called `name` (skipping `exceptPath`), or "".
+  [[nodiscard]] QString mediaNamed(const QString &name,
+                                   const QString &exceptPath = QString()) const;
+  // The project's other item with the same name as the media at `path`.
+  [[nodiscard]] QString conflictingMedia(const QString &path) const;
   bool addMedia(const QString &path, QString *error = nullptr);
   bool removeMedia(const QString &path, QString *error = nullptr);
   // The detector this project remembers (empty: the app's active one).

@@ -253,6 +253,8 @@ void AnalysisRunner::readOutput()
                 m_loggedTenth = tenth;
                 say(QStringLiteral("%1 %  ·  %2").arg(tenth * 10).arg(text), OutputKind::Info);
             }
+        } else if (event == QLatin1String("warning")) {
+            say(object.value(QStringLiteral("message")).toString(), OutputKind::Warning);
         } else if (event == QLatin1String("error")) {
             m_reportedError = object.value(QStringLiteral("message")).toString();
             say(m_reportedError, OutputKind::Error);
@@ -325,6 +327,8 @@ bool AnalysisRunner::readResults(const QString& path, const media::MediaSource& 
     AnalysisResult loaded;
     loaded.modelName = root.value(QStringLiteral("model")).toObject().value(QStringLiteral("name")).toString();
     loaded.seconds = root.value(QStringLiteral("elapsedSeconds")).toDouble();
+    for (const auto value : root.value(QStringLiteral("warnings")).toArray())
+        loaded.warnings << value.toString();
     std::set<qint64> tracks;
     std::set<std::string> ids;
     const auto rows = root.value(QStringLiteral("observations")).toArray();

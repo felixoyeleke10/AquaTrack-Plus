@@ -202,3 +202,13 @@ add_executable(aquatrack-detection-merge-tests
 target_include_directories(aquatrack-detection-merge-tests PRIVATE tests/unit/native)
 target_link_libraries(aquatrack-detection-merge-tests PRIVATE aquatrack-application)
 add_test(NAME AquaTrackDetectionMerge COMMAND aquatrack-detection-merge-tests)
+
+add_executable(aquatrack-frame-complete-tests tests/ui/FrameCompleteTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-frame-complete-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-frame-complete-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackFrameComplete COMMAND aquatrack-frame-complete-tests)
+
+add_executable(aquatrack-cli-tests tests/unit/native/CliTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-cli-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-cli-tests PRIVATE aquatrack-data)
+add_test(NAME AquaTrackCli COMMAND aquatrack-cli-tests $<TARGET_FILE:aquatrack-cli>)

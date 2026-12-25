@@ -1,5 +1,6 @@
 #include "application/AnalysisRunner.h"
 #include "application/AnnotationImporter.h"
+#include "application/DetectionMerge.h"
 #include "application/FootageReuse.h"
 #include "application/MediaImporter.h"
 #include "application/ModelImporter.h"
@@ -14,6 +15,7 @@
 #include "data/catalog/DatasetCatalog.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QEventLoop>
 #include <QDir>
 #include <QFileInfo>
@@ -22,6 +24,8 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QTextStream>
+
+#include <optional>
 
 namespace {
 void usage(QTextStream &stream) {
@@ -44,7 +48,9 @@ void usage(QTextStream &stream) {
             "  aquatrack-cli project analyze <file.aqp> <media> --model <id>\n"
             "                [--confidence <model's tuned value, else 0.35>]\n"
             "                [--tracker botsort|bytetrack|iou]\n"
+            "                [--replace-verified]\n"
             "      Runs detection and tracking over the media and stores the tracks.\n"
+            "      Boxes a reviewer verified are kept unless --replace-verified.\n"
             "  aquatrack-cli project reuse <file.aqp> [--apply]\n"
             "      For media with no analysis of its own, finds the same footage\n"
             "      analysed in another item (a sequence's clip, a clip's sequence)\n"
@@ -203,6 +209,26 @@ int addMedia(const QString &file, bool copy, const QStringList &sources) {
       err << "error: " << QDir::toNativeSeparators(source) << " does not exist\n";
       return 2;
     }
+    // Annotations are stored by name: a second item with the same name would
+    // overwrite the first one's. (Copying a file that is already in the
+    // project's media folder is not a second item.)
+    const QString id = aquatrack::media::MediaSource::reviewIdFor(source);
+    QString clash = controller.conflictingMedia(source);
+    if (copy && !clash.isEmpty() &&
+        QFileInfo(clash) == QFileInfo(QDir(layout.media()).filePath(QFileInfo(source).fileName())) &&
+        aquatrack::application::footageIdentity(clash) ==
+            aquatrack::application::footageIdentity(source))
+      clash.clear();
+    for (const auto &other : paths + toCopy)
+      if (QFileInfo(other) != QFileInfo(source) &&
+          aquatrack::media::MediaSource::reviewIdFor(other) == id)
+        clash = other;
+    if (!clash.isEmpty()) {
+      err << "error: " << QDir::toNativeSeparators(source) << " has the same name as "
+          << QDir::toNativeSeparators(clash)
+          << "; annotations are stored by name, so rename one of them. Nothing was added.\n";
+      return 2;
+    }
     (copy && !layout.contains(source) ? toCopy : paths) << source;
   }
   if (!toCopy.isEmpty()) {
@@ -258,6 +284,11 @@ int createSequence(const QString &file, const QString &name, const QStringList &
     return 2;
   aquatrack::media::VideoSequenceManifest manifest;
   manifest.name = name.trimmed();
+  if (const QString existing = project.controller.mediaNamed(manifest.name); !existing.isEmpty()) {
+    err << "error: the project already has media called " << manifest.name << ": "
+        << QDir::toNativeSeparators(existing) << '\n';
+    return 2;
+  }
   for (const auto &video : videos) {
     aquatrack::media::VideoInfo info;
     QString error;
@@ -309,22 +340,40 @@ int importModels(const QString &file, const QStringList &weights) {
   return failures == 0 ? 0 : 3;
 }
 
-// Writes `observations` as the stored annotations of `media`.
+// Writes `observations` as the stored annotations of `media`, made by `run`
+// (none for imported ones). Frames marked complete were checked against the
+// old boxes, so the marks go.
 bool storeObservations(const OpenProject &project, const aquatrack::media::MediaSource &media,
-                       const std::vector<aquatrack::domain::Observation> &observations) {
+                       const std::vector<aquatrack::domain::Observation> &observations,
+                       const std::optional<aquatrack::data::DetectorRun> &run) {
   aquatrack::data::JsonObservationRepository repository(project.controller.observationStorePath());
   std::string message;
-  if (!repository.open(message) ||
-      !repository.replaceObservationsForVideo(media.name().toStdString(), observations, message)) {
+  const std::string id = media.name().toStdString();
+  if (!repository.open(message) || !repository.moveVideo(id, id, observations, {}, message) ||
+      !repository.setDetector(id, run, message)) {
     QTextStream(stderr) << "error: " << QString::fromStdString(message) << '\n';
     return false;
   }
   return true;
 }
 
+// Refuses media that shares its name with another item: storing its
+// annotations would replace the other's.
+bool ownsItsName(const OpenProject &project, const QString &mediaPath) {
+  const QString clash = project.controller.conflictingMedia(mediaPath);
+  if (clash.isEmpty())
+    return true;
+  QTextStream(stderr) << "error: the project also has " << QDir::toNativeSeparators(clash)
+                      << " with the same name; annotations are stored by name, so rename one "
+                         "of them first\n";
+  return false;
+}
+
 int importAnnotations(const QString &file, const QString &mediaPath, const QString &annotations) {
   OpenProject project;
   if (!project.open(file))
+    return 2;
+  if (!ownsItsName(project, mediaPath))
     return 2;
   aquatrack::media::MediaSource media;
   QString error;
@@ -334,7 +383,7 @@ int importAnnotations(const QString &file, const QString &mediaPath, const QStri
     QTextStream(stderr) << "error: " << error << '\n';
     return 2;
   }
-  if (!storeObservations(project, media, imported.observations))
+  if (!storeObservations(project, media, imported.observations, std::nullopt))
     return 2;
   QTextStream(stdout) << "imported " << imported.observations.size() << " boxes in "
                       << imported.tracks << " tracks over " << imported.frames << " frames into "
@@ -351,6 +400,8 @@ int analyze(const QString &file, const QString &mediaPath, const QStringList &op
   QTextStream err(stderr);
   OpenProject project;
   if (!project.open(file))
+    return 2;
+  if (!ownsItsName(project, mediaPath))
     return 2;
   const auto option = [&options](const QString &name, const QString &fallback) {
     const auto index = options.indexOf(name);
@@ -392,7 +443,8 @@ int analyze(const QString &file, const QString &mediaPath, const QStringList &op
           .toDouble();
   request.tracker = option(QStringLiteral("--tracker"), QStringLiteral("botsort"));
   request.output = QDir(project.layout().ensure(project.layout().annotations()))
-                       .filePath(QStringLiteral("%1.detections.json").arg(media.name()));
+                       .filePath(QStringLiteral("%1.detections.json")
+                                     .arg(aquatrack::application::ProjectLayout::folderNameFor(media.name())));
 
   aquatrack::application::AnalysisRunner runner;
   QEventLoop loop;
@@ -431,9 +483,29 @@ int analyze(const QString &file, const QString &mediaPath, const QStringList &op
     err << "error: " << error << '\n';
     return 2;
   }
-  if (!storeObservations(project, media, result.observations))
+  for (const auto &warning : result.warnings)
+    err << "warning: " << warning << '\n';
+  const std::size_t found = result.observations.size();
+  if (!options.contains(QStringLiteral("--replace-verified"))) {
+    aquatrack::data::JsonObservationRepository repository(project.controller.observationStorePath());
+    std::string message;
+    if (!repository.open(message)) {
+      err << "error: " << QString::fromStdString(message) << '\n';
+      return 2;
+    }
+    const auto existing = repository.observationsForVideo(media.name().toStdString());
+    auto merge = aquatrack::application::mergeDetections(existing, std::move(result.observations));
+    if (merge.keptVerified > 0)
+      out << "kept " << merge.keptVerified << " verified boxes; " << merge.added
+          << " new detections added around them\n";
+    result.observations = std::move(merge.observations);
+  }
+  const aquatrack::data::DetectorRun run{model->manifest.id, model->manifest.displayName,
+                                         QDateTime::currentMSecsSinceEpoch(),
+                                         request.tracker.toStdString(), request.confidence};
+  if (!storeObservations(project, media, result.observations, run))
     return 2;
-  out << "stored " << result.observations.size() << " detections in " << result.tracks
+  out << "stored " << found << " detections in " << result.tracks
       << " tracks for " << media.name() << " (" << result.seconds << " s)\n";
   return 0;
 }

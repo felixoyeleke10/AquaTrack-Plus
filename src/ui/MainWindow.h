@@ -106,7 +106,6 @@ private:
   bool chooseDetector(const QString &modelId, bool appDefault);
   // Media already in the project that would share annotations with `path`
   // (same review name, different file); empty when there is none.
-  [[nodiscard]] QString conflictingMedia(const QString &path) const;
   // Problems with the workstation that stop video or detection working.
   [[nodiscard]] QStringList environmentWarnings() const;
   // Adds a sequence to the open project if it is not already listed. The

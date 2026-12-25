@@ -118,8 +118,7 @@ QImage cachedFrameThumbnail(const QString& path, int frame, int width)
         if (clipIndex < 0)
             return {};
         const Clip& clip = source.clips().at(clipIndex);
-        const double seconds = (source.timestampMs(frame) - clip.startMs) / 1000.0;
-        return grabVideoFrame(clip.path, std::max(0.0, seconds), width);
+        return grabClipFrame(clip, frame - clip.firstFrame + 1, width);
     });
 }
 

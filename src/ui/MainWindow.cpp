@@ -1243,7 +1243,13 @@ void MainWindow::editVideoSequence(const QString &folder) {
       reviewSequence(folder);
     return;
   }
-  if (!m_review->replaceStoredObservations(oldName, name, remap.kept, &error))
+  std::set<std::int64_t> complete;
+  for (const std::int64_t frame : m_review->storedCompleteFrames(oldName))
+    if (const int moved =
+            aquatrack::application::remapSequenceFrame(int(frame), before.clips, after);
+        moved > 0)
+      complete.insert(moved);
+  if (!m_review->replaceStoredObservations(oldName, name, remap.kept, complete, &error))
     QMessageBox::warning(this, QStringLiteral("Annotations not moved"),
                          QStringLiteral("The sequence was saved, but its annotations could not be "
                                         "updated: %1")
@@ -1346,7 +1352,8 @@ void MainWindow::runAnalysis() {
     const QString folder = layout.ensure(layout.annotations());
     if (!folder.isEmpty())
       request.output = QDir(folder).filePath(
-          QStringLiteral("%1.detections.json").arg(m_review->source().name()));
+          QStringLiteral("%1.detections.json")
+              .arg(aquatrack::application::ProjectLayout::folderNameFor(m_review->source().name())));
   }
   m_appState->setCurrentPage(Page::Review);
   m_review->startAnalysis(request);
@@ -1418,24 +1425,6 @@ bool MainWindow::chooseDetector(const QString &modelId, bool appDefault) {
   // Saving settings refreshes the choices too; a project-only change does not.
   refreshDetectorChoices();
   return true;
-}
-
-QString MainWindow::conflictingMedia(const QString &path) const {
-  const auto *project = m_projectController->project();
-  if (!project)
-    return {};
-  const QString id = aquatrack::media::MediaSource::reviewIdFor(path);
-  if (id.isEmpty())
-    return {};
-  const QString cleaned = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
-  for (const auto &stored : project->mediaPaths) {
-    const QString existing = QString::fromStdString(stored);
-    if (QDir::cleanPath(existing).compare(cleaned, Qt::CaseInsensitive) == 0)
-      continue;
-    if (aquatrack::media::MediaSource::reviewIdFor(existing) == id)
-      return existing;
-  }
-  return {};
 }
 
 QStringList MainWindow::environmentWarnings() const {
@@ -1641,7 +1630,7 @@ void MainWindow::addProjectMedia(const QStringList &requested) {
       unsupported << QFileInfo(path).fileName();
       continue;
     }
-    const QString existing = conflictingMedia(path);
+    const QString existing = m_projectController->conflictingMedia(path);
     if (!existing.isEmpty()) {
       clashes << QStringLiteral("%1  (already in the project from %2)")
                      .arg(QDir::toNativeSeparators(path), QDir::toNativeSeparators(existing));

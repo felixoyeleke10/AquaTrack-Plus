@@ -3,6 +3,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+# What single-class fish datasets often call their only class.
+GENERIC_CLASS_NAMES = {"", "object", "objects", "target", "animal", "0"}
+
 
 @dataclass(frozen=True, slots=True)
 class BoundingBox:

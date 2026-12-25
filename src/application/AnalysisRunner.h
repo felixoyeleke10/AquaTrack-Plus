@@ -49,6 +49,7 @@ struct AnalysisResult {
     QString modelName;
     int tracks = 0;
     double seconds = 0.0;
+    QStringList warnings;  // e.g. a damaged video read only part way
 };
 
 // Runs `python -m aquatrack.analyze` without blocking the UI, reporting its

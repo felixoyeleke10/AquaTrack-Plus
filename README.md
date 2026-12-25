@@ -75,6 +75,10 @@ build\aquatrack-cli.exe project annotations <file.aqp> media\a.mp4 gt.txt
 build\aquatrack-cli.exe project analyze <file.aqp> media\a.mp4 --model <id>
 ```
 
+Annotations are stored by media name, so two items in a project cannot share
+one. `analyze` keeps boxes a reviewer verified; `--replace-verified` discards
+them. `annotations` replaces everything recorded for that item.
+
 SFISHTRACK annotations are made on resampled frame extractions, so annotation
 frame k is not MP4 frame k. `tools/sfishtrack_to_mot.py` aligns each annotated
 image to its MP4 frame by content and writes a MOTChallenge `gt.txt`; it
@@ -167,14 +171,12 @@ pip install -e ".[dev]"
 Analyze a video:
 
 ```powershell
-aquatrack path\to\survey.mp4 --output outputs
+aquatrack path\to\survey.mp4 --weights models\fish_detector.pt --output outputs
 ```
 
-The first run may download the configured YOLO weights. To use custom weights:
-
-```powershell
-aquatrack survey.mp4 --weights models\fish_detector.pt --confidence 0.4
-```
+Give it a detector trained on fish. The weights named in `configs/default.yaml`
+(`yolo11n.pt`) are the general COCO model, which has no fish class; with those
+the command stops and says so. `--confidence 0.4` overrides the threshold.
 
 ## Outputs
 

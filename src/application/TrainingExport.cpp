@@ -7,16 +7,19 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTextStream>
 
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numeric>
 
 namespace aquatrack::application {
 namespace {
@@ -53,8 +56,7 @@ std::vector<Item> itemsWithCompleteFrames(const QStringList& mediaPaths,
 }
 
 // The picture of one frame, exactly: an image sequence's file, or the
-// decoded video frame (sought to the middle of the frame's time slot, so
-// rounding cannot land on a neighbour).
+// decoded video frame Review shows under that number.
 QImage frameImage(const media::MediaSource& source, int frame)
 {
     if (source.kind() == media::MediaKind::ImageSequence)
@@ -63,10 +65,7 @@ QImage frameImage(const media::MediaSource& source, int frame)
     if (clipIndex < 0)
         return {};
     const auto& clip = source.clips().at(clipIndex);
-    if (clip.frameRate <= 0.0)
-        return {};
-    const double seconds = (frame - clip.firstFrame + 0.5) / clip.frameRate;
-    return media::grabVideoFrame(clip.path, seconds, clip.size.width());
+    return media::grabClipFrame(clip, frame - clip.firstFrame + 1, clip.size.width());
 }
 
 // Deterministic order for the validation hold-out: by a hash of the name,
@@ -74,6 +73,48 @@ QImage frameImage(const media::MediaSource& source, int frame)
 QByteArray holdOutKey(const std::string& id)
 {
     return QCryptographicHash::hash(QByteArray::fromStdString(id), QCryptographicHash::Sha1);
+}
+
+// The pieces of footage in an item. By size and length, not name: a copy in
+// the project folder may have been renamed, and is still the same fish.
+QStringList footageIn(const media::MediaSource& source)
+{
+    QStringList pieces;
+    for (const auto& clip : source.clips())
+        pieces << QStringLiteral("%1:%2").arg(QFileInfo(clip.path).size()).arg(clip.frameCount);
+    if (pieces.isEmpty())
+        pieces << QStringLiteral("%1#%2").arg(QDir(source.path()).dirName().toLower()).arg(source.frameCount());
+    return pieces;
+}
+
+// Items that share footage (a video, and a sequence it is a clip of), as
+// lists of indices: each group goes to one side of the split as a whole, or
+// the detector would be validated on frames it trained on.
+std::vector<std::vector<std::size_t>> footageGroups(const std::vector<Item>& items)
+{
+    std::vector<std::size_t> parent(items.size());
+    std::iota(parent.begin(), parent.end(), std::size_t(0));
+    const auto rootOf = [&parent](std::size_t index) {
+        while (parent[index] != index)
+            index = parent[index];
+        return index;
+    };
+    std::map<QString, std::size_t> firstWith;
+    for (std::size_t index = 0; index < items.size(); ++index)
+        for (const QString& piece : footageIn(items[index].source)) {
+            const auto [found, added] = firstWith.try_emplace(piece, index);
+            if (!added)
+                parent[std::max(rootOf(index), rootOf(found->second))] =
+                    std::min(rootOf(index), rootOf(found->second));
+        }
+    // Items arrive in hold-out order, so groups come out in it too.
+    std::map<std::size_t, std::vector<std::size_t>> byRoot;
+    for (std::size_t index = 0; index < items.size(); ++index)
+        byRoot[rootOf(index)].push_back(index);
+    std::vector<std::vector<std::size_t>> groups;
+    for (auto& [root, members] : byRoot)
+        groups.push_back(std::move(members));
+    return groups;
 }
 
 }  // namespace
@@ -106,9 +147,14 @@ bool exportTrainingSet(const QStringList& mediaPaths, const data::JsonObservatio
     }
     std::sort(items.begin(), items.end(),
               [](const Item& left, const Item& right) { return holdOutKey(left.id) < holdOutKey(right.id); });
-    const int held = items.size() < 2 ? 0
-                                      : std::clamp(int(std::ceil(items.size() * validationFraction)), 1,
-                                                   int(items.size()) - 1);
+    const auto groups = footageGroups(items);
+    const int held = groups.size() < 2 ? 0
+                                       : std::clamp(int(std::ceil(groups.size() * validationFraction)), 1,
+                                                    int(groups.size()) - 1);
+    std::vector<bool> heldOut(items.size(), false);
+    for (int group = 0; group < held; ++group)
+        for (const std::size_t index : groups[std::size_t(group)])
+            heldOut[index] = true;
     const QDir root(outputFolder);
     for (const char* split : {"train", "val"})
         if (!root.mkpath(QStringLiteral("images/%1").arg(QLatin1String(split))) ||
@@ -123,12 +169,18 @@ bool exportTrainingSet(const QStringList& mediaPaths, const data::JsonObservatio
         total += int(item.frames.size());
     int done = 0;
     QJsonArray manifestItems;
+    QSet<QString> stems;  // file names in use; Windows ignores case
     for (std::size_t index = 0; index < items.size(); ++index) {
         const auto& item = items[index];
-        const bool validation = int(index) < held;
+        const bool validation = heldOut[index];
         const QString split = validation ? QStringLiteral("val") : QStringLiteral("train");
-        const QString stem = QString::fromStdString(item.id).replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_-]")),
+        const QString base = QString::fromStdString(item.id).replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_-]")),
                                                                      QStringLiteral("_"));
+        // "a b" and "a_b" both become a_b: number the second.
+        QString stem = base;
+        for (int number = 2; stems.contains(stem.toLower()); ++number)
+            stem = QStringLiteral("%1-%2").arg(base).arg(number);
+        stems.insert(stem.toLower());
         int written = 0;
         for (const std::int64_t frame : item.frames) {
             if (progress && !progress(done, total)) {
@@ -182,6 +234,7 @@ bool exportTrainingSet(const QStringList& mediaPaths, const data::JsonObservatio
             result.validationItems << QString::fromStdString(item.id);
         manifestItems.append(QJsonObject{{"media", item.source.path()},
                                          {"name", QString::fromStdString(item.id)},
+                                         {"files", stem},
                                          {"split", split},
                                          {"frames", written}});
     }

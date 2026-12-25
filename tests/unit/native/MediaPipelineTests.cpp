@@ -187,6 +187,68 @@ int main(int argc, char* argv[])
             requireTest(image == sequential.at(frame), "a seek decodes the same pixels as reading in order");
     }
 
+    // ---- Uneven frame spacing: frame numbers still count stored frames -----
+    {
+        const auto encode = [](const QStringList& arguments) {
+            QProcess ffmpeg;
+            ffmpeg.start(media::ffmpegTool(QStringLiteral("ffmpeg")),
+                         QStringList{QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y")} + arguments);
+            return ffmpeg.waitForFinished(60000) && ffmpeg.exitCode() == 0;
+        };
+        // Brightness is the frame number. 50 frames at 30 fps, then 50 at 10,
+        // with sound that starts before the picture.
+        const QString uneven = root.filePath(QStringLiteral("uneven.mp4"));
+        requireTest(encode({QStringLiteral("-f"), QStringLiteral("lavfi"), QStringLiteral("-i"),
+                            QStringLiteral("color=black:s=160x120:r=30:d=4,format=yuv420p,"
+                                           "geq=lum='16+2*N':cb=128:cr=128,trim=end_frame=100,"
+                                           "setpts='(0.2+if(lt(N,50),N/30,50/30+(N-50)/10))/TB'"),
+                            QStringLiteral("-f"), QStringLiteral("lavfi"), QStringLiteral("-i"),
+                            QStringLiteral("anullsrc=d=7"), QStringLiteral("-fps_mode"),
+                            QStringLiteral("passthrough"), QStringLiteral("-enc_time_base:v"),
+                            QStringLiteral("1/90000"), QStringLiteral("-c:v"), QStringLiteral("libx264"),
+                            QStringLiteral("-crf"), QStringLiteral("5"), uneven}),
+                    "generate a variable-rate clip");
+        media::MediaSource source;
+        requireTest(source.open(uneven, &error) && source.frameCount() == 100, "open it");
+        const auto number = [](const QImage& image) {
+            return int(std::lround(qGray(image.pixel(80, 60)) * 219.0 / 255.0 / 2.0)) + 1;
+        };
+        media::FrameDecoder playing;
+        playing.setSource(source);
+        QList<int> inOrder;
+        for (int frame = 1; frame <= 100; ++frame)
+            inOrder << frame;
+        for (const auto& [frame, image] : decodeAll(playing, inOrder))
+            requireTest(number(image) == frame, "playback shows every stored frame once, in order");
+        for (const int frame : {2, 37, 50, 51, 52, 75, 100}) {
+            media::FrameDecoder jumping;
+            jumping.setSource(source);
+            requireTest(number(decodeAll(jumping, {frame}).at(frame)) == frame, "a jump lands on the frame");
+            requireTest(number(media::grabClipFrame(source.clips().first(), frame, 160)) == frame,
+                        "and so does a single grab");
+        }
+
+        // A phone's sideways recording: shown upright, at the upright size.
+        const QString turned = root.filePath(QStringLiteral("turned.mp4"));
+        requireTest(encode({QStringLiteral("-display_rotation"), QStringLiteral("90"), QStringLiteral("-i"), clipA,
+                            QStringLiteral("-c"), QStringLiteral("copy"), turned}),
+                    "generate a rotated clip");
+        media::MediaSource upright;
+        requireTest(upright.open(turned, &error) && upright.frameSize() == QSize(120, 160),
+                    "a rotated video has its displayed size");
+        media::FrameDecoder decoder;
+        decoder.setSource(upright);
+        const QImage whole = decodeAll(decoder, {1}).at(1).convertToFormat(QImage::Format_RGB32);
+        const QImage grabbed =
+            media::grabClipFrame(upright.clips().first(), 1, 120).convertToFormat(QImage::Format_RGB32);
+        requireTest(whole.size() == QSize(120, 160) && grabbed.size() == whole.size(), "decoded upright");
+        qint64 difference = 0;
+        for (int y = 0; y < whole.height(); ++y)
+            for (int x = 0; x < whole.width(); ++x)
+                difference += std::abs(qGray(whole.pixel(x, y)) - qGray(grabbed.pixel(x, y)));
+        requireTest(difference / (120 * 160) < 4, "and not scrambled");
+    }
+
     // ---- Review: frames arrive asynchronously, playback ends cleanly -------
     {
         ReviewController controller;
@@ -278,6 +340,10 @@ int main(int argc, char* argv[])
         requireTest(result.observations.back().timestampMs == 1000 &&
                         !result.observations.back().humanVerified,
                     "detections are timed by the media clock and marked unverified");
+        writeFile(results, R"json({"format":"aquatrack-analysis","frames":30,"observations":[],
+            "warnings":["a.mp4: only the first 12 of 30 frames could be read"]})json");
+        requireTest(AnalysisRunner::readResults(results, clip, result, &error) && result.warnings.size() == 1,
+                    "a partly read video is passed on to the reviewer");
         writeFile(results, R"json({"format":"aquatrack-analysis","frames":29,"observations":[]})json");
         requireTest(!AnalysisRunner::readResults(results, clip, result, &error),
                     "results for a different frame count are refused");

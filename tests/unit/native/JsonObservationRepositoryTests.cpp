@@ -75,5 +75,39 @@ int main() {
     requireTest(again.clearCompleteFrames("clip", error) && again.completeFrames("clip").empty(),
                 "a new detection run clears them");
   }
+
+  // Awkward names and numbers survive the round trip.
+  {
+    const QString exactPath = temporary.filePath(QStringLiteral("exact.json"));
+    aquatrack::data::JsonObservationRepository exact(exactPath);
+    const std::string name = "Dive \"12\\30\"\n\t\x01 caf\xc3\xa9";
+    aquatrack::domain::Observation item{name + ":1:7", name, 40, 1, 7, 3,
+                                        {0.1F, 100000, 1234.5678F, 1e6F}, name, 1e-7F, true};
+    requireTest(exact.open(error) && exact.saveObservations({&item, 1}, error) &&
+                    exact.setFrameComplete(name, 1, true, error) &&
+                    exact.setDetector(name, aquatrack::data::DetectorRun{"m", "M", 5, "botsort", 0.35}, error),
+                "save awkward values");
+    aquatrack::data::JsonObservationRepository back(exactPath);
+    requireTest(back.open(error), "the file is valid JSON");
+    const auto read = back.observationsForVideo(name);
+    requireTest(read.size() == 1 && read[0].id == item.id && read[0].className == name &&
+                    read[0].globalTrackId == item.globalTrackId && read[0].confidence == item.confidence &&
+                    read[0].box.x1 == item.box.x1 && read[0].box.y1 == item.box.y1 &&
+                    read[0].box.x2 == item.box.x2 && read[0].box.y2 == item.box.y2 && read[0].humanVerified,
+                "every value reads back exactly");
+
+    // Renaming carries everything; a video with only complete frames counts.
+    item.videoId = "renamed";
+    item.id = "renamed:9:7";
+    requireTest(back.moveVideo(name, "renamed", {&item, 1}, {9}, error), "move a video");
+    aquatrack::data::JsonObservationRepository moved(exactPath);
+    requireTest(moved.open(error) && !moved.containsVideo(name) && !moved.detectorFor(name) &&
+                    moved.completeFrames(name).empty() && moved.observationsForVideo("renamed").size() == 1 &&
+                    moved.completeFrames("renamed") == std::set<std::int64_t>{9} && moved.detectorFor("renamed"),
+                "boxes, complete frames and detector run all move");
+    requireTest(moved.setFrameComplete("empty-water", 4, true, error) &&
+                    moved.removeVideo("empty-water", error) && moved.completeFrames("empty-water").empty(),
+                "removing a video with no boxes forgets its complete frames");
+  }
   return 0;
 }

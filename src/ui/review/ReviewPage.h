@@ -113,11 +113,14 @@ public:
     // when a sequence is edited and its frames are renumbered.
     [[nodiscard]] std::vector<aquatrack::domain::Observation> storedObservations(
         const QString& videoId) const;
+    // Frames of that item marked complete.
+    [[nodiscard]] std::set<std::int64_t> storedCompleteFrames(const QString& videoId) const;
     // Replaces the stored annotations of `fromId` with `observations` under
     // `toId` (the same id unless the media was renamed). Close the media in
     // Review first: an open session would save over the change.
     bool replaceStoredObservations(const QString& fromId, const QString& toId,
                                    std::vector<aquatrack::domain::Observation> observations,
+                                   const std::set<std::int64_t>& completeFrames,
                                    QString* error = nullptr);
 
     [[nodiscard]] bool hasUnsavedAnnotations() const;
@@ -212,7 +215,8 @@ private:
                          std::vector<aquatrack::domain::Observation> detections,
                          const QString& what);
     // Moves the recorded detector with annotations when media is renamed.
-    void carryDetector(const std::string& from, const std::string& to);
+    // Undo or redo, taking back "complete" from any frame whose boxes it changes.
+    void stepHistory(bool undo);
     void analysisFinished(const QString& resultsPath);
     [[nodiscard]] const std::vector<aquatrack::domain::Observation>& allObservations() const;
     [[nodiscard]] qint64 timestampFor(int frame) const;

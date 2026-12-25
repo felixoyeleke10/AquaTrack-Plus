@@ -149,6 +149,7 @@ int main(int argc, char* argv[])
             observation(3, "on-a"), observation(12, "on-b"), observation(16, "on-c")};
         requireTest(store.open(error) && store.replaceObservationsForVideo("Seq", saved, error),
                     "store annotations on each clip");
+        requireTest(store.setCompleteFrames("Seq", {3, 12, 16}, error), "a complete frame on each clip");
     }
     // Review had stopped on clip a's 3rd frame.
     requireTest(aquatrack::application::saveReviewSession(projectFile, {sequence, 3, 1}),
@@ -215,6 +216,10 @@ int main(int argc, char* argv[])
         requireTest(item.humanVerified && item.className == "Fish",
                     "moving keeps what the reviewer recorded");
     }
+
+    requireTest(store.completeFrames("Seq renamed") == std::set<std::int64_t>{1, 11} &&
+                    store.completeFrames("Seq").empty(),
+                "complete frames move with their clips, and go with a removed one");
 
     // ---- Where review stopped follows its clip ------------------------------
     const auto session = aquatrack::application::loadReviewSession(projectFile);

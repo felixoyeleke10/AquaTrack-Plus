@@ -1,6 +1,7 @@
 #include "application/controllers/ProjectController.h"
 
 #include "application/ProjectLayout.h"
+#include "data/media/MediaSource.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -80,6 +81,27 @@ bool ProjectController::saveProject(QString *error) {
   m_dirty = false;
   emit projectSaved(m_path);
   return true;
+}
+
+QString ProjectController::mediaNamed(const QString &name,
+                                      const QString &exceptPath) const {
+  if (!m_manifest || name.isEmpty())
+    return {};
+  const QString except =
+      exceptPath.isEmpty() ? QString() : QDir::cleanPath(QFileInfo(exceptPath).absoluteFilePath());
+  for (const auto &stored : m_manifest->mediaPaths) {
+    const QString existing = QString::fromStdString(stored);
+    if (!except.isEmpty() &&
+        QDir::cleanPath(existing).compare(except, Qt::CaseInsensitive) == 0)
+      continue;
+    if (media::MediaSource::reviewIdFor(existing) == name)
+      return existing;
+  }
+  return {};
+}
+
+QString ProjectController::conflictingMedia(const QString &path) const {
+  return mediaNamed(media::MediaSource::reviewIdFor(path), path);
 }
 
 bool ProjectController::addMedia(const QString &path, QString *error) {

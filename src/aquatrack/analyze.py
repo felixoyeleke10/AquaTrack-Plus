@@ -15,6 +15,7 @@ it without parsing log text::
     {"event": "start", "total": 1067, "model": "...", "device": "cuda:0"}
     {"event": "stage", "text": "Loading the model"}
     {"event": "progress", "done": 120, "total": 1067, "fps": 41.2}
+    {"event": "warning", "message": "..."}
     {"event": "done", "observations": 8123, "tracks": 57, "output": "..."}
     {"event": "error", "message": "..."}
 
@@ -40,10 +41,9 @@ from typing import Any, Protocol
 import numpy as np
 
 from aquatrack.tracking import IoUTracker
-from aquatrack.types import BoundingBox, Detection
+from aquatrack.types import GENERIC_CLASS_NAMES, BoundingBox, Detection
 
 RESULTS_FORMAT = "aquatrack-analysis"
-GENERIC_CLASS_NAMES = {"", "object", "objects", "target", "animal", "0"}
 
 
 def emit(event: str, **payload: Any) -> None:
@@ -131,8 +131,19 @@ def open_media(source: Path) -> Media:
     raise FileNotFoundError(f"Nothing reviewable at {source}")
 
 
-def iterate_frames(media: Media) -> Iterator[tuple[int, int, np.ndarray]]:
-    """Yields (global 1-based frame, clip index, BGR image)."""
+# Containers often claim a frame or two more than the stream holds.
+FRAMES_MISSING_TOLERATED = 2
+
+
+def iterate_frames(
+    media: Media, problems: list[str] | None = None
+) -> Iterator[tuple[int, int, np.ndarray]]:
+    """Yields (global 1-based frame, clip index, BGR image).
+
+    A clip that ends early (a damaged or cut-off recording) yields only the
+    frames it has; the next clip still starts at its own frame number. What
+    was left out is described in `problems`.
+    """
     import cv2
 
     if media.kind == "image-sequence":
@@ -150,20 +161,22 @@ def iterate_frames(media: Media) -> Iterator[tuple[int, int, np.ndarray]]:
             raise OSError(f"Could not open {clip.path}")
         local = 0
         try:
-            # Read exactly as many frames as the app shows for this clip, so
-            # frame numbers line up even if a container miscounts.
-            last = None
+            # Never more frames than the app shows for this clip, so frame
+            # numbers line up even if a container miscounts.
             while local < clip.frames:
                 ok, image = capture.read()
                 if not ok:
-                    if last is None:
-                        break
-                    image = last  # the app holds the last frame too
-                last = image
+                    break
                 yield first + local, clip_index, image
                 local += 1
         finally:
             capture.release()
+        if local == 0 and clip.frames > 0:
+            raise OSError(f"No frame of {clip.path} could be read; the file may be damaged")
+        if problems is not None and clip.frames - local > FRAMES_MISSING_TOLERATED:
+            problems.append(
+                f"{clip.path.name}: only the first {local} of {clip.frames} frames could be read; "
+                "the file may be damaged. The rest was not analysed.")
         first += clip.frames
 
 
@@ -453,7 +466,7 @@ def display_class_name(name: str) -> str:
 
 def write_results(path: Path, media: Media, args: argparse.Namespace,
                   rows: list[list[float]], classes: list[str], elapsed: float,
-                  filled: int = 0) -> None:
+                  filled: int = 0, problems: list[str] | None = None) -> None:
     """Rows are [frame, track, class index, confidence, x1, y1, x2, y2]."""
     payload = {
         "format": RESULTS_FORMAT,
@@ -467,6 +480,7 @@ def write_results(path: Path, media: Media, args: argparse.Namespace,
         "filledGaps": filled,  # boxes interpolated inside short gaps (see fill_short_gaps)
         "settings": {"confidence": args.confidence, "iou": args.iou, "imgsz": args.imgsz},
         "elapsedSeconds": round(elapsed, 2),
+        "warnings": problems or [],
         "classes": classes,
         "columns": ["frame", "track", "class", "confidence", "x1", "y1", "x2", "y2"],
         "observations": rows,
@@ -488,6 +502,7 @@ def run(args: argparse.Namespace) -> int:
     tracker = build_tracker(args, device)
     emit("stage", text="Detecting and tracking")
     rows: list[list[float]] = []
+    problems: list[str] = []
     classes: list[str] = []
     class_index: dict[str, int] = {}
     track_offset = 0
@@ -497,7 +512,7 @@ def run(args: argparse.Namespace) -> int:
     last_report = 0.0
     done = 0
     try:
-        for frame, clip_index, image in iterate_frames(media):
+        for frame, clip_index, image in iterate_frames(media, problems):
             if clip_index != current_clip:
                 tracker.reset()
                 track_offset += clip_max_id
@@ -534,7 +549,9 @@ def run(args: argparse.Namespace) -> int:
     filled = fill_short_gaps(rows, round(float(args.fill_gaps) * media.frame_rate))
     renumber_tracks(rows)
     output = Path(args.output)
-    write_results(output, media, args, rows, classes, elapsed, filled)
+    for problem in problems:
+        emit("warning", message=problem)
+    write_results(output, media, args, rows, classes, elapsed, filled, problems)
     emit("done", observations=len(rows), tracks=len({row[1] for row in rows}),
          frames=done, seconds=round(elapsed, 1), output=str(output))
     return 0

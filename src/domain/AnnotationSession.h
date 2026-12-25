@@ -2,7 +2,10 @@
 
 #include "domain/ScientificTypes.h"
 
+#include <cstddef>
+#include <deque>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace aquatrack::domain {
@@ -42,10 +45,29 @@ public:
   bool redo();
 
 private:
-  void checkpoint();
+  // What one step changed, not a copy of every box: a long sequence holds
+  // tens of thousands, and most edits touch one.
+  struct Edit {
+    std::vector<std::pair<std::size_t, Observation>> changed;  // the other version
+    std::vector<std::pair<std::size_t, Observation>> removed;  // and where it was
+    std::vector<Observation> added;  // at the end; filled while undone
+    std::size_t addedCount = 0;
+    [[nodiscard]] std::size_t size() const {
+      return changed.size() + removed.size() + addedCount;
+    }
+  };
+  // Oldest steps are dropped once the history holds this many boxes.
+  static constexpr std::size_t MaximumHistory = 400000;
+
+  void record(Edit edit);
+  // Applies `change` to every box `wanted` accepts, as one step.
+  template <typename Wanted, typename Change>
+  bool modify(Wanted wanted, Change change);
+  template <typename Wanted> bool remove(Wanted wanted);
   Observation *find(const ObservationId &id);
   std::vector<Observation> m_observations;
-  std::vector<std::vector<Observation>> m_undo;
-  std::vector<std::vector<Observation>> m_redo;
+  std::deque<Edit> m_undo;
+  std::vector<Edit> m_redo;
+  std::size_t m_history = 0;  // boxes held by m_undo
 };
 } // namespace aquatrack::domain

@@ -151,3 +151,37 @@ def test_tracks_are_renumbered_in_order_of_appearance():
             [2, 9123, 0, 0.9, 0, 0, 1, 1], [3, 7, 0, 0.9, 0, 0, 1, 1]]
     analyze.renumber_tracks(rows)
     assert [row[1] for row in rows] == [1, 2, 1, 3]
+
+
+def test_a_cut_off_clip_is_reported_and_not_padded(tmp_path, monkeypatch, capsys):
+    _write_video(tmp_path / "a.mp4", 6)
+    _write_video(tmp_path / "b.mp4", 4)
+    folder = tmp_path / "Cut"
+    folder.mkdir()
+    # The container claims 20 frames; only 6 can be read.
+    (folder / "sequence.json").write_text(json.dumps({
+        "format": "aquatrack-video-sequence", "version": 1, "name": "Cut",
+        "clips": [{"path": "../a.mp4", "frames": 20}, {"path": "../b.mp4", "frames": 4}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(analyze, "build_tracker", lambda args, device: _StubTracker())
+    output = tmp_path / "out.json"
+    assert analyze.main(_args(folder, output)) == 0
+    result = json.loads(output.read_text(encoding="utf-8"))
+    frames = [row[0] for row in result["observations"]]
+    assert frames == [1, 2, 3, 4, 5, 6, 21, 22, 23, 24], "no frozen frames; the next clip keeps its place"
+    assert result["frames"] == 24
+    assert len(result["warnings"]) == 1 and "first 6 of 20" in result["warnings"][0]
+    assert '"event": "warning"' in capsys.readouterr().out
+
+
+def test_an_unreadable_clip_is_an_error(tmp_path, monkeypatch, capsys):
+    (tmp_path / "bad.mp4").write_bytes(b"not a video")
+    folder = tmp_path / "Bad"
+    folder.mkdir()
+    (folder / "sequence.json").write_text(json.dumps({
+        "format": "aquatrack-video-sequence", "version": 1, "name": "Bad",
+        "clips": [{"path": "../bad.mp4", "frames": 5}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(analyze, "build_tracker", lambda args, device: _StubTracker())
+    assert analyze.main(_args(folder, tmp_path / "out.json")) == 1
+    assert '"event": "error"' in capsys.readouterr().out

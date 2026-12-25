@@ -77,5 +77,41 @@ int main() {
   requireTest(bulk.undo() && !bulk.observations()[0].humanVerified &&
                   !bulk.observations()[1].humanVerified,
               "one undo takes back the whole batch");
+
+  // Undo and redo are exact, order included, whatever the mix of steps.
+  const auto same = [](const auto &left, const auto &right) {
+    if (left.size() != right.size())
+      return false;
+    for (std::size_t i = 0; i < left.size(); ++i)
+      if (left[i].id != right[i].id || left[i].localTrackId != right[i].localTrackId ||
+          left[i].className != right[i].className || left[i].box.x1 != right[i].box.x1 ||
+          left[i].humanVerified != right[i].humanVerified)
+        return false;
+    return true;
+  };
+  std::vector<aquatrack::domain::Observation> boxes;
+  for (int i = 0; i < 12; ++i)
+    boxes.push_back(observation("h" + std::to_string(i), i / 2, i % 4 + 1));
+  aquatrack::domain::AnnotationSession history(boxes);
+  std::vector<std::vector<aquatrack::domain::Observation>> states{history.observations()};
+  const auto step = [&](bool done) {
+    requireTest(done, "history step applies");
+    states.push_back(history.observations());
+  };
+  step(history.eraseTracks("video-1", {1, 3}));
+  step(history.relabel("h1", "Cod", 0.5F));
+  step(history.add(observation("drawn", 3, 9)));
+  step(history.updateBox("drawn", {5, 5, 9, 9}));
+  step(history.erase(history.observations()[0].id));
+  step(history.mergeTracks("video-1", 4, 2, 1));
+  step(history.verifyTracks("video-1", {2, 9}) || history.erase("drawn"));
+  for (int pass = 0; pass < 2; ++pass) {
+    for (std::size_t i = states.size() - 1; i-- > 0;)
+      requireTest(history.undo() && same(history.observations(), states[i]), "undo restores exactly");
+    requireTest(!history.canUndo(), "back at the start");
+    for (std::size_t i = 1; i < states.size(); ++i)
+      requireTest(history.redo() && same(history.observations(), states[i]), "redo repeats exactly");
+    requireTest(!history.canRedo(), "and at the end");
+  }
   return 0;
 }

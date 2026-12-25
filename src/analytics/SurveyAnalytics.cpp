@@ -219,9 +219,25 @@ std::vector<IdSwitchCandidate> idSwitchCandidates(std::span<const domain::Observ
         }
     }
 
+    // Tracks by start time: only those starting within the gap can follow on,
+    // and comparing every pair is slow with thousands of tracks.
+    std::vector<std::pair<domain::TimestampMs, std::size_t>> starts;
+    starts.reserve(spans.size());
+    for (std::size_t index = 0; index < spans.size(); ++index)
+        starts.emplace_back(spans[index].firstMs, index);
+    std::sort(starts.begin(), starts.end());
+
     std::vector<IdSwitchCandidate> candidates;
+    std::vector<std::size_t> following;
     for (const auto& ending : spans) {
-        for (const auto& starting : spans) {
+        following.clear();
+        for (auto it = std::lower_bound(starts.begin(), starts.end(),
+                                        std::make_pair(ending.lastMs, std::size_t(0)));
+             it != starts.end() && it->first - ending.lastMs <= maxGapMs; ++it)
+            following.push_back(it->second);
+        std::sort(following.begin(), following.end());
+        for (const std::size_t next : following) {
+            const auto& starting = spans[next];
             if (ending.videoId != starting.videoId || ending.trackId == starting.trackId)
                 continue;
             const auto gap = starting.firstMs - ending.lastMs;

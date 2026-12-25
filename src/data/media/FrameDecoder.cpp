@@ -166,10 +166,9 @@ private:
         if (local > 1) {
             // Input seeking decodes from the previous keyframe and drops
             // frames before the target time, so the first frame out is the
-            // one whose timestamp is at or after it. Aim a quarter frame
-            // early so rounding cannot skip the wanted frame.
-            const double seconds = (local - 1.25) / clip.frameRate;
-            arguments << QStringLiteral("-ss") << QString::number(std::max(0.0, seconds), 'f', 6);
+            // one whose timestamp is at or after it.
+            arguments << QStringLiteral("-ss")
+                      << QString::number(frameSeekSeconds(clip.path, clip.frameRate, local), 'f', 6);
         }
         arguments << QStringLiteral("-i") << clip.path << QStringLiteral("-map")
                   << QStringLiteral("0:v:0") << QStringLiteral("-an") << QStringLiteral("-sn")
@@ -179,6 +178,10 @@ private:
                       << QStringLiteral("scale=%1:%2:flags=bicubic")
                              .arg(m_outputSize.width())
                              .arg(m_outputSize.height());
+        // Every stored frame once. Without this FFmpeg repeats or drops frames
+        // to even out variable-rate video, and frame numbers stop matching the
+        // detector's.
+        arguments << QStringLiteral("-fps_mode") << QStringLiteral("passthrough");
         arguments << QStringLiteral("-f") << QStringLiteral("rawvideo") << QStringLiteral("-pix_fmt")
                   << QStringLiteral("bgra") << QStringLiteral("pipe:1");
 
@@ -346,7 +349,7 @@ QImage grabVideoFrame(const QString& path, double seconds, int width, QString* e
     QProcess process;
     process.start(ffmpeg,
                   {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-nostdin"),
-                   QStringLiteral("-ss"), QString::number(std::max(0.0, seconds), 'f', 3),
+                   QStringLiteral("-ss"), QString::number(std::max(0.0, seconds), 'f', 6),
                    QStringLiteral("-i"), path, QStringLiteral("-frames:v"), QStringLiteral("1"),
                    QStringLiteral("-vf"), QStringLiteral("scale=%1:-2").arg(std::max(16, width)),
                    QStringLiteral("-f"), QStringLiteral("image2pipe"), QStringLiteral("-vcodec"),
@@ -360,6 +363,12 @@ QImage grabVideoFrame(const QString& path, double seconds, int width, QString* e
     QImage image;
     image.loadFromData(process.readAllStandardOutput(), "BMP");
     return image;
+}
+
+QImage grabClipFrame(const Clip& clip, int localFrame, int width, QString* error)
+{
+    return grabVideoFrame(clip.path, frameSeekSeconds(clip.path, clip.frameRate, localFrame), width,
+                          error);
 }
 
 QImage mediaThumbnail(const QString& path, int width)

@@ -3,12 +3,17 @@
 #include "data/media/MediaTools.h"
 
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QProcess>
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace aquatrack::media {
 namespace {
@@ -64,6 +69,62 @@ bool runProbe(const QStringList& arguments, QJsonObject& result, QString* error)
     return true;
 }
 
+// Phones record sideways and store "turn by 90"; FFmpeg and OpenCV both apply
+// it, so the picture's width and height are swapped from the stored ones.
+bool isTurnedSideways(const QJsonObject& stream)
+{
+    for (const auto value : stream.value(QStringLiteral("side_data_list")).toArray()) {
+        const auto data = value.toObject();
+        if (data.contains(QStringLiteral("rotation")))
+            return std::abs(std::lround(data.value(QStringLiteral("rotation")).toDouble())) % 180 == 90;
+    }
+    return false;
+}
+
+struct FrameTiming {
+    double offset = 0.0;        // first frame, relative to where -ss counts from
+    std::vector<double> times;  // every frame, same origin; empty at a constant rate
+};
+
+FrameTiming readFrameTiming(const QString& path)
+{
+    FrameTiming timing;
+    QJsonObject result;
+    if (!runProbe({QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-select_streams"),
+                   QStringLiteral("v:0"), QStringLiteral("-show_entries"),
+                   QStringLiteral("stream=r_frame_rate,avg_frame_rate,start_time:format=start_time"),
+                   QStringLiteral("-of"), QStringLiteral("json"), path},
+                  result, nullptr))
+        return timing;
+    const auto stream = result.value(QStringLiteral("streams")).toArray().first().toObject();
+    const double origin = result.value(QStringLiteral("format")).toObject()
+                              .value(QStringLiteral("start_time")).toString().toDouble();
+    timing.offset = stream.value(QStringLiteral("start_time")).toString().toDouble() - origin;
+    const double nominal = rational(stream.value(QStringLiteral("r_frame_rate")).toString());
+    const double average = rational(stream.value(QStringLiteral("avg_frame_rate")).toString());
+    if (std::abs(nominal - average) <= 1e-9 * std::max(nominal, average))
+        return timing;
+
+    // The rates disagree: frames are not evenly spaced. List their times.
+    QJsonObject listed;
+    if (!runProbe({QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-select_streams"),
+                   QStringLiteral("v:0"), QStringLiteral("-show_entries"),
+                   QStringLiteral("packet=pts_time,flags"), QStringLiteral("-of"),
+                   QStringLiteral("json"), path},
+                  listed, nullptr))
+        return timing;
+    for (const auto value : listed.value(QStringLiteral("packets")).toArray()) {
+        const auto packet = value.toObject();
+        bool known = false;
+        const double time = packet.value(QStringLiteral("pts_time")).toString().toDouble(&known);
+        // "D": outside the edit list, decoded but never shown.
+        if (known && !packet.value(QStringLiteral("flags")).toString().contains(QLatin1Char('D')))
+            timing.times.push_back(time - origin);
+    }
+    std::sort(timing.times.begin(), timing.times.end());  // packets come in decoding order
+    return timing;
+}
+
 }  // namespace
 
 bool probeVideo(const QString& path, VideoInfo& info, QString* error)
@@ -78,7 +139,7 @@ bool probeVideo(const QString& path, VideoInfo& info, QString* error)
     if (!runProbe({QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-select_streams"),
                    QStringLiteral("v:0"), QStringLiteral("-show_entries"),
                    QStringLiteral("stream=codec_name,width,height,r_frame_rate,avg_frame_rate,"
-                                  "nb_frames,duration:format=duration"),
+                                  "nb_frames,duration:stream_side_data=rotation:format=duration"),
                    QStringLiteral("-of"), QStringLiteral("json"), file.absoluteFilePath()},
                   result, error))
         return false;
@@ -97,6 +158,8 @@ bool probeVideo(const QString& path, VideoInfo& info, QString* error)
     probed.codec = stream.value(QStringLiteral("codec_name")).toString();
     probed.width = stream.value(QStringLiteral("width")).toInt();
     probed.height = stream.value(QStringLiteral("height")).toInt();
+    if (isTurnedSideways(stream))
+        std::swap(probed.width, probed.height);
 
     // The average rate is the one frame timestamps follow; r_frame_rate is
     // the container's guess and can be a multiple of it.
@@ -146,6 +209,36 @@ bool probeVideo(const QString& path, VideoInfo& info, QString* error)
     }
     info = std::move(probed);
     return true;
+}
+
+double frameSeekSeconds(const QString& path, double frameRate, int localFrame)
+{
+    static QMutex mutex;
+    static QHash<QString, FrameTiming> known;
+    const QFileInfo file(path);
+    const QString key = QStringLiteral("%1|%2|%3").arg(file.absoluteFilePath()).arg(file.size())
+                            .arg(file.lastModified().toMSecsSinceEpoch());
+    FrameTiming timing;
+    bool found = false;
+    {
+        QMutexLocker lock(&mutex);
+        if (const auto entry = known.constFind(key); entry != known.cend()) {
+            timing = *entry;
+            found = true;
+        }
+    }
+    if (!found) {
+        timing = readFrameTiming(file.absoluteFilePath());
+        QMutexLocker lock(&mutex);
+        known.insert(key, timing);
+    }
+    // A quarter frame early, so rounding cannot skip the wanted frame.
+    const std::size_t index = std::size_t(std::max(0, localFrame - 1));
+    if (index == 0)
+        return 0.0;
+    if (index < timing.times.size())
+        return std::max(0.0, timing.times[index] - (timing.times[index] - timing.times[index - 1]) / 4.0);
+    return frameRate > 0.0 ? std::max(0.0, timing.offset + (double(index) - 0.25) / frameRate) : 0.0;
 }
 
 QString formatDuration(qint64 milliseconds)

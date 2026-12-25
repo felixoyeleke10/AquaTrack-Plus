@@ -2,6 +2,7 @@
 
 #include "application/AnnotationImporter.h"
 #include "application/DetectionMerge.h"
+#include "application/ProjectLayout.h"
 #include "application/TrackQuality.h"
 #include "application/TrainingExport.h"
 #include "application/controllers/AnnotationController.h"
@@ -39,6 +40,7 @@
 #include <exception>
 #include <map>
 #include <set>
+#include <tuple>
 #include <utility>
 
 namespace analytics = aquatrack::analytics;
@@ -228,12 +230,10 @@ ReviewPage::ReviewPage(QWidget* parent)
             annotationsEdited();
     });
     connect(m_insightPanel, &InsightPanel::undoRequested, this, [this] {
-        if (m_annotationController && m_annotationController->undo())
-            annotationsEdited();
+        stepHistory(true);
     });
     connect(m_insightPanel, &InsightPanel::redoRequested, this, [this] {
-        if (m_annotationController && m_annotationController->redo())
-            annotationsEdited();
+        stepHistory(false);
     });
     // Save now (Ctrl+S); otherwise edits save themselves after a pause.
     connect(m_insightPanel, &InsightPanel::saveRequested, this, [this] {
@@ -453,8 +453,14 @@ bool ReviewPage::migrateAnnotations(const QString& fromId, const QString& toId, 
         return true;
     const std::string from = fromId.toStdString();
     const std::string to = toId.toStdString();
-    if (!m_repository->containsVideo(from) || m_repository->containsVideo(to))
+    const auto complete = m_repository->completeFrames(from);
+    if (!m_repository->containsVideo(from) && complete.empty())
         return true;
+    if (m_repository->containsVideo(to)) {
+        if (error)
+            *error = QStringLiteral("%1 already has annotations of its own").arg(toId);
+        return false;
+    }
     auto moved = m_repository->observationsForVideo(from);
     for (auto& observation : moved) {
         observation.videoId = to;
@@ -462,9 +468,7 @@ bool ReviewPage::migrateAnnotations(const QString& fromId, const QString& toId, 
             observation.id = to + observation.id.substr(from.size());
     }
     std::string message;
-    carryDetector(from, to);
-    if (!m_repository->replaceObservationsForVideo(to, moved, message) ||
-        !m_repository->removeVideo(from, message)) {
+    if (!m_repository->moveVideo(from, to, moved, m_repository->completeFrames(from), message)) {
         if (error)
             *error = QString::fromStdString(message);
         return false;
@@ -480,15 +484,22 @@ std::vector<domain::Observation> ReviewPage::storedObservations(const QString& v
     return m_repository->observationsForVideo(id);
 }
 
+std::set<std::int64_t> ReviewPage::storedCompleteFrames(const QString& videoId) const
+{
+    return m_repository ? m_repository->completeFrames(videoId.toStdString()) : std::set<std::int64_t>{};
+}
+
 bool ReviewPage::replaceStoredObservations(const QString& fromId, const QString& toId,
                                            std::vector<domain::Observation> observations,
+                                           const std::set<std::int64_t>& completeFrames,
                                            QString* error)
 {
     if (!m_repository)
         return true;
     const std::string from = fromId.toStdString();
     const std::string to = toId.toStdString();
-    if (!m_repository->containsVideo(from) && observations.empty())
+    if (!m_repository->containsVideo(from) && observations.empty() &&
+        m_repository->completeFrames(from).empty())
         return true;
     // Ids begin with the media's name; keep that true after a rename.
     for (auto& observation : observations) {
@@ -497,11 +508,7 @@ bool ReviewPage::replaceStoredObservations(const QString& fromId, const QString&
             observation.id = to + observation.id.substr(from.size());
     }
     std::string message;
-    if (from != to)
-        carryDetector(from, to);
-    bool ok = m_repository->replaceObservationsForVideo(to, observations, message);
-    if (ok && from != to)
-        ok = m_repository->removeVideo(from, message);
+    const bool ok = m_repository->moveVideo(from, to, observations, completeFrames, message);
     if (!ok && error)
         *error = QString::fromStdString(message);
     return ok;
@@ -836,7 +843,8 @@ void ReviewPage::saveSnapshot()
     if (m_currentImage.isNull())
         return;
     const QString suggested = QStringLiteral("%1_frame%2.png")
-                                  .arg(QString::fromStdString(m_videoId))
+                                  .arg(aquatrack::application::ProjectLayout::folderNameFor(
+                                      QString::fromStdString(m_videoId)))
                                   .arg(m_currentFrame, 6, 10, QLatin1Char('0'));
     const QString path = QFileDialog::getSaveFileName(
         this, QStringLiteral("Save frame snapshot"), suggestedPath(m_snapshotsFolder, suggested),
@@ -1137,6 +1145,44 @@ ReviewPage::CommandState ReviewPage::commandState() const
     return state;
 }
 
+void ReviewPage::stepHistory(bool undo)
+{
+    if (!m_annotationController)
+        return;
+    const auto complete = m_repository && !m_videoId.empty() ? m_repository->completeFrames(m_videoId)
+                                                             : std::set<std::int64_t>{};
+    // The boxes on complete frames, as the reviewer vouched for them.
+    const auto boxesOnComplete = [&] {
+        using Box = std::tuple<float, float, float, float, bool>;
+        std::map<std::int64_t, std::multiset<Box>> boxes;
+        if (!complete.empty())
+            for (const auto& item : allObservations())
+                if (complete.contains(item.frameIndex))
+                    boxes[item.frameIndex].insert(
+                        {item.box.x1, item.box.y1, item.box.x2, item.box.y2, item.humanVerified});
+        return boxes;
+    };
+    auto before = boxesOnComplete();
+    if (!(undo ? m_annotationController->undo() : m_annotationController->redo()))
+        return;
+    auto after = boxesOnComplete();
+    std::set<std::int64_t> still;
+    for (const std::int64_t frame : complete)
+        if (before[frame] == after[frame])
+            still.insert(frame);
+    if (still != complete) {
+        std::string error;
+        if (!m_repository->setCompleteFrames(m_videoId, still, error))
+            QMessageBox::warning(this, QStringLiteral("Frame complete"), QString::fromStdString(error));
+        else
+            m_reviewPanel->activityLog()->append(
+                QStringLiteral("%1 frame(s) no longer marked complete: their boxes changed")
+                    .arg(complete.size() - still.size()),
+                LogView::Kind::Info);
+    }
+    annotationsEdited();
+}
+
 void ReviewPage::toggleFrameComplete()
 {
     if (!m_repository || !m_annotationController || !m_annotationController->hasSession() ||
@@ -1195,7 +1241,8 @@ void ReviewPage::exportForRetraining()
     if (QMessageBox::question(
             this, QStringLiteral("Export for retraining"),
             QStringLiteral("Export %1 complete frames (%2 boxes) from %3 media items to\n%4?\n\nWhole "
-                           "media items go to training or to validation, never both.")
+                           "media items go to training or to validation, never both; items that "
+                           "share footage stay together.")
                 .arg(locale.toString(plan.frames), locale.toString(plan.boxes),
                      locale.toString(plan.mediaItems), QDir::toNativeSeparators(folder))) !=
         QMessageBox::Yes)
@@ -1258,6 +1305,9 @@ void ReviewPage::exportForRetraining()
                 if (!result.skipped.isEmpty())
                     text += QStringLiteral("\n\n%1 frames could not be read and were skipped.")
                                 .arg(result.skipped.size());
+                if (result.valFrames == 0)
+                    text += QStringLiteral("\n\nNothing is held out for validation: that needs complete "
+                                           "frames from at least two separate pieces of footage.");
                 text += QStringLiteral("\n\nTo train on it with the other datasets, add it as a source "
                                        "in tools/build_mixed_dataset.py (weighted up: it is your footage).");
                 guard->m_reviewPanel->activityLog()->append(
@@ -1517,8 +1567,7 @@ void ReviewPage::buildFilmstrip()
             QImage image;
             if (source.isVideo()) {
                 const auto& clip = source.clips().at(source.clipIndexForFrame(frame));
-                image = media::grabVideoFrame(clip.path, (frame - clip.firstFrame) / clip.frameRate,
-                                              kThumbnailWidth);
+                image = media::grabClipFrame(clip, frame - clip.firstFrame + 1, kThumbnailWidth);
             } else {
                 QImageReader reader(source.imagePath(frame));
                 const QSize full = reader.size();
@@ -1852,7 +1901,8 @@ void ReviewPage::startAnalysis(aquatrack::application::AnalysisRequest request)
         const QString folder = m_annotationsFolder.isEmpty() ? QDir::tempPath() : m_annotationsFolder;
         QDir().mkpath(folder);
         request.output = QDir(folder).filePath(
-            QStringLiteral("%1.detections.json").arg(m_analysisMedia.name()));
+            QStringLiteral("%1.detections.json")
+                .arg(aquatrack::application::ProjectLayout::folderNameFor(m_analysisMedia.name())));
     }
     m_reviewPanel->setAnalysisRunning(true);
     m_analysis->start(request);
@@ -1879,6 +1929,9 @@ void ReviewPage::analysisFinished(const QString& resultsPath)
         QMessageBox::warning(this, QStringLiteral("Could not load detections"), error);
         return;
     }
+    if (!result.warnings.isEmpty())
+        QMessageBox::warning(this, QStringLiteral("Not all of the video was analysed"),
+                             result.warnings.join(QStringLiteral("\n\n")));
     const QLocale locale = QLocale::system();
     const QString what = QStringLiteral("%1 detections in %2 tracks from %3")
                              .arg(locale.toString(qlonglong(result.observations.size())),
@@ -2003,15 +2056,6 @@ void ReviewPage::logStatus(const QString& message)
     m_reviewPanel->activityLog()->append(message, problem   ? LogView::Kind::Error
                                                   : caution ? LogView::Kind::Warning
                                                             : LogView::Kind::Info);
-}
-
-void ReviewPage::carryDetector(const std::string& from, const std::string& to)
-{
-    if (!m_repository || from == to)
-        return;
-    std::string message;
-    if (const auto run = m_repository->detectorFor(from))
-        (void)m_repository->setDetector(to, run, message);
 }
 
 void ReviewPage::setDetectorChoices(const QVector<ReviewPanel::DetectorOption>& options,

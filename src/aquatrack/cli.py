@@ -29,7 +29,10 @@ def main() -> None:
         config.model.weights = args.weights
     if args.confidence is not None:
         config.model.confidence = args.confidence
-    detector = YoloDetector(config.model)
+    try:
+        detector = YoloDetector(config.model)
+    except ValueError as error:
+        raise SystemExit(f"error: {error}") from None
     result = process_video(args.video, args.output, detector, config)
     payload = asdict(result)
     payload = {key: str(value) if isinstance(value, Path) else value for key, value in payload.items()}

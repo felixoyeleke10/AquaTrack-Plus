@@ -70,6 +70,10 @@ private:
 [[nodiscard]] QImage grabVideoFrame(const QString& path, double seconds, int width,
                                     QString* error = nullptr);
 // A thumbnail for any reviewable media path (first meaningful frame).
+// Exactly one stored frame of a clip (1-based within it), `width` pixels wide:
+// the frame Review shows and the detector sees under that number.
+[[nodiscard]] QImage grabClipFrame(const Clip& clip, int localFrame, int width,
+                                   QString* error = nullptr);
 [[nodiscard]] QImage mediaThumbnail(const QString& path, int width);
 
 }  // namespace aquatrack::media

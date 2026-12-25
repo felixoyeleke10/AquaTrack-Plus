@@ -2,15 +2,20 @@
 
 #include "application/TrainingExport.h"
 #include "data/media/MediaTools.h"
+#include "data/media/VideoSequenceManifest.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QProcess>
+#include <QSet>
 #include <QTemporaryDir>
 
+#include <cmath>
 #include <iostream>
+#include <set>
+#include <vector>
 
 namespace media = aquatrack::media;
 
@@ -42,6 +47,38 @@ aquatrack::domain::Observation box(const std::string& video, qint64 frame, qint6
     return item;
 }
 
+// 100 frames whose brightness is their number: frame n (1-based) has luma
+// 16 + 2(n - 1), so a picture says which frame it is.
+bool makeNumbered(const QString& path)
+{
+    QProcess ffmpeg;
+    ffmpeg.start(media::ffmpegTool(QStringLiteral("ffmpeg")),
+                 {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y"), QStringLiteral("-f"),
+                  QStringLiteral("lavfi"), QStringLiteral("-i"),
+                  QStringLiteral("color=black:s=160x120:r=30:d=4,format=yuv420p,geq=lum='16+2*N':cb=128:cr=128"),
+                  QStringLiteral("-frames:v"), QStringLiteral("100"), QStringLiteral("-c:v"),
+                  QStringLiteral("libx264"), QStringLiteral("-crf"), QStringLiteral("5"), path});
+    return ffmpeg.waitForFinished(60000) && ffmpeg.exitCode() == 0;
+}
+
+int numberIn(const QImage& image)
+{
+    return image.isNull() ? 0 : int(std::lround(qGray(image.pixel(80, 60)) * 219.0 / 255.0 / 2.0)) + 1;
+}
+
+void markComplete(aquatrack::data::JsonObservationRepository& store, const std::string& id,
+                  const std::vector<int>& frames)
+{
+    std::string error;
+    std::vector<aquatrack::domain::Observation> boxes;
+    std::set<std::int64_t> complete;
+    for (const int frame : frames) {
+        boxes.push_back(box(id, frame, 1));
+        complete.insert(frame);
+    }
+    requireTest(store.moveVideo(id, id, boxes, complete, error), "store complete frames");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[])
@@ -56,7 +93,7 @@ int main(int argc, char* argv[])
     const QDir root(temporary.path());
     const QString a = root.filePath(QStringLiteral("a.mp4"));
     const QString b = root.filePath(QStringLiteral("b.mp4"));
-    requireTest(makeVideo(a, 10) && makeVideo(b, 10), "two 1 s videos");
+    requireTest(makeVideo(a, 10) && makeVideo(b, 12), "two different videos");
 
     aquatrack::data::JsonObservationRepository store(root.filePath(QStringLiteral("observations.json")));
     std::string error;
@@ -101,6 +138,75 @@ int main(int argc, char* argv[])
     requireTest(QFile::exists(out + QStringLiteral("/dataset.yaml")) &&
                     QFile::exists(out + QStringLiteral("/manifest.json")),
                 "dataset.yaml and manifest written");
+
+    // ---- Each picture is the frame its labels were drawn on ----------------
+    const QString numbered = root.filePath(QStringLiteral("numbered.mp4"));
+    requireTest(makeNumbered(numbered), "numbered video");
+    {
+        aquatrack::data::JsonObservationRepository frames(root.filePath(QStringLiteral("frames.json")));
+        requireTest(frames.open(error), "store");
+        const std::vector<int> wanted{1, 2, 10, 41, 99, 100};
+        markComplete(frames, "numbered", wanted);
+        const QString folder = root.filePath(QStringLiteral("exact"));
+        requireTest(aquatrack::application::exportTrainingSet({numbered}, frames, folder, 0.2, {}, result, &message) &&
+                        result.frames == int(wanted.size()) && result.skipped.isEmpty(),
+                    "every frame is exported, the last one too");
+        for (const int frame : wanted)
+            requireTest(numberIn(QImage(folder + QStringLiteral("/images/train/numbered_%1.jpg")
+                                                     .arg(frame, 6, 10, QLatin1Char('0')))) == frame,
+                        "the image is the frame it is named after");
+    }
+
+    // ---- Footage shared by two items stays on one side of the split --------
+    {
+        media::VideoSequenceManifest manifest;
+        manifest.name = QStringLiteral("Transect");
+        media::VideoInfo info;
+        requireTest(media::probeVideo(a, info), "probe");
+        manifest.clips = {info};
+        const QString sequence = root.filePath(QStringLiteral("Transect"));
+        requireTest(manifest.save(sequence), "sequence of a.mp4");
+        aquatrack::data::JsonObservationRepository shared(root.filePath(QStringLiteral("shared.json")));
+        requireTest(shared.open(error), "store");
+        markComplete(shared, "a", {2});
+        markComplete(shared, "Transect", {2});
+        requireTest(aquatrack::application::exportTrainingSet({a, sequence}, shared,
+                                                               root.filePath(QStringLiteral("alone")), 0.2, {},
+                                                               result, &message) &&
+                        result.trainFrames == 2 && result.valFrames == 0,
+                    "one piece of footage is never split");
+        markComplete(shared, "numbered", {2});
+        requireTest(aquatrack::application::exportTrainingSet({a, sequence, numbered}, shared,
+                                                               root.filePath(QStringLiteral("grouped")), 0.2, {},
+                                                               result, &message),
+                    "export");
+        const bool aHeld = result.validationItems.contains(QStringLiteral("a"));
+        requireTest(aHeld == result.validationItems.contains(QStringLiteral("Transect")) &&
+                        aHeld != result.validationItems.contains(QStringLiteral("numbered")),
+                    "the clip and its sequence go to the same side");
+    }
+
+    // ---- Names that differ only in punctuation do not overwrite each other --
+    {
+        const QString spaced = root.filePath(QStringLiteral("dive 1.mp4"));
+        const QString underscored = root.filePath(QStringLiteral("dive_1.mp4"));
+        requireTest(makeVideo(spaced, 6) && makeVideo(underscored, 7), "two videos");
+        aquatrack::data::JsonObservationRepository alike(root.filePath(QStringLiteral("alike.json")));
+        requireTest(alike.open(error), "store");
+        markComplete(alike, "dive 1", {1, 2});
+        markComplete(alike, "dive_1", {1, 2});
+        const QString folder = root.filePath(QStringLiteral("alike"));
+        requireTest(aquatrack::application::exportTrainingSet({spaced, underscored}, alike, folder, 0.2, {},
+                                                               result, &message),
+                    "export");
+        const auto files = [&folder](const char* split) {
+            return int(QDir(folder + QStringLiteral("/images/") + QLatin1String(split)).entryList(QDir::Files).size());
+        };
+        requireTest(result.frames == 4 && files("train") + files("val") == 4, "one file per exported frame");
+        const auto names = QDir(folder + QStringLiteral("/images/train")).entryList(QDir::Files) +
+                           QDir(folder + QStringLiteral("/images/val")).entryList(QDir::Files);
+        requireTest(QSet<QString>(names.begin(), names.end()).size() == 4, "and no name is used twice");
+    }
 
     // Nothing marked: a clear message, nothing written.
     aquatrack::data::JsonObservationRepository empty(root.filePath(QStringLiteral("empty.json")));

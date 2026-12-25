@@ -6,6 +6,9 @@
 #include <QJsonObject>
 #include <QSaveFile>
 
+#include <charconv>
+#include <cmath>
+
 namespace aquatrack::data {
 namespace {
 QJsonObject surveyJson(const domain::Survey &value) {
@@ -20,22 +23,70 @@ QJsonObject surveyJson(const domain::Survey &value) {
     object.insert("location", QString::fromStdString(*value.location));
   return object;
 }
-QJsonObject observationJson(const domain::Observation &value) {
-  QJsonObject object{{"id", QString::fromStdString(value.id)},
-                     {"videoId", QString::fromStdString(value.videoId)},
-                     {"timestampMs", value.timestampMs},
-                     {"frameIndex", value.frameIndex},
-                     {"localTrackId", value.localTrackId},
-                     {"x1", value.box.x1},
-                     {"y1", value.box.y1},
-                     {"x2", value.box.x2},
-                     {"y2", value.box.y2},
-                     {"className", QString::fromStdString(value.className)},
-                     {"confidence", value.confidence},
-                     {"humanVerified", value.humanVerified}};
-  if (value.globalTrackId)
-    object.insert("globalTrackId", *value.globalTrackId);
-  return object;
+// Observations are written directly: a project holds hundreds of thousands,
+// and building a QJsonObject for each made every save take seconds. Keys are
+// in the alphabetical order QJsonDocument uses, so files stay comparable.
+void appendString(QByteArray &out, const std::string &value) {
+  static constexpr char Hex[] = "0123456789abcdef";
+  out += '"';
+  for (const char character : value) {
+    const auto code = static_cast<unsigned char>(character);
+    if (character == '"' || character == '\\') {
+      out += '\\';
+      out += character;
+    } else if (code < 0x20) {
+      out += "\\u00";
+      out += Hex[code >> 4];
+      out += Hex[code & 15];
+    } else {
+      out += character;
+    }
+  }
+  out += '"';
+}
+void appendNumber(QByteArray &out, std::int64_t value) {
+  char buffer[24];
+  const auto end = std::to_chars(buffer, buffer + sizeof buffer, value).ptr;
+  out.append(buffer, end - buffer);
+}
+void appendNumber(QByteArray &out, float value) {
+  char buffer[512];
+  if (!std::isfinite(value)) {
+    out += "null";
+    return;
+  }
+  const auto end = std::to_chars(buffer, buffer + sizeof buffer, double(value),
+                                 std::chars_format::fixed).ptr;
+  out.append(buffer, end - buffer);
+}
+void appendObservation(QByteArray &out, const domain::Observation &value) {
+  out += "{\"className\":";
+  appendString(out, value.className);
+  out += ",\"confidence\":";
+  appendNumber(out, value.confidence);
+  out += ",\"frameIndex\":";
+  appendNumber(out, value.frameIndex);
+  if (value.globalTrackId) {
+    out += ",\"globalTrackId\":";
+    appendNumber(out, std::int64_t(*value.globalTrackId));
+  }
+  out += value.humanVerified ? ",\"humanVerified\":true,\"id\":" : ",\"humanVerified\":false,\"id\":";
+  appendString(out, value.id);
+  out += ",\"localTrackId\":";
+  appendNumber(out, std::int64_t(value.localTrackId));
+  out += ",\"timestampMs\":";
+  appendNumber(out, std::int64_t(value.timestampMs));
+  out += ",\"videoId\":";
+  appendString(out, value.videoId);
+  out += ",\"x1\":";
+  appendNumber(out, value.box.x1);
+  out += ",\"x2\":";
+  appendNumber(out, value.box.x2);
+  out += ",\"y1\":";
+  appendNumber(out, value.box.y1);
+  out += ",\"y2\":";
+  appendNumber(out, value.box.y2);
+  out += '}';
 }
 } // namespace
 
@@ -46,6 +97,7 @@ bool JsonObservationRepository::open(std::string &error) {
   m_observations.clear();
   m_videos.clear();
   m_detectors.clear();
+  m_completeFrames.clear();
   QFile file(m_path);
   if (!file.exists())
     return true;
@@ -185,7 +237,7 @@ bool JsonObservationRepository::replaceObservationsForVideo(
 }
 bool JsonObservationRepository::removeVideo(const domain::VideoId &id,
                                             std::string &error) {
-  if (!m_videos.contains(id))
+  if (!m_videos.contains(id) && !m_completeFrames.contains(id))
     return true;
   const auto previous = m_observations;
   const auto previousVideos = m_videos;
@@ -260,6 +312,69 @@ JsonObservationRepository::completeFrames(const domain::VideoId &id) const {
   return found == m_completeFrames.end() ? std::set<std::int64_t>{} : found->second;
 }
 
+bool JsonObservationRepository::setCompleteFrames(
+    const domain::VideoId &id, const std::set<std::int64_t> &frames,
+    std::string &error) {
+  if (id.empty() || (!frames.empty() && *frames.begin() < 1)) {
+    error = "a video id and frame numbers from 1 are required";
+    return false;
+  }
+  if (completeFrames(id) == frames)
+    return true;
+  const auto previous = m_completeFrames;
+  m_completeFrames[id] = frames;
+  if (!persist(error)) {
+    m_completeFrames = previous;
+    return false;
+  }
+  return true;
+}
+
+bool JsonObservationRepository::moveVideo(
+    const domain::VideoId &from, const domain::VideoId &to,
+    std::span<const domain::Observation> observations,
+    const std::set<std::int64_t> &completeFrames, std::string &error) {
+  if (from.empty() || to.empty()) {
+    error = "video id is required";
+    return false;
+  }
+  for (const auto &value : observations)
+    if (value.videoId != to || !domain::isValid(value)) {
+      error = "replacement contains an invalid or mismatched observation";
+      return false;
+    }
+  const auto previous = m_observations;
+  const auto previousVideos = m_videos;
+  const auto previousDetectors = m_detectors;
+  const auto previousComplete = m_completeFrames;
+  const bool recorded = m_videos.contains(from) || !observations.empty();
+  std::erase_if(m_observations, [&](const auto &item) {
+    return item.second.videoId == from || item.second.videoId == to;
+  });
+  for (const auto &value : observations)
+    m_observations[value.id] = value;
+  if (from != to) {
+    m_videos.erase(from);
+    m_completeFrames.erase(from);
+    if (auto run = m_detectors.extract(from)) {
+      m_detectors.erase(to);
+      run.key() = to;
+      m_detectors.insert(std::move(run));
+    }
+  }
+  if (recorded)
+    m_videos.insert(to);
+  m_completeFrames[to] = completeFrames;
+  if (!persist(error)) {
+    m_observations = previous;
+    m_videos = previousVideos;
+    m_detectors = previousDetectors;
+    m_completeFrames = previousComplete;
+    return false;
+  }
+  return true;
+}
+
 bool JsonObservationRepository::clearCompleteFrames(const domain::VideoId &id,
                                                     std::string &error) {
   const auto found = m_completeFrames.find(id);
@@ -295,9 +410,6 @@ bool JsonObservationRepository::persist(std::string &error) const {
   QJsonArray surveys;
   for (const auto &[id, value] : m_surveys)
     surveys.append(surveyJson(value));
-  QJsonArray observations;
-  for (const auto &[id, value] : m_observations)
-    observations.append(observationJson(value));
   QJsonArray videos;
   for (const auto &id : m_videos)
     videos.append(QString::fromStdString(id));
@@ -314,12 +426,11 @@ bool JsonObservationRepository::persist(std::string &error) const {
       entry.insert("source", QString::fromStdString(run.source));
     detectors.insert(QString::fromStdString(id), entry);
   }
-  QJsonObject root{{"version", 1},
-                   {"surveys", surveys},
-                   {"videos", videos},
-                   {"observations", observations}};
+  // The document is head + observations + tail, in key order.
+  QJsonObject head;
   if (!detectors.isEmpty())
-    root.insert("detectors", detectors);
+    head.insert("detectors", detectors);
+  const QJsonObject tail{{"surveys", surveys}, {"version", 1}, {"videos", videos}};
   QJsonObject complete;
   for (const auto &[id, frames] : m_completeFrames) {
     QJsonArray list;
@@ -329,14 +440,28 @@ bool JsonObservationRepository::persist(std::string &error) const {
       complete.insert(QString::fromStdString(id), list);
   }
   if (!complete.isEmpty())
-    root.insert("completeFrames", complete);
+    head.insert("completeFrames", complete);
+  QByteArray bytes = QJsonDocument(head).toJson(QJsonDocument::Compact);
+  bytes.chop(1);  // its closing brace
+  bytes.reserve(bytes.size() + qsizetype(m_observations.size()) * 300 + 4096);
+  if (!head.isEmpty())
+    bytes += ',';
+  bytes += "\"observations\":[";
+  bool first = true;
+  for (const auto &[id, value] : m_observations) {
+    if (!first)
+      bytes += ',';
+    first = false;
+    appendObservation(bytes, value);
+  }
+  bytes += "],";
+  bytes += QJsonDocument(tail).toJson(QJsonDocument::Compact).mid(1);
   QSaveFile file(m_path);
   if (!file.open(QIODevice::WriteOnly)) {
     error = file.errorString().toStdString();
     return false;
   }
-  if (file.write(QJsonDocument(root).toJson(QJsonDocument::Compact)) < 0 ||
-      !file.commit()) {
+  if (file.write(bytes) != bytes.size() || !file.commit()) {
     error = file.errorString().toStdString();
     return false;
   }
