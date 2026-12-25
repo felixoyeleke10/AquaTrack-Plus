@@ -164,6 +164,7 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
     filters->addWidget(m_search);
 
     m_typeFilter = new QComboBox(this);
+    m_typeFilter->setAccessibleName(QStringLiteral("Model type"));
     m_typeFilter->addItem(QStringLiteral("All types"), -1);
     for (const auto type : {models::ModelType::Detector, models::ModelType::Tracker,
                             models::ModelType::ReIdentification, models::ModelType::Species,
@@ -188,6 +189,7 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
     listColumn->setSpacing(8);
 
     m_table = new QTableWidget(0, 6, this);
+    m_table->setAccessibleName(QStringLiteral("Models"));
     m_table->setHorizontalHeaderLabels({QStringLiteral("Model"), QStringLiteral("Type"),
                                         QStringLiteral("Backend"), QStringLiteral("Input"),
                                         QStringLiteral("Accuracy"),
@@ -224,6 +226,7 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
     warningHead->addStretch();
     warningBody->addLayout(warningHead);
     m_warningList = new QListWidget(m_warningCard);
+    m_warningList->setAccessibleName(QStringLiteral("Warnings"));
     m_warningList->setMaximumHeight(96);
     m_warningList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_warningList->setWordWrap(true);

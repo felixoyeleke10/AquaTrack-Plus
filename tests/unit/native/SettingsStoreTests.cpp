@@ -58,11 +58,13 @@ int main(int argc, char *argv[]) {
   // Folded sections round-trip in order.
   layout.layout.foldedSections = {"summary", "log"};
   layout.layout.sectionOrder = {"display", "summary"};
+  layout.video.playbackResolution = "half";
   requireTest(store.save(path, layout, &error), "save folded sections");
   {
     aquatrack::system::settings::AquaTrackSettings back;
     requireTest(store.load(path, back, &error) && back.layout.foldedSections == layout.layout.foldedSections &&
-                    back.layout.sectionOrder == layout.layout.sectionOrder,
+                    back.layout.sectionOrder == layout.layout.sectionOrder &&
+                    back.video.playbackResolution == "half",
                 "folded sections round-trip");
   }
   // A hand-edited, out-of-range height is brought into range; it does not

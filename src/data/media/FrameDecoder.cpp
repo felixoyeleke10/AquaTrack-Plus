@@ -20,15 +20,17 @@ namespace {
 
 constexpr int kReadTimeoutMs = 20000;
 
-QSize outputSizeFor(QSize source, int maximumWidth)
-{
-    if (source.width() <= maximumWidth || maximumWidth <= 0)
-        return source;
-    const int height = int(std::lround(double(source.height()) * maximumWidth / source.width() / 2.0)) * 2;
-    return {maximumWidth, std::max(2, height)};
-}
-
 }  // namespace
+
+QSize decodedSize(QSize source, int maximumWidth, double scale)
+{
+    const int limit = maximumWidth > 0 ? std::min(source.width(), maximumWidth) : source.width();
+    if (limit == source.width() && scale >= 1.0)
+        return source;
+    const int width = std::max(2, int(std::lround(limit * scale / 2.0)) * 2);
+    const int height = int(std::lround(double(source.height()) * width / source.width() / 2.0)) * 2;
+    return {width, std::max(2, height)};
+}
 
 // Runs on the decoder thread. Everything here except the shared fields of
 // FrameDecoder (guarded by its mutex) is touched by this thread only.
@@ -58,6 +60,7 @@ public:
                 }
                 m_cache.setMaxCost(std::max(1, m_owner->m_cacheSize));
                 m_maximumWidth = m_owner->m_maximumWidth;
+                m_scale = m_owner->m_scale;
             }
 
             QString error;
@@ -97,6 +100,8 @@ private:
         const QString path = m_source.imagePath(frame);
         QImageReader reader(path);
         reader.setAutoTransform(true);
+        if (m_scale < 1.0 && reader.size().isValid())
+            reader.setScaledSize(decodedSize(reader.size(), 0, m_scale));
         QImage image = reader.read();
         if (image.isNull())
             *error = QStringLiteral("Could not read frame %1 (%2): %3")
@@ -160,7 +165,7 @@ private:
             return false;
         }
         const Clip& clip = m_source.clips().at(index);
-        m_outputSize = outputSizeFor(clip.size, m_maximumWidth);
+        m_outputSize = decodedSize(clip.size, m_maximumWidth, m_scale);
 
         QStringList arguments{QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-nostdin")};
         if (local > 1) {
@@ -175,9 +180,11 @@ private:
                   << QStringLiteral("-dn");
         if (m_outputSize != clip.size)
             arguments << QStringLiteral("-vf")
-                      << QStringLiteral("scale=%1:%2:flags=bicubic")
+                      << QStringLiteral("scale=%1:%2:flags=%3")
                              .arg(m_outputSize.width())
-                             .arg(m_outputSize.height());
+                             .arg(m_outputSize.height())
+                             // Chosen for speed: the cheapest filter there is.
+                             .arg(m_scale < 1.0 ? QStringLiteral("fast_bilinear") : QStringLiteral("bicubic"));
         // Every stored frame once. Without this FFmpeg repeats or drops frames
         // to even out variable-rate video, and frame numbers stop matching the
         // detector's.
@@ -260,6 +267,7 @@ private:
     quint64 m_generation = 0;
     QCache<int, QImage> m_cache{16};
     int m_maximumWidth = 1920;
+    double m_scale = 1.0;
 
     std::unique_ptr<QProcess> m_pipe;
     int m_pipeClip = -1;
@@ -320,6 +328,14 @@ void FrameDecoder::setMaximumWidth(int pixels)
 {
     QMutexLocker lock(&m_mutex);
     m_maximumWidth = std::max(0, pixels);
+}
+
+void FrameDecoder::setScale(double scale)
+{
+    QMutexLocker lock(&m_mutex);
+    m_scale = std::clamp(scale, 0.1, 1.0);
+    ++m_generation;  // frames of the old size are not wanted any more
+    m_pending = -1;
 }
 
 void FrameDecoder::request(int frame)

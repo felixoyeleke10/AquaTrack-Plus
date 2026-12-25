@@ -1,12 +1,19 @@
+#include "system/CrashReport.h"
 #include "ui/MainWindow.h"
 #include "ui/AppStyle.h"
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
+#include "ui/common/Notices.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
 #include <QIcon>
+#include <QStandardPaths>
 #include <QStyleFactory>
+#include <QUrl>
 
 int main(int argc, char* argv[])
 {
@@ -19,7 +26,7 @@ int main(int argc, char* argv[])
     application.setWindowIcon(QIcon(aquatrack::ui::glyphPixmap(
         aquatrack::ui::Glyph::Drop, 64, aquatrack::ui::palette::Accent,
         aquatrack::ui::GlyphStyle::Duotone)));
-    application.setApplicationVersion(QStringLiteral("0.1.0"));
+    application.setApplicationVersion(QStringLiteral(AQUATRACK_VERSION));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(
@@ -48,8 +55,18 @@ int main(int argc, char* argv[])
     parser.addOption(projectOption);
     parser.process(application);
 
+    const QString crashes =
+        QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath(QStringLiteral("crashes"));
+    aquatrack::system::installCrashReports(crashes);
+
     MainWindow window;
     window.show();
+    if (const QString report = aquatrack::system::takeNewCrashReport(crashes); !report.isEmpty())
+        aquatrack::ui::notify::offer(
+            &window, aquatrack::ui::NoticeKind::Warning, QStringLiteral("AquaTrack closed unexpectedly last time"),
+            QStringLiteral("Your work is saved a moment after each edit. A crash report was kept on this computer."),
+            QStringLiteral("Show report"),
+            [report] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(report).absolutePath())); });
     if (parser.isSet(projectOption))
         window.openProject(parser.value(projectOption));
     if (parser.isSet(sequenceOption))

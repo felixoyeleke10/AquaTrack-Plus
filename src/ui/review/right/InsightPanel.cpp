@@ -516,6 +516,7 @@ QWidget* InsightPanel::buildFramePage()
     m_frameHead = listHead(m_frameSummary, body);
     layout->addWidget(m_frameHead);
     m_observations = rowList(QStringLiteral("frameObservations"), body);
+    m_observations->setAccessibleName(QStringLiteral("Fish in this frame"));
     followScrollBar(m_frameHead, m_observations);
     m_observations->setItemDelegate(new ObservationDelegate(m_observations));
     // Shift / Ctrl pick several fish; right-click acts on them.
@@ -623,6 +624,7 @@ QWidget* InsightPanel::buildSwitchPage()
     auto* listBody = new QVBoxLayout(listCard);
     listBody->setContentsMargins(0, 0, 0, 0);
     m_switchList = rowList(QStringLiteral("switchCandidates"), listCard);
+    m_switchList->setAccessibleName(QStringLiteral("Possible ID switches"));
     m_switchList->setItemDelegate(new SwitchDelegate(m_switchList));
     m_switchList->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     m_switchList->setToolTip(QStringLiteral("Click to inspect; double-click to go there"));
@@ -731,6 +733,7 @@ QWidget* InsightPanel::buildDuplicatePage()
     column->addWidget(m_pairContent);
 
     m_pairList = rowList(QStringLiteral("duplicatePairs"), page);
+    m_pairList->setAccessibleName(QStringLiteral("Possible duplicates"));
     m_pairList->setItemDelegate(new SwitchDelegate(m_pairList));
     m_pairList->installEventFilter(this);
     m_pairList->setMinimumHeight(kRow * 2);
@@ -764,13 +767,14 @@ void InsightPanel::setDuplicates(std::vector<aquatrack::application::DuplicatePa
 
 void InsightPanel::fillDuplicates()
 {
-    const int close = int(std::count_if(m_pairs.begin(), m_pairs.end(), [](const auto& pair) { return pair.close(); }));
-    const int loose = int(m_pairs.size()) - close;
-    m_pairsListed = m_loosePairs->isChecked() ? int(m_pairs.size()) : close;
+    // They come first in the list.
+    const int likely = int(std::count_if(m_pairs.begin(), m_pairs.end(), [](const auto& pair) { return pair.likely(); }));
+    const int loose = int(m_pairs.size()) - likely;
+    m_pairsListed = m_loosePairs->isChecked() ? int(m_pairs.size()) : likely;
     const QLocale locale = QLocale::system();
     m_loosePairs->setText(QStringLiteral("Include %1 looser matches").arg(locale.toString(loose)));
     m_loosePairs->setVisible(loose > 0);
-    m_sections->setPageCount(m_duplicatePage, close);
+    m_sections->setPageCount(m_duplicatePage, likely);
 
     // Stay on the pair on show, or else at the same place in the list: after
     // an answer that is the next pair.
@@ -792,14 +796,15 @@ void InsightPanel::fillDuplicates()
             item->setData(kTrailingRole, QStringLiteral("%1   %2")
                                              .arg(pair.overlapFrames == 1 ? QStringLiteral("1 frame")
                                                                           : QStringLiteral("%1 frames").arg(pair.overlapFrames),
-                                                  percent(pair.meanOverlap)));
+                                                  pair.inside && !pair.close() ? QStringLiteral("inside")
+                                                                               : percent(pair.meanOverlap)));
         }
     }
     const bool any = m_pairsListed > 0;
     m_pairContent->setVisible(any);
     m_pairList->setVisible(any);
     m_pairEmpty->setVisible(!any);
-    m_pairEmpty->setText(loose > 0 ? QStringLiteral("No close matches left. The looser ones below are more often two "
+    m_pairEmpty->setText(loose > 0 ? QStringLiteral("No likely pairs left. The looser ones below are more often two "
                                                     "fish side by side.")
                                    : QStringLiteral("No fish looks boxed twice."));
     if (!any) {
@@ -843,13 +848,15 @@ void InsightPanel::refreshDuplicate()
     m_pairFacts->setText(
         QStringLiteral("<span style='color:%1'>\u2501\u2501</span> Track %2 stays &nbsp;&nbsp; "
                        "<span style='color:%3'>\u2505\u2505</span> Track %4 goes<br>"
-                       "On each other in %5 of the %6 frames both are in")
+                       "%7 in %5 of the %6 frames both are in%8")
             .arg(keep.name())
             .arg(m_pair.keep)
             .arg(drop.name())
             .arg(m_pair.drop)
             .arg(m_pair.overlapFrames)
-            .arg(m_pair.sharedFrames));
+            .arg(m_pair.sharedFrames)
+            .arg(m_pair.inside ? QStringLiteral("One inside the other") : QStringLiteral("On each other"),
+                 m_pair.inside ? QStringLiteral("<br>If it is one fish, keep the box that fits all of it.") : QString()));
     m_sameFish->setToolTip(QStringLiteral("Remove the double boxes; any others of track %1 join track %2 (S)")
                                .arg(m_pair.drop)
                                .arg(m_pair.keep));
@@ -888,6 +895,20 @@ void InsightPanel::setUncheckedBoxes(int boxes)
 {
     m_unchecked = boxes;
     showQueueEmptyState();
+    updateQueueAlert();
+}
+
+void InsightPanel::updateQueueAlert()
+{
+    // Tracks to decide; or, when all are, the single boxes left in them.
+    const int tracks = m_queue->count();
+    m_sections->setPageCount(m_queuePage, tracks > 0 ? tracks : m_unchecked);
+    const QLocale locale = QLocale::system();
+    m_sections->setPageAlert(
+        m_queuePage, tracks > 0 || m_unchecked > 0,
+        tracks > 0 ? QStringLiteral("%1 tracks to check, %2 boxes in all.\nMost doubtful first: A accepts, R rejects.")
+                         .arg(locale.toString(tracks), locale.toString(m_unchecked))
+                   : QStringLiteral("%1 boxes to check. N goes to the next one.").arg(locale.toString(m_unchecked)));
 }
 
 // ------------------------------------------------------- Shared plumbing
@@ -924,6 +945,7 @@ QWidget* InsightPanel::buildQueuePage()
         "follows. Shift or Ctrl picks several; right-click for more. Ctrl+Z undoes."));
     layout->addWidget(m_queueHead);
     m_queue = rowList(QStringLiteral("reviewQueue"), body);
+    m_queue->setAccessibleName(QStringLiteral("Tracks to check"));
     followScrollBar(m_queueHead, m_queue);
     m_queue->setItemDelegate(new ObservationDelegate(m_queue));
     m_queue->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -1012,7 +1034,7 @@ void InsightPanel::rebuildQueue()
                 m_queue->setCurrentItem(item);
         }
     }
-    m_sections->setPageCount(m_queuePage, int(pending.size()));
+    updateQueueAlert();
     m_queueHead->setVisible(!pending.isEmpty());
     m_queueSummary->setText(QStringLiteral("Most doubtful first  ·  A accepts, R rejects"));
     m_queue->setVisible(!pending.isEmpty());

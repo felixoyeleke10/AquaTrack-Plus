@@ -27,7 +27,6 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <cmath>
 
 using namespace aquatrack::ui;
 using namespace aquatrack::ui::dashboard;
@@ -122,9 +121,10 @@ QString count(int value, const QString& one, const QString& many)
     return QStringLiteral("%1 %2").arg(QLocale::system().toString(value), value == 1 ? one : many);
 }
 
-QString percent(double ratio)
+// Rounded down, as on the Review page: 100% means nothing is left.
+QString checkedPercent(int checked, int boxes)
 {
-    return QStringLiteral("%1%").arg(int(std::round(ratio * 100)));
+    return QStringLiteral("%1% checked").arg(boxes > 0 ? qint64(checked) * 100 / boxes : 0);
 }
 
 // The last two folders identify a project; the full path is the tooltip.
@@ -242,6 +242,7 @@ QWidget* DashboardPage::buildBrowser()
 
     m_recent = new CardGrid(260, ProjectCardDelegate::TextHeight, content);
     m_recent->setObjectName(QStringLiteral("recentProjects"));
+    m_recent->setAccessibleName(QStringLiteral("Recent projects"));
     m_recent->setItemDelegate(new ProjectCardDelegate(m_recent));
     // One click opens, like any launcher. Opening moves the project to the
     // front and rebuilds the grid, so the mouse's double-click activation is
@@ -416,12 +417,13 @@ QWidget* DashboardPage::buildOverview()
     m_continueTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_continueDetail = typedLabel(QString(), "small", resume);
     m_continueDetail->setWordWrap(true);
-    m_continuePosition = new RatioBar(resume, 4);
+    m_continueDetail->setObjectName(QStringLiteral("continueDetail"));
+    m_continueChecked = new RatioBar(resume, 4);
     resumeText->addWidget(m_continueEyebrow);
     resumeText->addWidget(m_continueTitle);
     resumeText->addWidget(m_continueDetail);
     resumeText->addSpacing(4);
-    resumeText->addWidget(m_continuePosition);
+    resumeText->addWidget(m_continueChecked);
     resumeText->addSpacing(16);
     auto* resumeButtons = new QHBoxLayout;
     resumeButtons->setContentsMargins(0, 0, 0, 0);
@@ -479,8 +481,8 @@ QWidget* DashboardPage::buildOverview()
     continueBody->addStretch();
     row->addWidget(continueCard, 3);
 
-    // Survey progress: how much of the footage is verified, in review,
-    // detected only or not analysed, and what has been found. Footage that
+    // Survey progress: how many boxes are checked, how far each video is,
+    // and what has been found. Footage that
     // is in several media items is counted once (see ProjectSummary).
     auto* progressCard = card(content);
     auto* progress = new QVBoxLayout(progressCard);
@@ -490,6 +492,10 @@ QWidget* DashboardPage::buildOverview()
     progressHead->setContentsMargins(0, 0, 0, 0);
     progressHead->addWidget(eyebrow(QStringLiteral("Survey progress"), progressCard));
     progressHead->addStretch();
+    m_updating = typedLabel(QStringLiteral("Updating\u2026"), "dim", progressCard);
+    m_updating->setObjectName(QStringLiteral("progressUpdating"));
+    m_updating->hide();
+    progressHead->addWidget(m_updating);
     progress->addLayout(progressHead);
 
     auto* headline = new QHBoxLayout;
@@ -497,14 +503,14 @@ QWidget* DashboardPage::buildOverview()
     headline->setSpacing(12);
     m_verifiedPercent = typedLabel(QStringLiteral("\u2014"), "display", progressCard);
     m_verifiedPercent->setStyleSheet(QStringLiteral("font-size:28px"));
+    m_verifiedPercent->setObjectName(QStringLiteral("surveyChecked"));
     headline->addWidget(m_verifiedPercent, 0, Qt::AlignBottom);
     m_verifiedCaption = typedLabel(QString(), "small", progressCard);
     m_verifiedCaption->setWordWrap(true);
     headline->addWidget(m_verifiedCaption, 1, Qt::AlignBottom);
     progress->addLayout(headline);
-    m_stateBar = new SegmentBar(progressCard, 8);
-    m_stateBar->setToolTip(QStringLiteral("Footage time by review state"));
-    progress->addWidget(m_stateBar);
+    m_checkedBar = new RatioBar(progressCard, 8);
+    progress->addWidget(m_checkedBar);
     auto* states = new QGridLayout;
     states->setContentsMargins(0, 2, 0, 0);
     states->setHorizontalSpacing(16);
@@ -512,6 +518,8 @@ QWidget* DashboardPage::buildOverview()
     for (int state = 0; state < 4; ++state) {
         m_stateLabels[state] = typedLabel(QString(), "small", progressCard);
         m_stateLabels[state]->setTextFormat(Qt::RichText);
+        m_stateLabels[state]->setToolTip(QStringLiteral(
+            "How much video is at each step. A video is fully checked when every box in it is."));
         states->addWidget(m_stateLabels[state], state / 2, state % 2);
     }
     progress->addLayout(states);
@@ -546,7 +554,8 @@ QWidget* DashboardPage::buildOverview()
     progress->addWidget(m_speciesEmpty);
     progress->addStretch();
     m_overlapNote = typedLabel(
-        QStringLiteral("Footage that is in more than one media item is counted once."), "dim",
+        QStringLiteral("Some videos are in this project twice. Only the better-checked copy is counted, so these "
+                       "totals can differ from a sequence's own."), "dim",
         progressCard);
     m_overlapNote->setWordWrap(true);
     m_overlapNote->setToolTip(QStringLiteral(
@@ -574,6 +583,7 @@ QWidget* DashboardPage::buildOverview()
 
     m_media = new CardGrid(230, MediaCardDelegate::TextHeight, content);
     m_media->setObjectName(QStringLiteral("projectMedia"));
+    m_media->setAccessibleName(QStringLiteral("Videos in this project"));
     m_media->setItemDelegate(new MediaCardDelegate(m_media));
     connect(m_media, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         if (item->data(ExistsRole).toBool())
@@ -627,7 +637,9 @@ void DashboardPage::setProject(const QString& name, const QString& path,
     if (otherProject) {
         m_browsing = false;
         m_haveSummary = false;
-        m_summary = {};
+        // Not the last project's figures while this one is counted.
+        applySummary({});
+        m_haveSummary = false;
         m_resumeKey.clear();
         m_resumePixmap = {};
     }
@@ -840,13 +852,13 @@ void DashboardPage::rebuildMedia()
                       progress->observations == 0
                           ? QStringLiteral("Not reviewed yet")
                           : (progress->verified == progress->observations
-                                 ? QStringLiteral("All %1 verified")
+                                 ? QStringLiteral("All %1 checked")
                                        .arg(count(progress->observations, QStringLiteral("detection"),
                                                   QStringLiteral("detections")))
-                                 : QStringLiteral("%1  \u00b7  %2 verified")
+                                 : QStringLiteral("%1  \u00b7  %2")
                                        .arg(count(progress->observations, QStringLiteral("detection"),
                                                   QStringLiteral("detections")),
-                                            percent(ratio))));
+                                            checkedPercent(progress->verified, progress->observations))));
     }
     m_media->relayout();
     m_mediaCount->setText(m_mediaPaths.isEmpty() ? QString()
@@ -891,11 +903,18 @@ void DashboardPage::thumbnailReady(const QString& mediaPath, const QImage& image
 
 // --------------------------------------------------------------- Summary
 
+void DashboardPage::refreshProgress()
+{
+    if (isVisible())
+        refreshOverview();
+}
+
 void DashboardPage::refreshOverview()
 {
     if (m_projectName.isEmpty())
         return;
     const quint64 generation = ++m_generation;
+    m_updating->show();
     const QStringList media = m_mediaPaths;
     const QString store = m_store;
     const QString detector = m_detectorId;
@@ -920,48 +939,38 @@ void DashboardPage::applySummary(const ProjectSummary& summary)
 {
     m_summary = summary;
     m_haveSummary = true;
+    m_updating->hide();
     rebuildMedia();
 
     using aquatrack::application::FootageState;
     const QLocale locale = QLocale::system();
     const bool any = summary.observations > 0;
 
-    // Headline: how much of the footage a reviewer has fully verified. (A
-    // share of boxes would let one busy clip outweigh hours of footage.)
-    const qint64 verifiedMs = summary.msIn(FootageState::Verified);
-    if (summary.durationMs > 0) {
-        m_verifiedPercent->setText(percent(double(verifiedMs) / summary.durationMs));
-        m_verifiedCaption->setText(QStringLiteral("of the footage verified  \u00b7  %1 of %2")
-                                       .arg(duration(verifiedMs), duration(summary.durationMs)));
-    } else {
-        m_verifiedPercent->setText(any ? percent(summary.verifiedRatio()) : QStringLiteral("\u2014"));
-        m_verifiedCaption->setText(any ? QStringLiteral("of detections verified")
-                                       : QStringLiteral("No footage to measure yet"));
-    }
+    // Headline: the share of boxes checked, the figure Review shows, so it
+    // moves with every fish. (Video time only moves once a whole video is
+    // done; that is in the lines below.)
+    m_verifiedPercent->setText(any ? checkedPercent(summary.verified, summary.observations)
+                                   : QStringLiteral("\u2014"));
+    m_verifiedCaption->setText(
+        any ? QStringLiteral("%1 of %2").arg(locale.toString(summary.verified),
+                                             count(summary.observations, QStringLiteral("box"), QStringLiteral("boxes")))
+            : QStringLiteral("Nothing to check yet"));
+    m_checkedBar->setRatio(summary.verifiedRatio(), palette::Success);
 
-    struct StateStyle {
+    struct StateLine {
         FootageState state;
         const char* label;
-        QColor colour;
     };
-    const StateStyle styles[] = {
-        {FootageState::Verified, "Verified", palette::Success},
-        {FootageState::InReview, "In review", palette::Accent},
-        {FootageState::Detected, "Analysed, not reviewed", palette::Warning},
-        {FootageState::NotAnalysed, "Not analysed", palette::TextDim},
+    const StateLine lines[] = {
+        {FootageState::Verified, "Video fully checked"},
+        {FootageState::InReview, "Video partly checked"},
+        {FootageState::Detected, "Video not checked yet"},
+        {FootageState::NotAnalysed, "Video not analysed"},
     };
-    QVector<QPair<double, QColor>> segments;
-    for (int i = 0; i < 4; ++i) {
-        const qint64 ms = summary.msIn(styles[i].state);
-        segments.push_back({double(ms), styles[i].colour});
-        const double share = summary.durationMs > 0 ? double(ms) / summary.durationMs : 0.0;
-        m_stateLabels[i]->setText(
-            QStringLiteral("<span style='color:%1'>&#9679;</span>&nbsp; %2&nbsp;&nbsp;"
-                           "<span style='color:%3'>%4 &nbsp;%5</span>")
-                .arg(styles[i].colour.name(), QString::fromLatin1(styles[i].label),
-                     palette::TextDim.name(), duration(ms), percent(share)));
-    }
-    m_stateBar->setSegments(segments);
+    for (int i = 0; i < 4; ++i)
+        m_stateLabels[i]->setText(QStringLiteral("<span style='color:%1'>%2</span>&nbsp;&nbsp;%3")
+                                      .arg(palette::TextDim.name(), QString::fromLatin1(lines[i].label),
+                                           duration(summary.msIn(lines[i].state))));
     m_overlapNote->setVisible(summary.overlapping);
 
     m_figureDetections->setText(locale.toString(summary.observations));
@@ -973,8 +982,8 @@ void DashboardPage::applySummary(const ProjectSummary& summary)
                                 : locale.toString(summary.annotatedFrames));
     // How much of each figure a reviewer has confirmed.
     const auto verifiedNote = [&locale, any](QLabel* label, int verified) {
-        label->setText(verified > 0 ? QStringLiteral("%1 verified").arg(locale.toString(verified))
-                                    : QStringLiteral("none verified yet"));
+        label->setText(verified > 0 ? QStringLiteral("%1 checked").arg(locale.toString(verified))
+                                    : QStringLiteral("none checked yet"));
         label->setVisible(any);
     };
     verifiedNote(m_verifiedDetections, summary.verified);
@@ -1054,16 +1063,18 @@ void DashboardPage::updateContinue()
             detail += QStringLiteral("  \u00b7  last opened %1")
                           .arg(ago(QDateTime::fromMSecsSinceEpoch(session->savedAtMs)));
         if (progress && progress->observations > 0)
-            detail += QStringLiteral("\n%1 verified of %2")
-                          .arg(locale.toString(progress->verified),
-                               count(progress->observations, QStringLiteral("detection"),
-                                     QStringLiteral("detections")));
+            detail += progress->verified == progress->observations
+                          ? QStringLiteral("\nEvery box checked")
+                          : QStringLiteral("\n%1  \u00b7  %2 left")
+                                .arg(checkedPercent(progress->verified, progress->observations),
+                                     count(progress->observations - progress->verified, QStringLiteral("box"),
+                                           QStringLiteral("boxes")));
         m_continueDetail->setText(detail);
-        m_continuePosition->setVisible(true);
-        m_continuePosition->setRatio(progress && progress->frames > 0
-                                         ? double(session->frame) / progress->frames
-                                         : 0.0,
-                                     palette::Accent);
+        // The bar is the line above it: how much is checked, not the place in
+        // the video.
+        m_continueChecked->setVisible(progress && progress->observations > 0);
+        if (progress && progress->observations > 0)
+            m_continueChecked->setRatio(double(progress->verified) / progress->observations, palette::Success);
         m_continueButton->setText(QStringLiteral("Resume"));
         requestResumeFrame(m_continuePath, session->frame);
         // The exact frame once decoded; the media's poster until then.
@@ -1103,11 +1114,11 @@ void DashboardPage::updateContinue()
                 .arg(count(progress->frames, QStringLiteral("frame"), QStringLiteral("frames"))));
     else
         m_continueDetail->setText(
-            QStringLiteral("%1  \u00b7  %2 verified")
+            QStringLiteral("%1  \u00b7  %2")
                 .arg(count(progress->observations, QStringLiteral("detection"),
                            QStringLiteral("detections")),
-                     percent(double(progress->verified) / progress->observations)));
-    m_continuePosition->setVisible(false);
+                     checkedPercent(progress->verified, progress->observations)));
+    m_continueChecked->setVisible(false);
     m_continueButton->setText(reviewed ? QStringLiteral("Open in Review")
                                        : QStringLiteral("Start review"));
     m_continueFrame->setPixmap(m_thumbnails.value(next));

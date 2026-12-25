@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QListWidget>
 #include <QProcess>
 #include <QPushButton>
@@ -80,6 +81,11 @@ int main(int argc, char* argv[])
     }
     add(15, 7, 400, 0.9F);
     add(15, 8, 440, 0.5F);
+    for (const int frame : {17, 18, 19}) {  // a tail boxed inside its fish
+        add(frame, 9, 500, 0.9F);
+        add(frame, 10, 505, 0.5F);
+        boxes.back().box = {555, 120, 578, 140};
+    }
     std::string error;
     {
         aquatrack::data::JsonObservationRepository store(path);
@@ -103,7 +109,7 @@ int main(int argc, char* argv[])
         auto* swap = page.findChild<QPushButton*>(QStringLiteral("swapDuplicate"));
         auto* loose = page.findChild<QCheckBox*>(QStringLiteral("loosePairs"));
         requireTest(list && same && two && swap && loose, "widgets");
-        requireTest(waitFor([&] { return page.currentFrame() == 1 && list->count() == 3; }), "three close pairs");
+        requireTest(waitFor([&] { return page.currentFrame() == 1 && list->count() == 4; }), "three close pairs and a part");
         const auto press = [list](int key, bool held = false) {
             QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier, QString(), held);
             QApplication::sendEvent(list, &event);
@@ -126,13 +132,13 @@ int main(int argc, char* argv[])
         int moved = 0;
         for (const auto& item : page.observations())
             moved += item.frameIndex == 7 && item.localTrackId == 1;
-        requireTest(moved == 1 && list->count() == 2, "and the rest of it is track 1 now");
+        requireTest(moved == 1 && list->count() == 3, "and the rest of it is track 1 now");
         requireTest(waitFor([&] { return page.currentFrame() == 9 || page.currentFrame() == 10; }), "on to the next pair");
         page.undoEdit();
-        requireTest(page.observations().size() == before && tracks(page).contains(2) && list->count() == 3,
+        requireTest(page.observations().size() == before && tracks(page).contains(2) && list->count() == 4,
                     "one undo brings it all back");
         page.redoEdit();
-        requireTest(list->count() == 2, "redo");
+        requireTest(list->count() == 3, "redo");
 
         list->setCurrentRow(0);
         requireTest(waitFor([&] { return page.currentFrame() == 9 || page.currentFrame() == 10; }), "back on the second");
@@ -143,7 +149,14 @@ int main(int argc, char* argv[])
         requireTest(waitFor([&] { return page.currentFrame() == 12 || page.currentFrame() == 13; }), "the third");
         const std::size_t left = page.observations().size();
         press(Qt::Key_D);
-        requireTest(page.observations().size() == left && list->count() == 0 && !list->isVisible(), "two fish: both stay");
+        requireTest(page.observations().size() == left && list->count() == 1, "two fish: both stay");
+        requireTest(waitFor([&] { return page.currentFrame() >= 17; }) && !loose->isChecked(), "then the part of a fish");
+        auto* facts = page.findChild<QLabel*>(QStringLiteral("duplicateFacts"));
+        requireTest(facts && facts->text().contains(QStringLiteral("fits all of it")), "saying which box to keep");
+        press(Qt::Key_S);
+        requireTest(page.observations().size() == left - 3 && tracks(page).contains(9) && !tracks(page).contains(10) &&
+                        list->count() == 0 && !list->isVisible(),
+                    "the tail is gone and the fish stays");
         loose->setChecked(true);
         requireTest(list->count() == 1, "looser matches on request");
         requireTest(page.maybeSaveAnnotations(), "save");

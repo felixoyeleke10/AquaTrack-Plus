@@ -420,6 +420,11 @@ QPushButton[role="play"]:disabled { background: @surfaceRaised; }
 QLabel[role="clock"] { font-size: 13px; font-weight: 600; color: @text; }
 QLabel[role="clock"]:disabled { color: @textDim; }
 QLabel[role="clockTotal"] { font-size: 12px; color: @textDim; }
+QPushButton#playbackResolution { padding: 4px 24px 4px 9px; }
+QPushButton#playbackResolution::menu-indicator {
+    image: url(:/aquatrack/caret-down.svg); width: 12px; height: 12px;
+    subcontrol-origin: border; subcontrol-position: right center; right: 7px;
+}
 #frameScrubber::handle:horizontal {
     width: 12px; height: 12px; margin: -4px 0; border-radius: 6px;
     background: @accentHover; border: none;

@@ -110,20 +110,6 @@ private:
     bool m_play = true;
 };
 
-// A rounded bar split into coloured parts by weight (e.g. footage time per
-// review state), with a hairline gap between parts.
-class SegmentBar final : public QWidget {
-public:
-    explicit SegmentBar(QWidget* parent = nullptr, int height = 8);
-    void setSegments(const QVector<QPair<double, QColor>>& segments);
-
-protected:
-    void paintEvent(QPaintEvent* event) override;
-
-private:
-    QVector<QPair<double, QColor>> m_segments;
-};
-
 // Species by verified individuals: colour dot, name, bar (solid for
 // individuals over a faint one for every track), "N of M tracks".
 class SpeciesChart final : public QWidget {

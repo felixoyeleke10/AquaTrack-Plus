@@ -2,6 +2,12 @@
 
 #include "ui/AppTheme.h"
 
+#include <QAbstractButton>
+#include <QAbstractItemView>
+#include <QAbstractSlider>
+#include <QComboBox>
+#include <QEvent>
+#include <QLineEdit>
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -425,6 +431,56 @@ void RatioBar::paintEvent(QPaintEvent*)
     painter.setBrush(m_fill);
     painter.drawRoundedRect(QRectF(0, 0, std::max<qreal>(height(), width() * m_ratio), height()),
                             radius, radius);
+}
+
+namespace {
+
+// "Play  (Space or K)" is read out as "Play".
+QString spokenName(const QWidget* control)
+{
+    QString text = control->toolTip().section(QLatin1Char('\n'), 0, 0);
+    text = text.section(QStringLiteral(" ("), 0, 0).trimmed();
+    if (text.isEmpty())
+        if (const auto* edit = qobject_cast<const QLineEdit*>(control))
+            text = edit->placeholderText();
+    return text;
+}
+
+class NameFromToolTip final : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::ToolTipChange)
+            if (auto* control = qobject_cast<QWidget*>(watched))
+                control->setAccessibleName(spokenName(control));
+        return false;
+    }
+};
+
+}  // namespace
+
+void nameControls(QWidget* root)
+{
+    auto* follow = new NameFromToolTip(root);
+    for (auto* control : root->findChildren<QWidget*>()) {
+        const auto* button = qobject_cast<QAbstractButton*>(control);
+        const bool input = qobject_cast<QLineEdit*>(control) || qobject_cast<QComboBox*>(control) ||
+                           qobject_cast<QAbstractSlider*>(control) ||
+                           qobject_cast<QAbstractItemView*>(control);
+        if ((!button && !input) || (button && !button->text().isEmpty()) ||
+            !control->accessibleName().isEmpty())
+            continue;
+        // The small cross in a text field is Qt's own and has no hover text.
+        if (button && control->toolTip().isEmpty() && qobject_cast<QLineEdit*>(control->parentWidget())) {
+            control->setAccessibleName(QStringLiteral("Clear"));
+            continue;
+        }
+        control->setAccessibleName(spokenName(control));
+        control->installEventFilter(follow);
+    }
 }
 
 }  // namespace aquatrack::ui

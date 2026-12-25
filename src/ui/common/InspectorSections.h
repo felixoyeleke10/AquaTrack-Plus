@@ -41,6 +41,9 @@ public:
     [[nodiscard]] int currentPage() const { return m_current; }
     [[nodiscard]] int pageCount() const { return int(m_pages.size()); }
 
+    // Work is waiting on this page: its count stands out, and `tooltip`
+    // (if any) replaces the page's own while it does.
+    void setPageAlert(int index, bool alert, const QString& tooltip = {});
     // How the pages are arranged, by id.
     [[nodiscard]] QStringList order() const;
     void setOrder(const QStringList& ids);

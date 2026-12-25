@@ -107,6 +107,10 @@ void MainWindow::buildCommands() {
               {}, [this] { m_review->importAnnotationsFromFile(); });
   auto *exportData = command(QStringLiteral("export"), QStringLiteral("Export…"), Glyph::Export, {},
                              [this] { emit m_dashboard->exportRequested(); });
+  auto *blindCopy = command(QStringLiteral("blindCopy"), QStringLiteral("Blind copy for a second reviewer…"),
+                            Glyph::NewFile, {}, [this] { createBlindCopy(); });
+  auto *compare = command(QStringLiteral("compareReviewers"), QStringLiteral("Compare with a second reviewer…"),
+                          Glyph::Files, {}, [this] { compareReviewers(); });
   auto *quit = bind(command(QStringLiteral("exit"), QStringLiteral("Exit"), Glyph::Close, {},
                             [this] { close(); }),
                     QKeySequence::Quit);
@@ -263,6 +267,8 @@ void MainWindow::buildCommands() {
   file->addActions({addVideos, addFolder, addSequenceFolderCommand, newSequence, addFromDatasets});
   file->addSeparator();
   file->addActions({importAnnotations, exportData, exportReport, exportTraining, retrain});
+  file->addSeparator();
+  file->addActions({blindCopy, compare});
   file->addSeparator();
   file->addAction(quit);
   auto *edit = bar->addMenu(QStringLiteral("Edit"));

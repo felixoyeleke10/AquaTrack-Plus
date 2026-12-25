@@ -43,6 +43,11 @@ public:
   // cannot form a valid observation (zero-size boxes) are skipped.
   [[nodiscard]] std::vector<domain::Observation> observations() const;
   void setDecoderCacheSize(int frames);
+  // The share of the picture's size used while playing and scrubbing (1,
+  // 0.5, 0.25). A picture that stays on screen is replaced by the full one,
+  // so boxes are always judged and drawn on the real thing.
+  void setPlaybackScale(double scale);
+  [[nodiscard]] double playbackScale() const { return m_scale; }
 
 signals:
   void sequenceLoaded(QString name, int frames, int frameRate, int width,
@@ -57,6 +62,7 @@ private:
   void onFailed(quint64 generation, int frame, const QString &error);
   void requestFrame(int frame);
   void scheduleNext();
+  void sharpen();
 
   media::MediaSource m_source;
   media::FrameDecoder *m_decoder = nullptr;
@@ -65,6 +71,9 @@ private:
   int m_frame = 0;
   int m_inFlight = 0; // frame requested and not yet answered, 0 for none
   bool m_playing = false;
+  double m_scale = 1.0;
+  QTimer *m_rest = nullptr; // the picture has stayed: show it in full
+  bool m_sharpening = false;
 };
 
 } // namespace aquatrack::application

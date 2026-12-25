@@ -275,6 +275,7 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     body->setSpacing(12);
 
     m_table = new QTableWidget(0, 6, this);
+    m_table->setAccessibleName(QStringLiteral("Videos"));
     m_table->setObjectName(QStringLiteral("mediaTable"));
     m_table->setHorizontalHeaderLabels({QStringLiteral("Media"), QStringLiteral("Kind"),
                                         QStringLiteral("Frames"), QStringLiteral("Duration"),
@@ -301,6 +302,7 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
 
     m_grid = new MediaGrid(this);
     m_grid->setObjectName(QStringLiteral("mediaGrid"));
+    m_grid->setAccessibleName(QStringLiteral("Videos"));
     m_grid->setViewMode(QListView::IconMode);
     m_grid->setResizeMode(QListView::Adjust);
     m_grid->setMovement(QListView::Static);
@@ -367,6 +369,7 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     folderBar->addWidget(m_folderTitle, 1);
     folderColumn->addWidget(m_folderBar);
     m_contents = new QTableWidget(0, 4, folderPage);
+    m_contents->setAccessibleName(QStringLiteral("Clips in this sequence"));
     m_contents->setObjectName(QStringLiteral("sequenceContents"));
     m_contents->setHorizontalHeaderLabels({QStringLiteral("File"), QStringLiteral("Frames"),
                                            QStringLiteral("Duration"), QStringLiteral("Starts at")});

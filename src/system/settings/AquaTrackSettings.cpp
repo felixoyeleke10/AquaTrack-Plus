@@ -21,7 +21,8 @@ bool isValid(const AquaTrackSettings &s, std::string *reason) {
   if (s.detection.inputSize < 256 || s.detection.inputSize > 4096)
     return fail("detector input size must be between 256 and 4096");
   if (s.tracking.matchIou < 0 || s.tracking.matchIou > 1 ||
-      s.tracking.minimumHits < 1 || s.tracking.maximumMissedFrames < 0)
+      s.tracking.minimumHits < 1 || s.tracking.maximumMissedFrames < 0 ||
+      !(s.tracking.shortestTrackSeconds >= 0 && s.tracking.shortestTrackSeconds <= 60))
     return fail("tracking settings are invalid");
   if (s.pipeline.heavyJobLimit < 1 || s.pipeline.heavyJobLimit > 8)
     return fail("heavy job limit must be between 1 and 8");

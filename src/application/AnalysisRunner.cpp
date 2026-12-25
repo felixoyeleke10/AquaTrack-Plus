@@ -128,7 +128,9 @@ void AnalysisRunner::start(const AnalysisRequest& request)
                           QStringLiteral("--tracker"), request.tracker,
                           QStringLiteral("--match-iou"), QString::number(request.matchIou),
                           QStringLiteral("--min-hits"), QString::number(request.minimumHits),
-                          QStringLiteral("--max-missed"), QString::number(request.maximumMissed)};
+                          QStringLiteral("--max-missed"), QString::number(request.maximumMissed),
+                          QStringLiteral("--min-track-seconds"),
+                          QString::number(request.shortestTrackSeconds)};
     if (request.clip > 0)
         arguments << QStringLiteral("--clip") << QString::number(request.clip);
     if (!request.classNames.isEmpty())

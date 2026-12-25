@@ -124,6 +124,7 @@ ReviewPage::ReviewPage(QWidget* parent)
         m_controller->setFrame(std::clamp(m_currentFrame + delta, 1, std::max(1, m_sequenceFrames)));
     });
     connect(m_reviewPanel, &ReviewPanel::snapshotRequested, this, &ReviewPage::saveSnapshot);
+    connect(m_reviewPanel, &ReviewPanel::playbackResolutionChosen, this, &ReviewPage::setPlaybackResolution);
     connect(m_reviewPanel, &ReviewPanel::fullscreenRequested, this, [this] {
         QWidget* top = window();
         if (top->isFullScreen())
@@ -702,16 +703,11 @@ void ReviewPage::refreshHeader()
             ++unverified;
     }
     // Which model the boxes came from, when a run recorded it.
-    QString detector;
     QString provenance;
     if (m_repository)
         if (const auto run = m_repository->detectorFor(source.name().toStdString())) {
-            detector = QString::fromStdString(run->modelName.empty() ? run->modelId
-                                                                     : run->modelName);
-            provenance = QStringLiteral("Detected with %1").arg(detector);
-            // The badge uses the short name: "RT-DETR-L", not "RT-DETR-L (rtdetr_l_...)".
-            if (const int open = detector.indexOf(QStringLiteral(" (")); open > 0)
-                detector.truncate(open);
+            provenance = QStringLiteral("Detected with %1")
+                             .arg(QString::fromStdString(run->modelName.empty() ? run->modelId : run->modelName));
             if (run->atMs > 0)
                 provenance += QStringLiteral(" on %1").arg(locale.toString(
                     QDateTime::fromMSecsSinceEpoch(run->atMs), QLocale::ShortFormat));
@@ -721,7 +717,6 @@ void ReviewPage::refreshHeader()
             if (!run->tracker.empty()) {
                 const QString tracker = aquatrack::application::trackerDisplayName(
                     QString::fromStdString(run->tracker));
-                detector += QStringLiteral(" + ") + tracker;
                 provenance += QStringLiteral("\nTracked with %1").arg(tracker);
             }
             if (!run->source.empty())
@@ -734,17 +729,12 @@ void ReviewPage::refreshHeader()
                                   .arg(run->confidence, 0, 'f', 2);
         }
     const QString trackCount = locale.toString(int(tracks.size()));
-    if (unverified > 0 && unverified < all.size())
+    // What is left to check is an alert on the To check section, where the
+    // work is; here only where the boxes come from, on hover.
+    if (unverified > 0)
         m_reviewPanel->setAnnotationSource(
-            QStringLiteral("%1 boxes left to check").arg(locale.toString(qlonglong(unverified))),
-            aquatrack::ui::palette::Warning,
-            QStringLiteral("%1 boxes in all").arg(locale.toString(qlonglong(all.size()))) +
-                (provenance.isEmpty() ? QString() : QLatin1Char('\n') + provenance));
-    else if (unverified > 0)
-        m_reviewPanel->setAnnotationSource(
-            detector.isEmpty() ? QStringLiteral("Model detections · %1 tracks").arg(trackCount)
-                               : QStringLiteral("%1 · %2 tracks").arg(detector, trackCount),
-            aquatrack::ui::palette::Warning, provenance);
+            QString(), aquatrack::ui::palette::TextDim,
+            provenance);
     else
         m_reviewPanel->setAnnotationSource(
             QStringLiteral("Verified annotations · %1 tracks").arg(trackCount),
@@ -868,6 +858,7 @@ void ReviewPage::writeEdits()
     emit activityChanged(QString());
     if (saved) {
         m_autosaveFailed = false;
+        emit annotationsSaved();
     } else if (!m_autosaveFailed) {
         // Said once per failure, not on every later edit; Save now retries.
         m_autosaveFailed = true;
@@ -2528,6 +2519,20 @@ ReviewPanel::PanelHeights ReviewPage::panelHeights() const
 void ReviewPage::setPanelHeights(ReviewPanel::PanelHeights heights)
 {
     m_reviewPanel->setPanelHeights(heights);
+}
+
+QString ReviewPage::playbackResolution() const
+{
+    const double scale = m_controller->playbackScale();
+    return scale >= 1.0 ? QStringLiteral("full") : scale >= 0.5 ? QStringLiteral("half") : QStringLiteral("quarter");
+}
+
+void ReviewPage::setPlaybackResolution(const QString& id)
+{
+    m_controller->setPlaybackScale(id == QLatin1String("half")      ? 0.5
+                                   : id == QLatin1String("quarter") ? 0.25
+                                                                    : 1.0);
+    m_reviewPanel->setPlaybackResolution(playbackResolution());
 }
 
 QStringList ReviewPage::sectionOrder() const

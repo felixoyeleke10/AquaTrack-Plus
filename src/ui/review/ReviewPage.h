@@ -182,6 +182,9 @@ public:
     // Side panel sections as the reviewer arranged them.
     [[nodiscard]] QStringList sectionOrder() const;
     void setSectionOrder(const QStringList& ids);
+    // "full", "half" or "quarter": the picture's size while playing.
+    [[nodiscard]] QString playbackResolution() const;
+    void setPlaybackResolution(const QString& id);
     // Adds an app status message to the Review page's log.
     void logStatus(const QString& message);
     // The detectors Detect & track can use, and the one it will use.
@@ -193,6 +196,8 @@ signals:
     // The observation set changed: a sequence loaded, the store switched,
     // or an edit was made. Totals elsewhere should be recomputed.
     void observationsChanged();
+    // Edits reached the project's store: what is counted from it has moved.
+    void annotationsSaved();
     // A sequence finished loading and is now on screen.
     void sequenceOpened(QString directory);
     // The reviewer asked to detect and track; the window resolves the model.

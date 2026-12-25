@@ -54,6 +54,15 @@ void InspectorSections::setPageCount(int index, int count)
     detail->setVisible(count > 0);
 }
 
+void InspectorSections::setPageAlert(int index, bool alert, const QString& tooltip)
+{
+    if (index < 0 || index >= m_pages.size())
+        return;
+    const auto& page = m_pages[index];
+    page.header->setAlert(alert);
+    page.header->setTip(alert && !tooltip.isEmpty() ? tooltip : page.tooltip);
+}
+
 void InspectorSections::setPageEnabled(int index, bool enabled)
 {
     if (index < 0 || index >= m_pages.size() || m_pages[index].header->isEnabled() == enabled)

@@ -81,6 +81,8 @@ private:
   // A recent entry whose file is gone: offer to locate it or drop it.
   void resolveMissingRecentProject(const QString &path);
   void createProject();
+  void createBlindCopy();
+  void compareReviewers();
   // Asks for a BrackishMOT sequence folder and adds it to the project.
   void addSequenceFolder();
   // Groups videos into one sequence (sequence.json in the project's

@@ -142,6 +142,7 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     sequenceBody->addWidget(m_sequenceDetail);
     sequenceBody->addSpacing(8);
     m_sequenceFiles = new QListWidget(sequenceCard);
+    m_sequenceFiles->setAccessibleName(QStringLiteral("Clips in this sequence"));
     m_sequenceFiles->setObjectName(QStringLiteral("sequenceFiles"));
     m_sequenceFiles->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     m_sequenceFiles->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -200,6 +201,7 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     speciesBody->setSpacing(8);
     speciesBody->addWidget(typedLabel(QStringLiteral("Species"), "small", m_speciesFilter));
     m_species = new QComboBox(m_speciesFilter);
+    m_species->setAccessibleName(QStringLiteral("Species shown"));
     m_species->addItem(QStringLiteral("All species"), -1);
     connect(m_species, &QComboBox::currentIndexChanged, this, &SurveyPanel::filtersChanged);
     speciesBody->addWidget(m_species);
@@ -216,6 +218,7 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     filterBody->addLayout(confidenceHead);
 
     m_confidence = new QSlider(Qt::Horizontal, filterCard);
+    m_confidence->setAccessibleName(QStringLiteral("Lowest confidence shown"));
     m_confidence->setRange(0, 100);
     m_confidence->setValue(0);
     connect(m_confidence, &QSlider::valueChanged, this, [this](int value) {

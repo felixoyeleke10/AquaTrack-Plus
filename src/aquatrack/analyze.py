@@ -41,6 +41,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from aquatrack.tracking import IoUTracker
+from aquatrack.tracklets import distinct_boxes, drop_brief_tracks, rejoin_tracks
 from aquatrack.types import GENERIC_CLASS_NAMES, BoundingBox, Detection
 
 RESULTS_FORMAT = "aquatrack-analysis"
@@ -274,11 +275,39 @@ class UltralyticsTracker:
                 handle.write(f"{key}: {value}\n")
         self.tracker_config = handle.name
         self._persist = False
+        self.camera_step: np.ndarray | None = None  # how the picture moved since the last frame
+        if hasattr(self.model, "add_callback"):
+            # Registered before Ultralytics' own, so its tracker gets the boxes left.
+            self.model.add_callback("on_predict_postprocess_end", self._keep_distinct_boxes)
+
+    @staticmethod
+    def _keep_distinct_boxes(predictor) -> None:
+        for index, result in enumerate(predictor.results):
+            if result.boxes is not None and len(result.boxes) > 1:
+                keep = distinct_boxes(result.boxes.xyxy.cpu().numpy(), result.boxes.conf.cpu().numpy())
+                if not keep.all():
+                    predictor.results[index] = result[np.flatnonzero(keep)]
+
+    def _note_camera_steps(self) -> None:
+        """Have BoT-SORT's motion estimate, made for each frame anyway, noted here."""
+        for tracker in getattr(getattr(self.model, "predictor", None), "trackers", []):
+            motion = getattr(tracker, "gmc", None)
+            if motion is None or getattr(motion, "noted_by", None) is self:
+                continue
+            estimate = motion.apply
+
+            def apply(*args, estimate=estimate, **kwargs):
+                self.camera_step = np.asarray(estimate(*args, **kwargs), dtype=float)
+                return self.camera_step
+
+            motion.apply = apply
+            motion.noted_by = self
 
     def reset(self) -> None:
         self._persist = False  # a fresh tracker for the next clip
 
     def update(self, image: np.ndarray) -> list[TrackedBox]:
+        self.camera_step = None
         results = self.model.track(
             source=image,
             persist=self._persist,
@@ -290,6 +319,7 @@ class UltralyticsTracker:
             verbose=False,
         )
         self._persist = True
+        self._note_camera_steps()  # from the second frame on; the first has nothing before it
         boxes: list[TrackedBox] = []
         for result in results:
             if result.boxes is None or result.boxes.id is None:
@@ -327,7 +357,13 @@ class DetectorWithIoUTracker:
         )
 
     def update(self, image: np.ndarray) -> list[TrackedBox]:
-        tracks = self.tracker.update(self.detect(image))
+        detections = self.detect(image)
+        if len(detections) > 1:
+            keep = distinct_boxes(
+                np.array([(d.bbox.x1, d.bbox.y1, d.bbox.x2, d.bbox.y2) for d in detections]),
+                np.array([d.confidence for d in detections]))
+            detections = [d for d, kept in zip(detections, keep, strict=True) if kept]
+        tracks = self.tracker.update(detections)
         return [
             TrackedBox(
                 track.track_id, track.class_name, track.confidence,
@@ -470,7 +506,8 @@ def display_class_name(name: str) -> str:
 
 def write_results(path: Path, media: Media, args: argparse.Namespace,
                   rows: list[list[float]], classes: list[str], elapsed: float,
-                  filled: int = 0, problems: list[str] | None = None) -> None:
+                  filled: int = 0, problems: list[str] | None = None,
+                  rejoined: int = 0, brief: int = 0) -> None:
     """Rows are [frame, track, class index, confidence, x1, y1, x2, y2]."""
     payload = {
         "format": RESULTS_FORMAT,
@@ -482,7 +519,10 @@ def write_results(path: Path, media: Media, args: argparse.Namespace,
                   "backend": args.backend},
         "tracker": args.tracker,
         "filledGaps": filled,  # boxes interpolated inside short gaps (see fill_short_gaps)
-        "settings": {"confidence": args.confidence, "iou": args.iou, "imgsz": args.imgsz},
+        "rejoinedTracks": rejoined,  # given their earlier ID back (see tracklets.py)
+        "briefTracksLeftOut": brief,
+        "settings": {"confidence": args.confidence, "iou": args.iou, "imgsz": args.imgsz,
+                     "minTrackSeconds": args.min_track_seconds, "rejoinSeconds": args.rejoin_seconds},
         "elapsedSeconds": round(elapsed, 2),
         "warnings": problems or [],
         "classes": classes,
@@ -512,6 +552,10 @@ def run(args: argparse.Namespace) -> int:
     tracker = build_tracker(args, device)
     emit("stage", text="Detecting and tracking")
     rows: list[list[float]] = []
+    clip_rows: list[list[float]] = []  # of the clip being analysed
+    camera: dict[int, np.ndarray] = {}  # the clip's frames, against its first one
+    moved = np.eye(3)
+    rejoined = brief = 0
     problems: list[str] = []
     classes: list[str] = []
     class_index: dict[str, int] = {}
@@ -521,15 +565,36 @@ def run(args: argparse.Namespace) -> int:
     started = time.perf_counter()
     last_report = 0.0
     done = 0
+
+    def finish_clip(frames: int) -> None:
+        nonlocal rejoined, brief, moved
+        rejoined += rejoin_tracks(clip_rows, round(args.rejoin_seconds * media.frame_rate), camera)
+        # A clip of a second or two has only short tracks: a third of it will do.
+        brief += drop_brief_tracks(
+            clip_rows, min(round(args.min_track_seconds * media.frame_rate), frames // 3))
+        rows.extend(clip_rows)
+        clip_rows.clear()
+        camera.clear()
+        moved = np.eye(3)
+
+    clip_first = 0
     try:
         for frame, clip_index, image in iterate_frames(media, problems, args.clip):
             if clip_index != current_clip:
+                finish_clip(frame - clip_first)
+                clip_first = 0
                 tracker.reset()
                 track_offset += clip_max_id
                 clip_max_id = 0
                 current_clip = clip_index
             height, width = image.shape[:2]
-            for box in tracker.update(image):
+            clip_first = clip_first or frame
+            boxes = tracker.update(image)
+            step = getattr(tracker, "camera_step", None)
+            if step is not None and np.isfinite(step).all():
+                moved = np.vstack([step, [0.0, 0.0, 1.0]]) @ moved
+            camera[frame] = moved
+            for box in boxes:
                 clip_max_id = max(clip_max_id, int(box.track_id))
                 name = display_class_name(box.class_name)
                 if name not in class_index:
@@ -541,7 +606,7 @@ def run(args: argparse.Namespace) -> int:
                 y2 = max(0.0, min(float(box.y2), height - 1.0))
                 if x2 - x1 < 1.0 or y2 - y1 < 1.0 or not math.isfinite(box.confidence):
                     continue
-                rows.append([frame, track_offset + int(box.track_id), class_index[name],
+                clip_rows.append([frame, track_offset + int(box.track_id), class_index[name],
                              round(float(box.confidence), 4), round(x1, 1), round(y1, 1),
                              round(x2, 1), round(y2, 1)])
             done = frame - before
@@ -550,6 +615,8 @@ def run(args: argparse.Namespace) -> int:
                 last_report = now
                 emit("progress", done=done, total=total,
                      fps=round(done / max(now - started, 1e-6), 1))
+        if clip_first:
+            finish_clip(before + done - clip_first + 1)
     finally:
         close = getattr(tracker, "close", None)
         if close:
@@ -561,8 +628,9 @@ def run(args: argparse.Namespace) -> int:
     output = Path(args.output)
     for problem in problems:
         emit("warning", message=problem)
-    write_results(output, media, args, rows, classes, elapsed, filled, problems)
+    write_results(output, media, args, rows, classes, elapsed, filled, problems, rejoined, brief)
     emit("done", observations=len(rows), tracks=len({row[1] for row in rows}),
+         rejoined=rejoined, brief=brief,
          frames=done, seconds=round(elapsed, 1), output=str(output))
     return 0
 
@@ -583,6 +651,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tracker", choices=["botsort", "bytetrack", "iou"], default="botsort")
     parser.add_argument("--fill-gaps", type=float, default=0.5,
                         help="Interpolate gaps inside a track up to this many seconds (0 = off)")
+    parser.add_argument("--rejoin-seconds", type=float, default=1.5,
+                        help="Join a track to one that starts within this many seconds of its end, "
+                             "where the fish was heading (0 = off)")
+    parser.add_argument("--min-track-seconds", type=float, default=1.0,
+                        help="Leave out tracks shorter than this (0 = keep all)")
     parser.add_argument("--match-iou", type=float, default=0.3)
     parser.add_argument("--min-hits", type=int, default=3)
     # Frames a lost track keeps its ID (3 s at 30 fps); matches the app's default.

@@ -5,6 +5,16 @@
 #include "ui/navigation/CommandBar.h"
 #include "ui/navigation/NavigationDock.h"
 
+#include <iostream>
+#include <QAbstractButton>
+#include <QAbstractItemView>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
+#include <QAccessible>
+#include <QComboBox>
+#include <QHeaderView>
+#include <QLineEdit>
+#include <QScrollBar>
 #include <QStyleFactory>
 #include <QApplication>
 #include <QDialog>
@@ -167,5 +177,30 @@ int main(int argc, char *argv[]) {
   window.resize(1600, 960);
   pump();
   requireTest(log->isVisible(), "it comes back with the room");
+
+  // Screen readers: every control says what it is.
+  QStringList nameless;
+  for (auto *widget : window.findChildren<QWidget *>()) {
+    if (!qobject_cast<QAbstractButton *>(widget) && !qobject_cast<QComboBox *>(widget) &&
+        !qobject_cast<QAbstractSlider *>(widget) && !qobject_cast<QLineEdit *>(widget) &&
+        !qobject_cast<QAbstractSpinBox *>(widget) && !qobject_cast<QAbstractItemView *>(widget))
+      continue;
+    // Qt's own parts of a control are read out with the control.
+    if (qobject_cast<QScrollBar *>(widget) || widget->objectName().startsWith(QLatin1String("qt_")) ||
+        qobject_cast<QHeaderView *>(widget) || qobject_cast<QAbstractSpinBox *>(widget->parentWidget()) ||
+        qobject_cast<QComboBox *>(widget->parentWidget()) || widget->inherits("QTableCornerButton") ||
+        widget->inherits("QComboBoxListView"))
+      continue;
+    auto *face = QAccessible::queryAccessibleInterface(widget);
+    if (face && face->text(QAccessible::Name).trimmed().isEmpty()) {
+      QString path;
+      for (QWidget *w = widget; w && path.size() < 200; w = w->parentWidget())
+        path += QStringLiteral(" < %1#%2").arg(QString::fromLatin1(w->metaObject()->className()), w->objectName());
+      nameless << QStringLiteral("[%1]%2").arg(widget->toolTip(), path);
+    }
+  }
+  for (const auto &item : nameless)
+    std::cerr << item.toStdString() << '\n';
+  requireTest(nameless.isEmpty(), "every control has a name for screen readers");
   return 0;
 }

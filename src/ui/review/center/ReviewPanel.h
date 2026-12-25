@@ -61,6 +61,8 @@ public:
     void setAnnotationSource(const QString& text, const QColor& accent,
                              const QString& details = {});
     void setPlaying(bool playing);
+    // "full", "half" or "quarter", as named on the button under the picture.
+    void setPlaybackResolution(const QString& id);
     void setEventsTable(const std::vector<aquatrack::analytics::SurveyEvent>& events);
     void clearAnalytics();
     // Heights of the panels under the picture (0 = collapsed). Applied once
@@ -82,6 +84,7 @@ signals:
     void timestampRequested(qint64 milliseconds);
     void stepRequested(int delta);
     void snapshotRequested();
+    void playbackResolutionChosen(QString id);
     void fullscreenRequested();
     void importAnnotationsRequested();
     void reuseAccepted();
@@ -124,6 +127,8 @@ private:
 
     QPushButton* m_play = nullptr;
     QVector<QPushButton*> m_transport;  // the controls around Play
+    QPushButton* m_resolution = nullptr;
+    QSize m_pictureSize;  // of what is open, for the sizes in its menu
     QSlider* m_frameSlider = nullptr;
     QLabel* m_clock = nullptr;       // timecode of the frame on screen
     QLabel* m_clockTotal = nullptr;  // "/ duration"

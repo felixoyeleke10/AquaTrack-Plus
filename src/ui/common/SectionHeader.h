@@ -31,6 +31,9 @@ public:
     void setContentsInset(int left);
     // The title can be dragged up and down (see SectionSorter).
     void setMovable();
+    // There is work in this section: the detail stands out as an amber tag.
+    void setAlert(bool alert);
+    [[nodiscard]] bool isAlert() const { return m_alert; }
     // What the section is for, instead of "Expand" / "Collapse".
     void setTip(const QString& tip);
 
@@ -63,6 +66,7 @@ private:
     QLabel* m_detail = nullptr;
     bool m_expanded = true;
     bool m_hovered = false;
+    bool m_alert = false;
     bool m_movable = false;
     bool m_pressed = false;
     bool m_dragging = false;

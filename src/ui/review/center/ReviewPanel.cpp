@@ -1,5 +1,6 @@
 #include "ui/review/center/ReviewPanel.h"
 
+#include "data/media/FrameDecoder.h"
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
 #include "ui/common/SectionHeader.h"
@@ -12,6 +13,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLocale>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -54,6 +56,12 @@ public:
         update();
     }
     [[nodiscard]] QString fullText() const { return m_full; }
+    // More to say on hover.
+    void setDetails(const QString& details)
+    {
+        m_details = details;
+        updateToolTip();
+    }
 
     [[nodiscard]] QSize sizeHint() const override
     {
@@ -89,10 +97,12 @@ private:
     {
         // The whole text on hover, only when some of it is hidden.
         const bool cut = fontMetrics().horizontalAdvance(m_full) > contentsRect().width();
-        setToolTip(cut ? m_full : QString());
+        const QString full = cut ? m_full : QString();
+        setToolTip(full.isEmpty() || m_details.isEmpty() ? full + m_details : full + QLatin1Char('\n') + m_details);
     }
 
     QString m_full;
+    QString m_details;
     Qt::TextElideMode m_mode;
 };
 
@@ -419,6 +429,7 @@ ReviewPanel::ReviewPanel(QWidget* parent) : QWidget(parent)
 
     m_eventTable = buildTable({QStringLiteral("Time"), QStringLiteral("Event")}, {}, m_tabPages);
     m_eventTable->setObjectName(QStringLiteral("eventTable"));
+    m_eventTable->setAccessibleName(QStringLiteral("Events"));
     m_eventTable->setToolTip(QStringLiteral("Click an event to go to it"));
     m_eventTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     connect(m_eventTable, &QTableWidget::cellClicked, this, [this](int row, int) {
@@ -691,7 +702,7 @@ QWidget* ReviewPanel::buildHeader()
     m_drawText->setObjectName(QStringLiteral("drawHintText"));
     m_drawText->setWordWrap(true);
     drawLayout->addWidget(m_drawText, 1);
-    m_drawTrack = textButton(QString(), m_drawRow);
+    m_drawTrack = textButton(QStringLiteral("Continue track"), m_drawRow);
     m_drawTrack->setObjectName(QStringLiteral("drawTrackAction"));
     connect(m_drawTrack, &QPushButton::clicked, this, &ReviewPanel::drawTrackActionRequested);
     drawLayout->addWidget(m_drawTrack);
@@ -736,6 +747,7 @@ void ReviewPanel::setAnnotationSource(const QString& text, const QColor& accent,
                                       const QString& details)
 {
     m_sourceText = text;
+    m_title->setDetails(details);
     m_status->setToolTip(details.isEmpty() ? text : text + QStringLiteral("\n") + details);
     m_status->setVisible(!text.isEmpty() && !m_compactHeader);
     m_source->setText(m_source->fontMetrics().elidedText(text, Qt::ElideMiddle, 320));
@@ -789,6 +801,7 @@ QWidget* ReviewPanel::buildTransport()
     // can be.
     m_frameSlider = new Scrubber(Qt::Horizontal, bar);
     m_frameSlider->setObjectName(QStringLiteral("frameScrubber"));
+    m_frameSlider->setAccessibleName(QStringLiteral("Position in the video"));
     m_frameSlider->setFixedHeight(18);
     m_frameSlider->setEnabled(false);
     m_frameSlider->setCursor(Qt::PointingHandCursor);
@@ -883,6 +896,32 @@ QWidget* ReviewPanel::buildTransport()
     m_frameCounter->setProperty("role", "clockTotal");
     rightRow->addWidget(m_frameCounter);
     rightRow->addSpacing(8);
+    m_resolution = textButton(QStringLiteral("Full"), right, "ghost");
+    m_resolution->setObjectName(QStringLiteral("playbackResolution"));
+    m_resolution->setFocusPolicy(Qt::TabFocus);
+    auto* sizes = new QMenu(m_resolution);
+    // Filled when opened: the sizes depend on the video.
+    connect(sizes, &QMenu::aboutToShow, this, [this, sizes] {
+        sizes->clear();
+        sizes->addSection(QStringLiteral("Playback resolution"));
+        const std::pair<const char*, double> choices[] = {{"full", 1.0}, {"half", 0.5}, {"quarter", 0.25}};
+        for (const auto& [id, scale] : choices) {
+            const QString key = QString::fromLatin1(id);
+            QString text = key.left(1).toUpper() + key.mid(1);
+            if (!m_pictureSize.isEmpty()) {
+                const QSize size = aquatrack::media::decodedSize(m_pictureSize, 1920, scale);
+                text += QStringLiteral("\t%1 × %2").arg(size.width()).arg(size.height());
+            }
+            auto* action = sizes->addAction(text, this, [this, key] { emit playbackResolutionChosen(key); });
+            action->setCheckable(true);
+            action->setChecked(m_resolution->property("resolution").toString() == key);
+        }
+        sizes->addSeparator();
+        sizes->addAction(QStringLiteral("Paused pictures are always full"))->setEnabled(false);
+    });
+    m_resolution->setMenu(sizes);
+    setPlaybackResolution(QStringLiteral("full"));
+    rightRow->addWidget(m_resolution);
     auto* snapshot = iconButton(Glyph::Camera, QStringLiteral("Save a snapshot of this frame"), right);
     connect(snapshot, &QPushButton::clicked, this, &ReviewPanel::snapshotRequested);
     rightRow->addWidget(snapshot);
@@ -916,6 +955,7 @@ void ReviewPanel::configureSequence(int frames, int frameRate, qint64 durationMs
 void ReviewPanel::showFrame(const QImage& image, const QVector<aquatrack::GroundTruth>& annotations,
                             int frame, int total, qint64 timeMs, QSize sourceSize)
 {
+    m_pictureSize = sourceSize.isValid() ? sourceSize : image.size();
     m_view->setFrame(image, annotations, sourceSize);
     m_view->setFrameInfo(frame, total, timeMs);
     {
@@ -944,6 +984,14 @@ void ReviewPanel::showClock(int frame, int total, qint64 timeMs)
     m_clock->setToolTip(QStringLiteral("Timecode %1  (hours:minutes:seconds:frames)").arg(timecode(timeMs, m_frameRate)));
     m_clockTotal->setText(QStringLiteral("/ ") + brief(length));
     m_frameCounter->setText(QStringLiteral("Frame %1 of %2").arg(locale.toString(frame), locale.toString(total)));
+}
+
+void ReviewPanel::setPlaybackResolution(const QString& id)
+{
+    m_resolution->setProperty("resolution", id);
+    m_resolution->setText(id.left(1).toUpper() + id.mid(1));
+    m_resolution->setToolTip(QStringLiteral("Playback resolution: choose Half or Quarter if video plays slowly.\n"
+                                            "Detection, exports and paused pictures are not affected."));
 }
 
 void ReviewPanel::setPlaying(bool playing)

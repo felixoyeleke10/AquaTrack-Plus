@@ -58,6 +58,16 @@ void SectionHeader::setDivider(bool divider)
     update();
 }
 
+void SectionHeader::setAlert(bool alert)
+{
+    if (alert == m_alert || !m_detail)
+        return;
+    m_alert = alert;
+    m_detail->setContentsMargins(0, 0, alert ? 8 : 0, 0);  // the tag's own edge
+    m_detail->setStyleSheet(alert ? QStringLiteral("color:%1;font-weight:600").arg(palette::Warning.name()) : QString());
+    update();
+}
+
 void SectionHeader::setChevronAtEnd()
 {
     m_chevronAtEnd = true;
@@ -114,6 +124,16 @@ void SectionHeader::paintEvent(QPaintEvent*)
     }
     if (m_divider)
         painter.fillRect(QRectF(0, 0, width(), 1), palette::LineSoft);
+    if (m_alert && m_detail->isVisible() && !m_detail->text().isEmpty()) {
+        // Behind the right-aligned detail, as wide as its text.
+        const QRectF label = m_detail->geometry();
+        const double wide = m_detail->fontMetrics().horizontalAdvance(m_detail->text()) + 16;
+        QColor tint = palette::Warning;
+        tint.setAlpha(40);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(tint);
+        painter.drawRoundedRect(QRectF(label.right() - wide, label.center().y() - 9.5, wide, 20), 10, 10);
+    }
     // The chevron: pointing down when open, right when folded.
     const QPointF centre(m_chevronOnly    ? width() / 2.0
                          : m_chevronAtEnd ? width() - kChevronBox / 2.0 - 8

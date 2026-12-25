@@ -92,7 +92,8 @@ endif()
 target_link_libraries(aquatrack-ui PUBLIC aquatrack-application aquatrack-domain aquatrack-data aquatrack-inference aquatrack-analytics Qt6::Svg Qt6::Widgets)
 
 qt_add_executable(AquaTrack apps/desktop/main.cpp)
-target_link_libraries(AquaTrack PRIVATE aquatrack-ui)
+target_link_libraries(AquaTrack PRIVATE aquatrack-ui aquatrack-system)
+target_compile_definitions(AquaTrack PRIVATE AQUATRACK_VERSION="${PROJECT_VERSION}")
 set_target_properties(AquaTrack PROPERTIES WIN32_EXECUTABLE TRUE)
 
 # Video review decodes with FFmpeg. When ffmpeg and ffprobe can be found at

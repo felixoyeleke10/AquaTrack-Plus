@@ -30,6 +30,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from aquatrack.datasets.sfishtrack import label_timing
+
 THUMB = (96, 54)
 
 
@@ -134,9 +136,17 @@ def main(argv: list[str] | None = None) -> int:
     data = json.loads(annotation_path.read_text(encoding="utf-8"))
     images = sorted(data["images"], key=lambda image: image.get("frame_id", 0))
 
+    shifts = label_timing(f"video_{number}", len(images), sum(1 for _ in frames_dir.iterdir()))
+    if shifts is None:
+        print(f"error: the labels of video {args.video} do not fit its pictures", file=sys.stderr)
+        return 3
     annotated = []
-    for image in images:
+    for position, image in enumerate(images):
         path = frames_dir / image["file_name"]
+        if not path.is_file():
+            # Some videos' pictures are frame_000000.jpg, listed as 000000.png,
+            # and their labels skip a frame now and then (see label_timing).
+            path = frames_dir / f"frame_{image['frame_id'] + shifts[position]:06d}.jpg"
         picture = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         if picture is None:
             print(f"error: annotated image {path} is missing; cannot align by content", file=sys.stderr)

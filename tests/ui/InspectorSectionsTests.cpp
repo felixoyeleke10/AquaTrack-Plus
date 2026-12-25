@@ -138,6 +138,15 @@ int main(int argc, char* argv[])
     sections.setOrder({});
     requireTest(sections.order() == usual, "no saved order is the usual one");
 
+    // Work waiting stands out, in words too.
+    sections.setPageCount(switchPage, 6503);
+    sections.setPageAlert(switchPage, true, QStringLiteral("142,576 boxes in all"));
+    requireTest(header(switchPage)->isAlert() && header(switchPage)->toolTip().contains(QStringLiteral("142,576")),
+                "a section can ask for attention");
+    sections.setPageAlert(switchPage, false);
+    requireTest(!header(switchPage)->isAlert() && !header(switchPage)->toolTip().contains(QStringLiteral("142,576")),
+                "until the work is done");
+
     // The left panel and the buttons at the foot of the right one.
     SurveyPanel left;
     InsightPanel right;

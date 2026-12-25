@@ -50,6 +50,7 @@ private:
   QComboBox *m_tracker = nullptr;
   QSpinBox *m_minimumHits = nullptr;
   QSpinBox *m_maxMissed = nullptr;
+  QDoubleSpinBox *m_shortestTrack = nullptr;
   QDoubleSpinBox *m_matchIou = nullptr;
   // Projects & media
   QLineEdit *m_projectFolder = nullptr;

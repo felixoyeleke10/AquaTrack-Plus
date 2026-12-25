@@ -56,6 +56,32 @@ int main()
                 "and shown where both are");
     requireTest(!pairs[1].close() && pairs[1].keep == 4 && pairs[1].drop == 5, "the loose one after");
 
+    // A tail boxed inside its fish: far too small to pass for the same box.
+    {
+        std::vector<domain::Observation> fish;
+        for (int frame = 1; frame <= 6; ++frame) {
+            auto whole = box(frame, 1, 100, 0.8F, 100);
+            fish.push_back(whole);
+            if (frame <= 4)
+                fish.push_back(box(frame, 2, 165, 0.6F, 30));
+            if (frame <= 2)  // a small fish crossing: too short to ask about
+                fish.push_back(box(frame, 3, 110, 0.6F, 30));
+            fish.push_back(box(frame, 4, 400, 0.8F, 100));
+            fish.push_back(box(frame, 5, frame <= 3 ? 420.0F : 600.0F, 0.6F, 30));  // swims out of it
+            fish.push_back(box(frame, 6, 800, 0.8F));
+            fish.push_back(box(frame, 7, 805, 0.6F));
+            fish.push_back(box(frame, 8, 1000, 0.8F));
+            fish.push_back(box(frame, 9, 1020, 0.6F));
+        }
+        const auto found = findDuplicateTracks(fish);
+        requireTest(found.size() == 3 && found[0].keep == 6 && found[1].keep == 1 && found[2].keep == 8,
+                    "close pairs, then a part inside its fish, then loose ones");
+        const auto& part = found[1];
+        requireTest(part.inside && part.likely() && !part.close() && part.drop == 2 && part.dropBoxes.size() == 4,
+                    "the tail is offered, with the boxes to remove");
+        requireTest(!found[0].inside && !found[2].inside && !found[2].likely(), "the others are not inside");
+    }
+
     for (auto& item : all)
         item.humanVerified = item.localTrackId == 1;
     requireTest(findDuplicateTracks(all)[0].keep == 1, "a person's box outranks a surer detection");

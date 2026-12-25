@@ -408,6 +408,7 @@ ActivityPanel::ActivityPanel(QWidget* parent) : QWidget(parent)
         head->addWidget(figure, 0, Qt::AlignVCenter);
     m_mode = new QComboBox(this);
     m_mode->setObjectName(QStringLiteral("activityMode"));
+    m_mode->setAccessibleName(QStringLiteral("What the activity strip shows"));
     m_mode->addItem(QStringLiteral("Detection density"));
     m_mode->addItem(QStringLiteral("Detections per second"));
     m_mode->addItem(QStringLiteral("Track lanes"));

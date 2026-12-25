@@ -139,6 +139,7 @@ private:
     QWidget* buildEvidenceCard();
     void rebuildQueue();
     void showQueueEmptyState();
+    void updateQueueAlert();
     void showSwitch(int index);
     [[nodiscard]] QString selectedObservationId() const;
     [[nodiscard]] qint64 selectedTrack() const;

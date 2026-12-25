@@ -1,5 +1,7 @@
 #include "ui/MainWindow.h"
 
+#include "application/BlindReview.h"
+#include "data/observations/JsonObservationRepository.h"
 #include "application/AnalysisRunner.h"
 #include "application/Retraining.h"
 #include "application/TrainingExport.h"
@@ -18,6 +20,7 @@
 #include "ui/common/CommandPalette.h"
 #include "ui/common/HistoryDialog.h"
 #include "ui/common/Notices.h"
+#include "ui/common/Widgets.h"
 #include "ui/export/SurveyReport.h"
 #include "ui/dashboard/DashboardPage.h"
 #include "ui/datasets/DatasetsPage.h"
@@ -58,6 +61,7 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QLocale>
+#include <QApplication>
 #include <QMessageBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -439,8 +443,10 @@ MainWindow::MainWindow(QWidget *parent)
           [this] { m_appState->setCurrentPage(Page::Models); });
   connect(m_review, &ReviewPage::statusMessage, this,
           [this](const QString &text) { statusBar()->showMessage(text, 8000); });
+  connect(m_review, &ReviewPage::annotationsSaved, m_dashboard, &DashboardPage::refreshProgress);
   connect(m_review, &ReviewPage::observationsChanged, this, [this] {
     refreshDashboard();
+    m_dashboard->refreshProgress();  // a detection can finish while it is on screen
     m_analyticsStale = m_exportStale = true;
     refreshVisibleResults();
   });
@@ -753,6 +759,8 @@ MainWindow::MainWindow(QWidget *parent)
     for (const auto &id : layout.sectionOrder)
       sectionOrder << QString::fromStdString(id);
     m_review->setSectionOrder(sectionOrder);
+    m_review->setPlaybackResolution(
+        QString::fromStdString(m_settingsController->settings().video.playbackResolution));
     ReviewPanel::PanelHeights heights{layout.reviewActivityHeight, layout.reviewLogHeight};
     // Before folding, a panel was hidden by dragging it to 0: that now
     // means folded, opening to the usual height.
@@ -794,6 +802,7 @@ MainWindow::MainWindow(QWidget *parent)
   m_dock->setCurrentPage(static_cast<int>(m_appState->currentPage()));
   buildCommands();
   showCommandsFor(static_cast<int>(m_appState->currentPage()));
+  aquatrack::ui::nameControls(this);
   refreshDashboard();
   refreshWarnings();
   if (aquatrack::media::ffmpegTool(QStringLiteral("ffmpeg")).isEmpty())
@@ -926,12 +935,14 @@ void MainWindow::rememberLayout() {
   auto updated = m_settingsController->settings();
   if (updated.layout.reviewActivityHeight == heights.activity &&
       updated.layout.reviewLogHeight == heights.log && updated.layout.foldedSections == folded &&
-      updated.layout.sectionOrder == sectionOrder)
+      updated.layout.sectionOrder == sectionOrder &&
+      updated.video.playbackResolution == m_review->playbackResolution().toStdString())
     return;
   updated.layout.reviewActivityHeight = heights.activity;
   updated.layout.reviewLogHeight = heights.log;
   updated.layout.foldedSections = folded;
   updated.layout.sectionOrder = sectionOrder;
+  updated.video.playbackResolution = m_review->playbackResolution().toStdString();
   QString ignored;
   (void)m_settingsController->save(updated, &ignored);
 }
@@ -1052,6 +1063,86 @@ void MainWindow::resolveMissingRecentProject(const QString &path) {
   // The new location becomes the recent entry; the stale one goes.
   if (openProjectFile(found))
     m_settingsController->forgetRecentProject(path);
+}
+
+void MainWindow::createBlindCopy() {
+  const auto *project = m_projectController->project();
+  if (!project) {
+    aquatrack::ui::notify::information(this, QStringLiteral("No project open"),
+                                       QStringLiteral("Open the project the second person should label."));
+    return;
+  }
+  const QString suggested = QStringLiteral("%1 - second reviewer").arg(QString::fromStdString(project->name));
+  bool accepted = false;
+  const QString name =
+      QInputDialog::getText(this, QStringLiteral("Blind copy for a second reviewer"),
+                            QStringLiteral("Makes a project with the same footage and no boxes, so a second\n"
+                                           "person can label it without seeing yours or the detector's.\n\n"
+                                           "Name of the copy"),
+                            QLineEdit::Normal, suggested, &accepted)
+          .trimmed();
+  if (!accepted || name.isEmpty())
+    return;
+  const QString parent = QFileDialog::getExistingDirectory(
+      this, QStringLiteral("Choose where to create the copy"),
+      QFileInfo(QFileInfo(m_projectController->projectPath()).absolutePath()).absolutePath());
+  if (parent.isEmpty())
+    return;
+  QStringList leftOut;
+  QString error;
+  const QString made = aquatrack::application::createBlindProject(*project, parent, name, &leftOut, &error);
+  if (made.isEmpty()) {
+    aquatrack::ui::notify::warning(this, QStringLiteral("Could not make the copy"), error);
+    return;
+  }
+  QString text = QStringLiteral("Saved as %1. Agree on which frames to label; each person boxes every fish in "
+                                "them and presses F. Then choose File > Compare with a second reviewer.")
+                     .arg(QDir::toNativeSeparators(made));
+  if (!leftOut.isEmpty())
+    text += QStringLiteral(" Left out, because they show their own labels: %1.").arg(leftOut.join(QStringLiteral(", ")));
+  aquatrack::ui::notify::success(this, QStringLiteral("Blind copy made"), text);
+}
+
+void MainWindow::compareReviewers() {
+  if (!m_projectController->hasProject()) {
+    aquatrack::ui::notify::information(this, QStringLiteral("No project open"),
+                                       QStringLiteral("Open one of the two projects to compare."));
+    return;
+  }
+  // The comparison reads what is on disk.
+  if (!m_review->maybeSaveAnnotations())
+    return;
+  const QString other = QFileDialog::getOpenFileName(
+      this, QStringLiteral("Choose the other reviewer's project"),
+      QFileInfo(QFileInfo(m_projectController->projectPath()).absolutePath()).absolutePath(),
+      QStringLiteral("AquaTrack projects (*.aqp)"));
+  if (other.isEmpty())
+    return;
+  aquatrack::application::ProjectController second;
+  QString error;
+  if (!second.openProject(other, &error)) {
+    aquatrack::ui::notify::warning(this, QStringLiteral("Could not open that project"), error);
+    return;
+  }
+  if (QFileInfo(second.projectPath()) == QFileInfo(m_projectController->projectPath())) {
+    aquatrack::ui::notify::information(this, QStringLiteral("That is the project already open"),
+                                       QStringLiteral("Choose the other person's project."));
+    return;
+  }
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  aquatrack::data::JsonObservationRepository mine(m_projectController->observationStorePath());
+  aquatrack::data::JsonObservationRepository theirs(second.observationStorePath());
+  std::string why;
+  const bool read = mine.open(why) && theirs.open(why);
+  const QString text = read ? aquatrack::application::describe(
+                                  aquatrack::application::compareReviewers(mine, theirs))
+                            : QString::fromStdString(why);
+  QApplication::restoreOverrideCursor();
+  if (!read) {
+    aquatrack::ui::notify::warning(this, QStringLiteral("Could not read the boxes"), text);
+    return;
+  }
+  QMessageBox::information(this, QStringLiteral("Agreement between reviewers"), text);
 }
 
 void MainWindow::createProject() {
@@ -1479,6 +1570,7 @@ void MainWindow::runAnalysis() {
   request.matchIou = settings.tracking.matchIou;
   request.minimumHits = settings.tracking.minimumHits;
   request.maximumMissed = settings.tracking.maximumMissedFrames;
+  request.shortestTrackSeconds = settings.tracking.shortestTrackSeconds;
   if (m_projectController->project()) {
     const aquatrack::application::ProjectLayout layout(m_projectController->projectPath());
     const QString folder = layout.ensure(layout.annotations());

@@ -9,6 +9,7 @@
 #include "TestSupport.h"
 
 #include "application/controllers/ProjectController.h"
+#include "application/controllers/ReviewController.h"
 #include "data/media/MediaTools.h"
 #include "ui/AppStyle.h"
 #include "application/controllers/SettingsController.h"
@@ -341,6 +342,38 @@ int main(int argc, char* argv[])
     probe.stop();
     std::cout << "longest UI stall during 1080p playback: " << longestStall << " ms\n";
     requireTest(longestStall < 120, "playback keeps the UI responsive (no frame-sized freezes)");
+
+    // ---- A smaller picture while playing, the full one when it rests -------
+    {
+        auto* player = review->findChild<aquatrack::application::ReviewController*>();
+        QSize shown;
+        int shownFrame = 0;
+        QObject::connect(player, &aquatrack::application::ReviewController::frameReady, player,
+                         [&](const QImage& image, const auto&, int frame, int) {
+                             shown = image.size();
+                             shownFrame = frame;
+                         });
+        const QSize full = review->source().frameSize();
+        review->setPlaybackResolution(QStringLiteral("quarter"));
+        requireTest(review->playbackResolution() == QStringLiteral("quarter"), "the choice is kept");
+        requireTest(waitFor([&] { return shown == full / 4; }), "the picture is decoded smaller");
+        requireTest(waitFor([&] { return shown == full; }), "and shown in full once it stays");
+        review->goToFrame(20);
+        requireTest(waitFor([&] { return shownFrame == 20 && shown == full / 4; }) &&
+                        waitFor([&] { return shownFrame == 20 && shown == full; }),
+                    "the same after moving");
+        playButton->click();
+        requireTest(waitFor([&] { return shownFrame > 30; }) && shown == full / 4, "playback stays small");
+        playButton->click();
+        requireTest(waitFor([&] { return shown == full; }), "a pause sharpens it");
+        const int paused = shownFrame;
+        settle(400);
+        requireTest(shownFrame == paused, "without moving");
+        review->setPlaybackResolution(QStringLiteral("full"));
+        settle(300);
+        requireTest(shown == full && shownFrame == paused, "back to full on the same frame");
+        QObject::disconnect(player, &aquatrack::application::ReviewController::frameReady, player, nullptr);
+    }
 
     // ---- Ground truth import from the Review page --------------------------
     requireTest(review->importAnnotations(truth.fileName()), "import ground truth");

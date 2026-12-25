@@ -155,6 +155,7 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent)
     speciesBody->setSpacing(8);
     speciesBody->addWidget(sectionLabel(QStringLiteral("Species breakdown"), speciesCard));
     m_speciesTable = new QTableWidget(0, 5, speciesCard);
+    m_speciesTable->setAccessibleName(QStringLiteral("Species"));
     m_speciesTable->setHorizontalHeaderLabels(
         {QStringLiteral("Species"), QStringLiteral("Observations"), QStringLiteral("Share"),
          QStringLiteral("Tracks"), QStringLiteral("Mean conf.")});

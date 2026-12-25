@@ -21,7 +21,6 @@ namespace dashboard {
 class CardGrid;
 class FramePreview;
 class HeroBanner;
-class SegmentBar;
 class SpeciesChart;
 }  // namespace dashboard
 }  // namespace aquatrack::ui
@@ -54,6 +53,9 @@ public:
     // Forgets what was read about one media item (its poster, its summary),
     // e.g. after a sequence's clips changed, so it is read again.
     void invalidateMedia(const QString& path);
+    // The project's boxes were saved or replaced: count again if on screen
+    // (coming back to the page always does).
+    void refreshProgress();
 
 signals:
     void newProjectRequested();
@@ -115,19 +117,20 @@ private:
     QLabel* m_continueEyebrow = nullptr;
     QLabel* m_continueTitle = nullptr;
     QLabel* m_continueDetail = nullptr;
-    aquatrack::ui::RatioBar* m_continuePosition = nullptr;
+    aquatrack::ui::RatioBar* m_continueChecked = nullptr;
     QPushButton* m_continueButton = nullptr;
     QLabel* m_verifiedPercent = nullptr;
     QLabel* m_verifiedCaption = nullptr;
-    // Footage by review state: verified, in review, detected, not analysed.
-    aquatrack::ui::dashboard::SegmentBar* m_stateBar = nullptr;
+    QLabel* m_updating = nullptr;  // shown while the figures are counted
+    aquatrack::ui::RatioBar* m_checkedBar = nullptr;
+    // Video time by review state: checked, partly, not yet, not analysed.
     QLabel* m_stateLabels[4] = {};
     QLabel* m_overlapNote = nullptr;
     QLabel* m_figureDetections = nullptr;
     QLabel* m_figureTracks = nullptr;
     QLabel* m_figureSpecies = nullptr;
     QLabel* m_figureFrames = nullptr;
-    // "N verified" under the figures above.
+    // "N checked" under the figures above.
     QLabel* m_verifiedDetections = nullptr;
     QLabel* m_verifiedTracks = nullptr;
     QLabel* m_verifiedFrames = nullptr;

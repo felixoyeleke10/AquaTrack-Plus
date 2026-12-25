@@ -1,6 +1,7 @@
 #include "application/DuplicateTracks.h"
 
 #include "application/DetectionMerge.h"
+#include "domain/IoUTracker.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -19,6 +20,19 @@ namespace {
 // Overlapping on fewer of their shared frames than this, two tracks are fish
 // that passed each other.
 constexpr double kMostOfTheTime = 0.75;
+// Fish often cross for a frame or two; one inside the other for fewer frames
+// than this says little.
+constexpr int kInsideFrames = 3;
+
+// One box almost wholly inside another that is much larger.
+bool liesInside(const aquatrack::BoundingBox& a, const aquatrack::BoundingBox& b)
+{
+    const float width = std::min(a.x2, b.x2) - std::max(a.x1, b.x1);
+    const float height = std::min(a.y2, b.y2) - std::max(a.y1, b.y1);
+    const float smaller = std::min(a.area(), b.area());
+    const float larger = std::max(a.area(), b.area());
+    return width > 0 && height > 0 && smaller < 0.6F * larger && width * height > 0.85F * smaller;
+}
 
 QString boxKey(const aquatrack::BoundingBox& box)
 {
@@ -38,7 +52,9 @@ QString answerKey(const domain::VideoId& video, std::int64_t frame, const aquatr
 struct Overlap {
     std::size_t first = 0;  // the box of the lower track number
     std::size_t second = 0;
-    float value = 0.0F;
+    float value = 0.0F;     // their IoU
+    bool alike = false;     // as good as the same box
+    bool inside = false;    // one much smaller, inside the other
 };
 
 // How many frames two ascending lists have in common.
@@ -126,19 +142,24 @@ std::vector<DuplicatePair> findDuplicateTracks(const std::vector<domain::Observa
                 if (a.localTrackId == b.localTrackId || a.box.x2 <= b.box.x1 || b.box.x2 <= a.box.x1 ||
                     a.box.y2 <= b.box.y1 || b.box.y2 <= a.box.y1)
                     continue;
-                const float value = sameFishOverlap(a.box, b.box);
-                if (value <= 0.0F)
+                const bool alike = sameFishOverlap(a.box, b.box) > 0.0F;
+                const bool inside = liesInside(a.box, b.box);
+                if (!alike && !inside)
                     continue;
+                const float value = aquatrack::intersectionOverUnion(a.box, b.box);
                 if (a.localTrackId < b.localTrackId)
-                    overlaps[{a.localTrackId, b.localTrackId}].push_back({boxes[i], boxes[j], value});
+                    overlaps[{a.localTrackId, b.localTrackId}].push_back({boxes[i], boxes[j], value, alike, inside});
                 else
-                    overlaps[{b.localTrackId, a.localTrackId}].push_back({boxes[j], boxes[i], value});
+                    overlaps[{b.localTrackId, a.localTrackId}].push_back({boxes[j], boxes[i], value, alike, inside});
             }
 
     std::vector<DuplicatePair> pairs;
     for (const auto& [ids, hits] : overlaps) {
         const int shared = sharedFrames(tracks[ids.first], tracks[ids.second]);
-        if (double(hits.size()) < kMostOfTheTime * shared)
+        const auto alike = std::count_if(hits.begin(), hits.end(), [](const auto& hit) { return hit.alike; });
+        const auto within = std::count_if(hits.begin(), hits.end(), [](const auto& hit) { return hit.inside; });
+        const bool inside = within >= kInsideFrames && double(within) >= kMostOfTheTime * shared;
+        if (double(alike) < kMostOfTheTime * shared && !inside)
             continue;
 
         double overlap = 0.0;
@@ -178,6 +199,7 @@ std::vector<DuplicatePair> findDuplicateTracks(const std::vector<domain::Observa
         pair.overlapFrames = int(hits.size());
         pair.sharedFrames = shared;
         pair.meanOverlap = overlap;
+        pair.inside = inside;
         for (const auto& hit : hits) {
             pair.keepBoxes.insert(observations[keepFirst ? hit.first : hit.second].id);
             pair.dropBoxes.insert(observations[keepFirst ? hit.second : hit.first].id);
@@ -193,7 +215,8 @@ std::vector<DuplicatePair> findDuplicateTracks(const std::vector<domain::Observa
         return pair.meanOverlap * pair.overlapFrames / (pair.overlapFrames + 0.5);
     };
     std::stable_sort(pairs.begin(), pairs.end(), [&](const auto& left, const auto& right) {
-        return left.close() != right.close() ? left.close() : certainty(left) > certainty(right);
+        const auto rank = [](const DuplicatePair& pair) { return pair.close() ? 0 : pair.inside ? 1 : 2; };
+        return rank(left) != rank(right) ? rank(left) < rank(right) : certainty(left) > certainty(right);
     });
     return pairs;
 }

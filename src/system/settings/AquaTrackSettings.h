@@ -7,6 +7,8 @@ struct VideoSettings {
   int decodeThreads = 2;
   int frameBufferSize = 8;
   bool hardwareDecode = true;
+  // Review's picture while playing: "full", "half" or "quarter" size.
+  std::string playbackResolution = "full";
 };
 struct DetectionSettings {
   std::string modelId;
@@ -20,6 +22,9 @@ struct TrackingSettings {
   // How long a lost fish keeps its ID: 3 s at 30 fps, long enough to
   // cover a pass behind weed (1 s let most such fish come back renamed).
   int maximumMissedFrames = 90;
+  // Briefer tracks are left out of the results: most are weed and flicker,
+  // and each would count as a fish. 0 keeps them all.
+  double shortestTrackSeconds = 1.0;
 };
 struct PipelineSettings {
   int heavyJobLimit = 2;

@@ -39,6 +39,11 @@ namespace aquatrack::ui {
 [[nodiscard]] QWidget* pageHeader(const QString& title, QLabel*& summary, QWidget* parent,
                                   QWidget* trailing = nullptr);
 
+// Gives every control inside `root` that shows no words of its own a name for
+// screen readers: its hover text (kept in step when that changes) or its
+// placeholder. Names set by hand are left alone.
+void nameControls(QWidget* root);
+
 // A rounded pill of text, e.g. "Processed" or "High Confidence".
 class Badge final : public QWidget {
     Q_OBJECT

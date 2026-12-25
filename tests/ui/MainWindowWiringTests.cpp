@@ -99,6 +99,7 @@ int main(int argc, char* argv[])
     aquatrack::system::settings::AquaTrackSettings seeded;
     seeded.detection.nmsThreshold = 0.5;
     seeded.tracking.minimumHits = 5;
+    seeded.tracking.shortestTrackSeconds = 0.5;
     // This test is about wiring, not the copy-or-link prompt.
     seeded.storage.mediaImport = "link";
     // A recent entry whose project file has since disappeared.
@@ -196,7 +197,8 @@ int main(int argc, char* argv[])
         requireTest(store.load(settingsPath, saved), "reload settings after save");
         requireTest(containsPath(saved.storage.recentProjects, projectPath),
                     "settings save keeps recent projects");
-        requireTest(saved.detection.nmsThreshold == 0.5 && saved.tracking.minimumHits == 5,
+        requireTest(saved.detection.nmsThreshold == 0.5 && saved.tracking.minimumHits == 5 &&
+                        saved.tracking.shortestTrackSeconds == 0.5,
                     "settings save keeps fields the page does not show");
 
         // ---- Edits apply at once and mark the session dirty ---------------

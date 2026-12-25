@@ -230,6 +230,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     filters->addWidget(m_search);
 
     m_formatFilter = new QComboBox(this);
+    m_formatFilter->setAccessibleName(QStringLiteral("Data format"));
     m_formatFilter->setObjectName(QStringLiteral("datasetSourceFilter"));
     m_formatFilter->addItem(QStringLiteral("All datasets"), int(AllSources));
     m_formatFilter->addItem(QStringLiteral("Survey sequences"), int(SurveySequences));
@@ -267,6 +268,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     listColumn->setSpacing(8);
 
     m_table = new QTableWidget(0, 6, this);
+    m_table->setAccessibleName(QStringLiteral("Training data"));
     m_table->setObjectName(QStringLiteral("datasetTable"));
     m_table->setHorizontalHeaderLabels({QStringLiteral("Dataset"), QStringLiteral("Format"),
                                         QStringLiteral("Frames"), QStringLiteral("Annotations"),
@@ -330,6 +332,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     connect(m_table, &QTableWidget::itemDoubleClicked, this, &DatasetsPage::activateCurrent);
 
     m_grid = new QListWidget(this);
+    m_grid->setAccessibleName(QStringLiteral("Training data"));
     m_grid->setObjectName(QStringLiteral("datasetGrid"));
     m_grid->setViewMode(QListView::IconMode);
     m_grid->setResizeMode(QListView::Adjust);
@@ -376,6 +379,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     warningHead->addStretch();
     warningBody->addLayout(warningHead);
     m_warningList = new QListWidget(m_warningCard);
+    m_warningList->setAccessibleName(QStringLiteral("Warnings"));
     m_warningList->setMaximumHeight(96);
     m_warningList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_warningList->setWordWrap(true);
