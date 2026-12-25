@@ -141,6 +141,7 @@ ReviewPage::ReviewPage(QWidget* parent)
         }
         emit analyzeRequested();
     });
+    connect(m_reviewPanel, &ReviewPanel::retrainRequested, this, &ReviewPage::retrainRequested);
     connect(m_reviewPanel, &ReviewPanel::analysisCancelRequested, this, &ReviewPage::cancelAnalysis);
     connect(m_reviewPanel, &ReviewPanel::detectorChosen, this, &ReviewPage::detectorChosen);
     connect(m_reviewPanel, &ReviewPanel::manageModelsRequested, this,
@@ -1359,6 +1360,7 @@ void ReviewPage::syncTraining(const std::set<std::int64_t>& reopened, bool count
 {
     if (!m_repository) {
         m_surveyPanel->setTrainingReady(0, 0, 0);
+        m_reviewPanel->setTrainingReady(0);
         return;
     }
     struct Frame {
@@ -1407,8 +1409,10 @@ void ReviewPage::syncTraining(const std::set<std::int64_t>& reopened, bool count
             [guard, ready, here, request, problem] {
                 if (!guard)
                     return;
-                if (request == guard->m_trainingRequest->load())
+                if (request == guard->m_trainingRequest->load()) {
                     guard->m_surveyPanel->setTrainingReady(ready.frames, ready.videos, here);
+                    guard->m_reviewPanel->setTrainingReady(ready.frames);
+                }
                 if (!problem.isEmpty())
                     guard->m_reviewPanel->activityLog()->append(
                         QStringLiteral("A training picture was not saved: %1. The export will read the frame "
@@ -1503,6 +1507,11 @@ aquatrack::application::TrainingExportPlan ReviewPage::trainingPlan() const
 void ReviewPage::appendLog(const QString& text, int kind)
 {
     m_reviewPanel->activityLog()->append(text, LogView::Kind(kind));
+}
+
+void ReviewPage::setRetraining(std::optional<int> percent)
+{
+    m_reviewPanel->setRetraining(percent);
 }
 
 void ReviewPage::exportForRetraining()
@@ -2242,7 +2251,7 @@ bool ReviewPage::importAnnotations(const QString& file)
 
 bool ReviewPage::replaceObservations(const media::MediaSource& media,
                                      std::vector<domain::Observation> observations,
-                                     const QString& what, bool askFirst)
+                                     const QString& what, bool askFirst, bool keepMarks)
 {
     if (!m_repository || !m_annotationController)
         return false;
@@ -2271,10 +2280,12 @@ bool ReviewPage::replaceObservations(const media::MediaSource& media,
         return false;
     }
     // New boxes: frames checked against the old ones are no longer known to
-    // be complete.
-    if (onScreen)
-        syncTraining(m_repository->completeFrames(videoId));
-    (void)m_repository->clearCompleteFrames(videoId, message);
+    // be complete, unless they were left as they are.
+    if (!keepMarks) {
+        if (onScreen)
+            syncTraining(m_repository->completeFrames(videoId));
+        (void)m_repository->clearCompleteFrames(videoId, message);
+    }
     if (videoId == m_reuseVideoId) {  // it has its own analysis now
         m_reuseOffer.reset();
         m_reviewPanel->setReuseOffer(QString());
@@ -2298,6 +2309,7 @@ void ReviewPage::startAnalysis(aquatrack::application::AnalysisRequest request)
     m_analysisModelName = request.modelName;
     m_analysisTracker = request.tracker;
     m_analysisConfidence = request.confidence;
+    m_analysisClip = request.clip;
     request.source = m_analysisMedia.path();
     if (request.output.isEmpty()) {
         const QString folder = m_annotationsFolder.isEmpty() ? QDir::tempPath() : m_annotationsFolder;
@@ -2366,7 +2378,29 @@ bool ReviewPage::applyDetections(const media::MediaSource& media,
     const QLocale locale = QLocale::system();
     bool applied = false;
     QString note;
-    if (verified == 0) {
+    aquatrack::application::MergeScope scope;
+    scope.completeFrames = m_repository->completeFrames(videoId);
+    const bool oneClip = m_analysisClip > 0 && m_analysisClip <= media.clips().size();
+    if (oneClip) {
+        const auto& clip = media.clips().at(m_analysisClip - 1);
+        scope.firstFrame = clip.firstFrame;
+        scope.lastFrame = clip.lastFrame();
+    }
+    const auto keepReviewed = [&] {
+        auto merge = aquatrack::application::mergeDetections(existing, std::move(detections), scope);
+        note = QStringLiteral("Kept %1 checked boxes, added %2 new ones")
+                   .arg(locale.toString(merge.keptVerified), locale.toString(merge.added));
+        if (merge.duplicates > 0)
+            note += QStringLiteral(", skipped %1 already checked").arg(locale.toString(merge.duplicates));
+        if (merge.continuedTracks > 0)
+            note += QStringLiteral(" (%1 tracks continue a checked fish)")
+                        .arg(locale.toString(merge.continuedTracks));
+        return replaceObservations(media, std::move(merge.observations), what, false, true);
+    };
+    if (oneClip) {
+        // The question before the run said what is kept.
+        applied = keepReviewed();
+    } else if (verified == 0 && scope.completeFrames.empty()) {
         // Nothing reviewed to lose: the usual replace (asks if boxes exist).
         applied = replaceObservations(media, std::move(detections), what);
     } else {
@@ -2380,8 +2414,10 @@ bool ReviewPage::applyDetections(const media::MediaSource& media,
         box.setInformativeText(
             QStringLiteral("Keep the verified boxes and replace only the unverified ones with %1? "
                            "New detections that overlap a verified box are skipped, and a track "
-                           "that follows a verified fish keeps its ID.\n\n"
-                           "Replacing everything discards your review of this media.")
+                           "that follows a verified fish keeps its ID. Frames marked complete are "
+                           "left as they are.\n\n"
+                           "Replacing everything discards your review of this media, including its "
+                           "complete frames.")
                 .arg(what));
         auto* keep = box.addButton(QStringLiteral("Keep verified, replace the rest"),
                                    QMessageBox::AcceptRole);
@@ -2391,13 +2427,7 @@ bool ReviewPage::applyDetections(const media::MediaSource& media,
         box.setDefaultButton(keep);
         box.exec();
         if (box.clickedButton() == keep) {
-            auto merge = aquatrack::application::mergeDetections(existing, std::move(detections));
-            note = QStringLiteral("Kept %1 verified boxes, added %2 new detections")
-                       .arg(locale.toString(merge.keptVerified), locale.toString(merge.added));
-            if (merge.continuedTracks > 0)
-                note += QStringLiteral(" (%1 tracks continue a verified ID)")
-                            .arg(locale.toString(merge.continuedTracks));
-            applied = replaceObservations(media, std::move(merge.observations), what, false);
+            applied = keepReviewed();
         } else if (box.clickedButton() == everything) {
             applied = replaceObservations(media, std::move(detections), what, false);
         }
@@ -2410,7 +2440,8 @@ bool ReviewPage::applyDetections(const media::MediaSource& media,
                                            m_analysisModelName.toStdString(),
                                            QDateTime::currentMSecsSinceEpoch(),
                                            m_analysisTracker.toStdString(), m_analysisConfidence};
-    if (m_repository->setDetector(videoId, run, message)) {
+    // One video of many: the rest still comes from the run recorded before.
+    if ((oneClip && m_repository->detectorFor(videoId)) || m_repository->setDetector(videoId, run, message)) {
         if (onScreen)
             refreshHeader();
         emit observationsChanged();
@@ -2421,7 +2452,12 @@ bool ReviewPage::applyDetections(const media::MediaSource& media,
         QString settings = aquatrack::application::trackerDisplayName(m_analysisTracker);
         settings += QStringLiteral(", threshold %1").arg(m_analysisConfidence, 0, 'f', 2);
         m_history->record(QStringLiteral("Detection run"), media.name(),
-                          QStringLiteral("%1 (%2). %3").arg(what, settings, note));
+                          QStringLiteral("%1%2 (%3). %4")
+                              .arg(what,
+                                   oneClip ? QStringLiteral(" in ") +
+                                                 QFileInfo(media.clips().at(m_analysisClip - 1).path).completeBaseName()
+                                           : QString(),
+                                   settings, note));
     }
     aquatrack::ui::notify::success(this, QStringLiteral("Detection finished"), note + QLatin1Char('.'));
     m_reviewPanel->activityLog()->append(note, LogView::Kind::Success);

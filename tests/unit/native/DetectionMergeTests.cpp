@@ -99,6 +99,36 @@ void mergeDoesNotDoubleUpAVerifiedTrack()
                 "no clash with a verified track's frames");
 }
 
+void looserBoxesOnTheSameFishAreDuplicates()
+{
+    auto wider = box(1, 4, 5, false);
+    wider.box = {5, 5, 42, 35};  // round fish 7's box: IoU 0.36
+    auto inner = box(2, 5, 13, false);
+    inner.box = {12, 12, 21, 21};  // inside it: IoU 0.2
+    auto speck = box(3, 6, 15, false);
+    speck.box = {15, 15, 19, 19};  // inside, but far smaller: another fish
+    const std::vector<Observation> existing{box(1, 7, 10, true), box(2, 7, 10, true), box(3, 7, 10, true)};
+    const auto merge = mergeDetections(existing, {wider, inner, speck});
+    requireTest(merge.duplicates == 2 && merge.added == 1, "one fish is not boxed twice");
+}
+
+void mergeLeavesTheRestAlone()
+{
+    // Only frames 11-20 were analysed; frame 12 was marked complete.
+    const std::vector<Observation> existing{box(5, 3, 10, false), box(12, 7, 10, true), box(15, 8, 10, false)};
+    aquatrack::application::MergeScope scope;
+    scope.firstFrame = 11;
+    scope.lastFrame = 20;
+    scope.completeFrames = {12};
+    const auto merge = mergeDetections(existing, {box(12, 1, 200, false), box(16, 1, 200, false)}, scope);
+    requireTest(find(merge.observations, 5, 10) != nullptr, "boxes outside the analysed part stay");
+    requireTest(find(merge.observations, 15, 10) == nullptr, "unchecked ones inside it are replaced");
+    requireTest(find(merge.observations, 12, 200) == nullptr && find(merge.observations, 12, 10),
+                "nothing is added to a complete frame");
+    const auto* added = find(merge.observations, 16, 200);
+    requireTest(added && added->localTrackId > 7, "a new fish never takes a number in use");
+}
+
 void mergeWithoutReviewKeepsDetectorIds()
 {
     const std::vector<Observation> existing{box(1, 3, 10, false)};
@@ -167,6 +197,8 @@ int main(int argc, char* argv[])
     const QDir root(temporary.path());
     mergeKeepsReviewWork();
     mergeDoesNotDoubleUpAVerifiedTrack();
+    looserBoxesOnTheSameFishAreDuplicates();
+    mergeLeavesTheRestAlone();
     mergeWithoutReviewKeepsDetectorIds();
     storeRecordsTheDetector(root);
     projectRemembersItsDetector(root);

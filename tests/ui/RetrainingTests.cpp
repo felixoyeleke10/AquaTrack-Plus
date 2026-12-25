@@ -8,7 +8,10 @@
 #include "data/observations/JsonObservationRepository.h"
 #include "ui/AppStyle.h"
 #include "ui/AppTheme.h"
+#include "data/media/VideoProbe.h"
+#include "data/media/VideoSequenceManifest.h"
 #include "ui/models/RetrainDialog.h"
+#include "ui/review/ReviewPage.h"
 
 #include <QApplication>
 #include <QDir>
@@ -76,6 +79,23 @@ pathlib.Path(a.output).write_text(json.dumps({
     "current": {"precision": .8, "recall": .5, "f1": .615}, "new": {"precision": .9, "recall": .6, "f1": .72},
     "confidence": 0.21, "trainFrames": count("train"), "testFrames": count("val"), "testVideos": 1,
     "testFish": 40, "seconds": 1.0}))
+)";
+
+// Finds one fish on every frame of the video it is asked for.
+const char* const Detector = R"(
+import argparse, json, pathlib
+p = argparse.ArgumentParser()
+p.add_argument("--source"); p.add_argument("--output"); p.add_argument("--clip", type=int, default=0)
+a, _ = p.parse_known_args()
+clips = json.loads((pathlib.Path(a.source) / "sequence.json").read_text(encoding="utf-8"))["clips"]
+first = 1; rows = []
+for number, clip in enumerate(clips, 1):
+    if a.clip in (0, number):
+        rows += [[frame, 1, 0, 0.5, 100, 60, 140, 90] for frame in range(first, first + clip["frames"])]
+    first += clip["frames"]
+pathlib.Path(a.output).write_text(json.dumps({
+    "format": "aquatrack-analysis", "frames": first - 1, "model": {"name": "Stub"}, "elapsedSeconds": 1,
+    "classes": ["Fish"], "observations": rows}))
 )";
 
 }  // namespace
@@ -237,6 +257,67 @@ int main(int argc, char* argv[])
     request.media = {root.filePath(QStringLiteral("north.mp4"))};
     run();
     requireTest(failure.contains(QStringLiteral("two videos")), "one video cannot test itself");
+
+    // ---- Detecting in one video of a sequence -----------------------------------------
+    {
+        write(request.packageRoot + QStringLiteral("/aquatrack/analyze.py"), Detector);
+        aquatrack::media::VideoSequenceManifest manifest;
+        manifest.name = QStringLiteral("Dive");
+        for (const char* name : {"north", "south"}) {  // frames 1-6, 7-14
+            aquatrack::media::VideoInfo info;
+            requireTest(aquatrack::media::probeVideo(root.filePath(QLatin1String(name) + QStringLiteral(".mp4")), info),
+                        "probe");
+            manifest.clips.push_back(info);
+        }
+        const QString folder = root.filePath(QStringLiteral("Dive"));
+        requireTest(manifest.save(folder), "sequence");
+        const auto fish = [](int frame, int track, bool checked) {
+            aquatrack::domain::Observation box;
+            box.id = "Dive:" + std::to_string(frame) + ":" + std::to_string(track);
+            box.videoId = "Dive";
+            box.frameIndex = frame;
+            box.localTrackId = track;
+            box.box = {10, 10, 40, 40};
+            box.className = "Fish";
+            box.confidence = 0.5F;
+            box.humanVerified = checked;
+            return box;
+        };
+        const QString path = root.filePath(QStringLiteral("dive.json"));
+        {
+            aquatrack::data::JsonObservationRepository dive(path);
+            requireTest(dive.open(error) &&
+                            dive.moveVideo("Dive", "Dive", std::vector{fish(2, 1, false), fish(9, 2, true), fish(11, 3, false)},
+                                           {9}, error) &&
+                            dive.setDetector("Dive", aquatrack::data::DetectorRun{"first", "First", 1}, error),
+                        "earlier analysis");
+        }
+        ReviewPage page;
+        page.show();
+        requireTest(page.setObservationStore(path) && page.loadSequence(folder), "open");
+        aquatrack::application::AnalysisRequest analysis;
+        analysis.python = request.python;
+        analysis.packageRoot = request.packageRoot;
+        analysis.modelId = QStringLiteral("second");
+        analysis.output = root.filePath(QStringLiteral("dive.results.json"));
+        analysis.clip = 2;
+        page.startAnalysis(analysis);
+        requireTest(waitFor([&] { return !page.isAnalysisRunning(); }), "it runs");
+        requireTest(page.storedCompleteFrames(QStringLiteral("Dive")) == std::set<std::int64_t>{9},
+                    "the complete frame stays complete");
+        std::set<std::int64_t> added;
+        bool first = false;
+        bool stale = false;
+        for (const auto& box : page.observations()) {
+            if (box.box.x1 > 50)
+                added.insert(box.frameIndex);
+            first = first || box.frameIndex == 2;
+            stale = stale || (box.frameIndex == 11 && box.box.x1 < 50);
+        }
+        requireTest(added == std::set<std::int64_t>{7, 8, 10, 11, 12, 13, 14}, "only that video, but its complete frame");
+        requireTest(first && !stale, "the other video is untouched");
+        requireTest(page.detectionRun().modelId == "first", "which still comes from the earlier run");
+    }
 
     // ---- The window ------------------------------------------------------------------
     aquatrack::ui::RetrainDialog dialog(nullptr);

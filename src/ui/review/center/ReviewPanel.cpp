@@ -1,5 +1,7 @@
 #include "ui/review/center/ReviewPanel.h"
 
+#include "application/Retraining.h"
+
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
 #include "ui/common/SectionHeader.h"
@@ -623,6 +625,14 @@ QWidget* ReviewPanel::buildHeader()
     // (Tools and Import annotations live in the window's command bar; the
     // header keeps the one primary action.)
 
+    // Next to detection, since it is how detection gets better.
+    m_retrain = textButton(QString(), header);
+    m_retrain->setObjectName(QStringLiteral("retrainModel"));
+    setLabelIcon(m_retrain, Glyph::Train, 15, palette::TextSecondary, palette::TextPrimary);
+    connect(m_retrain, &QPushButton::clicked, this, &ReviewPanel::retrainRequested);
+    row->addWidget(m_retrain, 0, Qt::AlignVCenter);
+    updateRetrainButton();
+
     // Detect & track with its detector as one split button: the action on
     // the left, which model runs it on the right.
     auto* split = new QFrame(header);
@@ -826,6 +836,41 @@ void ReviewPanel::updateDetectorButton()
     m_detector->updateGeometry();
 }
 
+void ReviewPanel::setTrainingReady(int frames)
+{
+    m_trainingFrames = frames;
+    updateRetrainButton();
+}
+
+void ReviewPanel::setRetraining(std::optional<int> percent)
+{
+    m_retraining = percent;
+    updateRetrainButton();
+}
+
+void ReviewPanel::updateRetrainButton()
+{
+    const int needed = aquatrack::application::MinimumRetrainFrames;
+    QString text = QStringLiteral("Retrain");
+    QString tip = QStringLiteral("Teach the detector with your %1 complete frames, and see whether it got better")
+                      .arg(m_trainingFrames);
+    if (m_retraining) {
+        text = QStringLiteral("Retraining");
+        if (*m_retraining >= 0)
+            text += QStringLiteral(" %1%").arg(*m_retraining);
+        tip = QStringLiteral("The detector is being retrained. Click to see how far it is, or to stop it.");
+    } else if (m_trainingFrames < needed) {
+        if (!m_compactHeader)
+            text += QStringLiteral("  %1/%2").arg(m_trainingFrames).arg(needed);
+        tip = QStringLiteral("Retrain: teach the detector with frames you have checked.\n%1 of the %2 it needs are "
+                             "complete: box every fish in a frame, then press F.")
+                  .arg(m_trainingFrames)
+                  .arg(needed);
+    }
+    m_retrain->setText(text);
+    m_retrain->setToolTip(tip);
+}
+
 void ReviewPanel::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
@@ -855,6 +900,7 @@ void ReviewPanel::setCompactHeader(bool compact)
     m_compactHeader = compact;
     m_analyze->setText(compact ? QStringLiteral("Detect") : QStringLiteral("Detect && track"));
     updateDetectorButton();
+    updateRetrainButton();
     m_source->setVisible(!m_sourceText.isEmpty() && !compact);
 }
 

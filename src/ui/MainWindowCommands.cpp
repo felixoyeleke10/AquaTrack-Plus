@@ -309,7 +309,7 @@ void MainWindow::buildCommands() {
   // the model; the snapshot camera sits with the video's transport.)
   m_pageCommands[int(Page::Review)] = {selectTool,       drawTool,     nullptr, accept,  reject,
                                        split,            deleteBox,    relabel, nullptr, frameComplete,
-                                       exportTraining,   retrain,      nullptr, undo,    redo,    nullptr,
+                                       exportTraining,   nullptr,      undo,    redo,    nullptr,
                                        previousDoubtful, nextDoubtful, nullptr, importAnnotations};
   m_pageCommands[int(Page::Analytics)] = {exportSummary};
   m_pageCommands[int(Page::Datasets)] = {scanDatasets, refreshDatasets, nullptr, addFromDatasets};
