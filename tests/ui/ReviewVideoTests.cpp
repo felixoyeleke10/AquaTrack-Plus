@@ -13,7 +13,7 @@
 #include "ui/AppStyle.h"
 #include "application/controllers/SettingsController.h"
 #include "ui/MainWindow.h"
-#include "ui/common/InspectorTabs.h"
+#include "ui/common/InspectorSections.h"
 #include "ui/review/ReviewPage.h"
 #include "ui/videos/VideosPage.h"
 
@@ -117,7 +117,7 @@ int captureDemo()
     settle(2500);  // frame, filmstrip thumbnails
     screenshot(window, QStringLiteral("review.png"));
     // Every tab of the right panel, with a fish picked.
-    if (auto* tabs = window.findChild<aquatrack::ui::InspectorTabs*>()) {
+    if (auto* tabs = window.findChild<aquatrack::ui::InspectorSections*>()) {
         for (int page = 1; page < tabs->pageCount(); ++page) {
             tabs->setCurrentPage(page);
             settle(100);

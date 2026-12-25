@@ -60,6 +60,29 @@ void SectionHeader::setChevronAtEnd()
     update();
 }
 
+void SectionHeader::setContentsInset(int left)
+{
+    layout()->setContentsMargins(left, 3, kChevronBox + 14, 3);
+}
+
+void SectionHeader::setTip(const QString& tip)
+{
+    m_tip = tip;
+    updateTip();
+}
+
+void SectionHeader::changeEvent(QEvent* event)
+{
+    if (event->type() == QEvent::EnabledChange) {
+        if (m_title)
+            m_title->setStyleSheet(isEnabled() ? QString()
+                                               : QStringLiteral("color:%1").arg(palette::TextDim.name()));
+        setCursor(isEnabled() ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        update();
+    }
+    QWidget::changeEvent(event);
+}
+
 void SectionHeader::toggle()
 {
     m_expanded = !m_expanded;
@@ -70,14 +93,14 @@ void SectionHeader::toggle()
 
 void SectionHeader::updateTip()
 {
-    setToolTip(m_expanded ? QStringLiteral("Collapse") : QStringLiteral("Expand"));
+    setToolTip(!m_tip.isEmpty() ? m_tip : m_expanded ? QStringLiteral("Collapse") : QStringLiteral("Expand"));
 }
 
 void SectionHeader::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    if (m_hovered || hasFocus()) {
+    if (isEnabled() && (m_hovered || hasFocus())) {
         painter.setPen(Qt::NoPen);
         painter.setBrush(palette::SurfaceRaised);
         painter.drawRoundedRect(QRectF(rect()).adjusted(0, m_divider ? 2 : 0, 0, 0), 8, 8);
@@ -89,7 +112,7 @@ void SectionHeader::paintEvent(QPaintEvent*)
                          : m_chevronAtEnd ? width() - kChevronBox / 2.0 - 8
                                           : kChevronBox / 2.0 + 2,
                          m_title ? m_title->geometry().center().y() + 1.0 : height() / 2.0);
-    QPen pen(m_hovered ? palette::TextPrimary : palette::TextSecondary, 1.6, Qt::SolidLine,
+    QPen pen(!isEnabled() ? palette::Line : m_hovered ? palette::TextPrimary : palette::TextSecondary, 1.6, Qt::SolidLine,
              Qt::RoundCap, Qt::RoundJoin);
     painter.setPen(pen);
     painter.setBrush(Qt::NoBrush);

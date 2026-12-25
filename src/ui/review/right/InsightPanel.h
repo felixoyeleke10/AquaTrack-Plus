@@ -19,13 +19,12 @@ class QPushButton;
 
 namespace aquatrack::ui {
 class Badge;
-class InspectorTabs;
-class LineChart;
+class InspectorSections;
 }
 
 // Right rail, an inspector of the moment under review and the tools to fix
-// it, one tab per concern: what is annotated in this frame (and its edits),
-// likely identity switches, and detection confidence. Whole-sequence lists
+// it, one section per concern: what is annotated in this frame (and its edits),
+// what is left to check, likely identity switches and duplicates. Whole-sequence lists
 // (tracks, events, charts) live in the tabs under the timeline instead.
 class InsightPanel final : public QFrame {
     Q_OBJECT
@@ -36,16 +35,14 @@ public:
     void setIdSwitches(const std::vector<aquatrack::analytics::IdSwitchCandidate>& candidates);
     // Tracks that may be one fish boxed twice, the closest first.
     void setDuplicates(std::vector<aquatrack::application::DuplicatePair> pairs);
-    // The pair on show while its tab is open, nullptr otherwise.
+    // The pair on show while its section is open, nullptr otherwise.
     [[nodiscard]] const aquatrack::application::DuplicatePair* shownDuplicate() const;
     // A frame came up: the picture of the pair, if it is the one it needs.
     // Boxes are in pixels of `sourceSize`.
     void setFramePicture(int frame, const QImage& image, const QSize& sourceSize);
     void showDuplicatesPage();
-    void setConfidenceSeries(const QVector<double>& values, double latest);
-    // Figures under the confidence chart; `observations` 0 shows none.
-    void setQuality(double meanConfidence, double lowConfidenceShare, double verifiedShare,
-                    int observations);
+    // Boxes nobody has confirmed yet.
+    void setUncheckedBoxes(int boxes);
     // Per-track reliability, and the run's detection threshold (0 unknown):
     // the In frame list shows each fish's track verdict and marks boxes the
     // tracker kept below the threshold. Call before setCurrentObservations.
@@ -54,7 +51,7 @@ public:
     void setEditingEnabled(bool enabled);
     void setHistoryState(bool canUndo, bool canRedo, bool dirty);
 
-    // ---- Evidence for one fish (shown under the tabs)
+    // ---- Evidence for one fish (shown under the sections)
     struct EvidencePoint {
         qint64 frame = 0;
         float confidence = 0.0F;
@@ -132,7 +129,6 @@ private:
     void showDuplicate(int row);
     void refreshDuplicate();
     void answerDuplicate(bool sameFish);
-    QWidget* buildConfidencePage();
     QWidget* buildEvidenceCard();
     void rebuildQueue();
     void showQueueEmptyState();
@@ -151,12 +147,11 @@ private:
 
     QHash<qint64, aquatrack::application::TrackQuality> m_trackQuality;
     double m_threshold = 0.0;
-    aquatrack::ui::InspectorTabs* m_tabs = nullptr;
+    aquatrack::ui::InspectorSections* m_sections = nullptr;
     int m_framePage = -1;
     int m_queuePage = -1;
     int m_switchPage = -1;
     int m_duplicatePage = -1;
-    int m_confidencePage = -1;
     qint64 m_focusTrack = 0;
 
     // ---- Review queue: unverified tracks, most doubtful first
@@ -216,12 +211,6 @@ private:
     QPushButton* m_swapPair = nullptr;
     QListWidget* m_pairList = nullptr;
     QCheckBox* m_loosePairs = nullptr;
-
-    // ---- Confidence
-    aquatrack::ui::LineChart* m_confidenceChart = nullptr;
-    QLabel* m_meanConfidence = nullptr;
-    QLabel* m_lowConfidence = nullptr;
-    QLabel* m_verified = nullptr;
 
     bool m_editingEnabled = false;
 };

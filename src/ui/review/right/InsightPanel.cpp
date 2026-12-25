@@ -1,9 +1,8 @@
 #include "ui/review/right/InsightPanel.h"
 
 #include "ui/AppTheme.h"
-#include "ui/common/Charts.h"
 #include "ui/common/Glyphs.h"
-#include "ui/common/InspectorTabs.h"
+#include "ui/common/InspectorSections.h"
 #include "ui/common/Widgets.h"
 
 #include <QCheckBox>
@@ -310,7 +309,8 @@ public:
     explicit PairPicture(QWidget* parent) : QWidget(parent)
     {
         setProperty("role", "bare");
-        setFixedHeight(210);
+        setMinimumHeight(110);
+        setMaximumHeight(210);
     }
 
     void setBoxes(const QRectF& keep, const QRectF& drop, const QColor& keepColour, const QColor& dropColour)
@@ -327,6 +327,7 @@ public:
         m_source = sourceSize.isEmpty() ? image.size() : sourceSize;
         update();
     }
+    [[nodiscard]] QSize sizeHint() const override { return {0, 210}; }
     [[nodiscard]] bool hasImage() const { return !m_image.isNull(); }
 
 protected:
@@ -456,25 +457,22 @@ InsightPanel::InsightPanel(QWidget* parent) : QFrame(parent)
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(12);
-    // The tabs and what they show are one card.
+    // Every section is in one card.
     auto* panel = card(this);
     auto* panelBody = new QVBoxLayout(panel);
     panelBody->setContentsMargins(1, 1, 1, 1);
-    m_tabs = new InspectorTabs(panel);
-    panelBody->addWidget(m_tabs);
-    m_framePage = m_tabs->addPage(QStringLiteral("In frame"), buildFramePage(),
+    m_sections = new InspectorSections(panel);
+    panelBody->addWidget(m_sections);
+    m_framePage = m_sections->addPage(QStringLiteral("In frame"), buildFramePage(),
                                   QStringLiteral("What is annotated in this frame, and its edits"));
-    m_queuePage = m_tabs->addPage(QStringLiteral("To check"), buildQueuePage(),
+    m_queuePage = m_sections->addPage(QStringLiteral("To check"), buildQueuePage(),
                                   QStringLiteral("Unverified tracks, most doubtful first: A accepts, "
                                                  "R rejects"));
-    m_switchPage = m_tabs->addPage(QStringLiteral("Switches"), buildSwitchPage(),
+    m_switchPage = m_sections->addPage(QStringLiteral("ID switches"), buildSwitchPage(),
                                    QStringLiteral("Tracks that are probably the same animal"));
-    m_duplicatePage = m_tabs->addPage(QStringLiteral("Duplicates"), buildDuplicatePage(),
+    m_duplicatePage = m_sections->addPage(QStringLiteral("Duplicates"), buildDuplicatePage(),
                                       QStringLiteral("Fish that may have been boxed twice"));
-    m_confidencePage = m_tabs->addPage(QStringLiteral("Scores"),
-                                       buildConfidencePage(),
-                                       QStringLiteral("How sure the detector was, over time"));
-    connect(m_tabs, &InspectorTabs::currentPageChanged, this, [this](int page) {
+    connect(m_sections, &InspectorSections::currentPageChanged, this, [this](int page) {
         if (page != m_duplicatePage)
             return;
         m_pairList->setFocus();
@@ -487,8 +485,7 @@ InsightPanel::InsightPanel(QWidget* parent) : QFrame(parent)
     setCurrentObservations({});
     setIdSwitches({});
     setDuplicates({});
-    setConfidenceSeries({}, 0.0);
-    setQuality(0, 0, 0, 0);
+    setUncheckedBoxes(0);
 }
 
 // ------------------------------------------------------------ In this frame
@@ -642,8 +639,8 @@ void InsightPanel::setIdSwitches(const std::vector<analytics::IdSwitchCandidate>
     const bool any = !m_candidates.empty();
     m_switchEmpty->setVisible(!any);
     m_switchContent->setVisible(any);
-    m_tabs->setPageCount(m_switchPage, int(m_candidates.size()));
-    m_tabs->setPageEnabled(m_switchPage, any);
+    m_sections->setPageCount(m_switchPage, int(m_candidates.size()));
+    m_sections->setPageEnabled(m_switchPage, any);
 
     const int keep = std::clamp(m_selectedSwitch, 0, std::max(0, int(m_candidates.size()) - 1));
     {
@@ -731,8 +728,8 @@ QWidget* InsightPanel::buildDuplicatePage()
     m_pairList = rowList(QStringLiteral("duplicatePairs"), page);
     m_pairList->setItemDelegate(new SwitchDelegate(m_pairList));
     m_pairList->installEventFilter(this);
+    m_pairList->setMinimumHeight(kRow * 2);
     column->addWidget(m_pairList, 1);
-    column->addStretch();
     m_loosePairs = new QCheckBox(page);
     m_loosePairs->setObjectName(QStringLiteral("loosePairs"));
     m_loosePairs->setToolTip(QStringLiteral("Pairs whose boxes match by less than half. More of these are two fish."));
@@ -768,7 +765,7 @@ void InsightPanel::fillDuplicates()
     const QLocale locale = QLocale::system();
     m_loosePairs->setText(QStringLiteral("Include %1 looser matches").arg(locale.toString(loose)));
     m_loosePairs->setVisible(loose > 0);
-    m_tabs->setPageCount(m_duplicatePage, close);
+    m_sections->setPageCount(m_duplicatePage, close);
 
     // Stay on the pair on show, or else at the same place in the list: after
     // an answer that is the next pair.
@@ -868,7 +865,7 @@ void InsightPanel::answerDuplicate(bool sameFish)
 
 const aquatrack::application::DuplicatePair* InsightPanel::shownDuplicate() const
 {
-    return m_pairShown && m_tabs->currentPage() == m_duplicatePage ? &m_pair : nullptr;
+    return m_pairShown && m_sections->currentPage() == m_duplicatePage ? &m_pair : nullptr;
 }
 
 void InsightPanel::setFramePicture(int frame, const QImage& image, const QSize& sourceSize)
@@ -877,79 +874,11 @@ void InsightPanel::setFramePicture(int frame, const QImage& image, const QSize& 
         m_pairPicture->setImage(image, sourceSize);
 }
 
-void InsightPanel::showDuplicatesPage() { m_tabs->setCurrentPage(m_duplicatePage); }
+void InsightPanel::showDuplicatesPage() { m_sections->setCurrentPage(m_duplicatePage); }
 
-// ------------------------------------------------------------- Confidence
-
-QWidget* InsightPanel::buildConfidencePage()
+void InsightPanel::setUncheckedBoxes(int boxes)
 {
-    auto* content = bare(nullptr);
-    auto* column = new QVBoxLayout(content);
-    column->setContentsMargins(12, 12, 12, 12);
-    column->setSpacing(12);
-
-    auto* chartCard = bare(content);
-    auto* chartBody = new QVBoxLayout(chartCard);
-    chartBody->setContentsMargins(0, 0, 0, 0);
-    chartBody->setSpacing(8);
-    chartBody->addWidget(sectionLabel(QStringLiteral("Mean confidence over time"), chartCard));
-    m_confidenceChart = new LineChart(chartCard);
-    m_confidenceChart->setEmptyText(QStringLiteral("Open a sequence"));
-    m_confidenceChart->setMinimumHeight(170);
-    chartBody->addWidget(m_confidenceChart);
-    column->addWidget(chartCard);
-
-    column->addWidget(divider(content));
-    auto* figuresCard = bare(content);
-    auto* figures = new QGridLayout(figuresCard);
-    figures->setContentsMargins(0, 0, 0, 0);
-    figures->setHorizontalSpacing(18);
-    figures->setVerticalSpacing(1);
-    m_meanConfidence = stat(figures, 0, QStringLiteral("Mean"), figuresCard);
-    m_lowConfidence = stat(figures, 1, QStringLiteral("Below 0.5"), figuresCard);
-    m_verified = stat(figures, 2, QStringLiteral("Verified"), figuresCard);
-    m_lowConfidence->setToolTip(QStringLiteral("Share of boxes the detector was less than 50% sure of"));
-    m_verified->setToolTip(QStringLiteral("Share of boxes a reviewer has confirmed"));
-    figures->setColumnStretch(3, 1);
-    column->addWidget(figuresCard);
-
-    auto* note = typedLabel(
-        QStringLiteral("Dips mark stretches worth reviewing first: murky water, crowding or "
-                       "unfamiliar species. Use Minimum confidence under Display to hide "
-                       "weak boxes."),
-        "dim", content);
-    note->setWordWrap(true);
-    column->addWidget(note);
-    column->addStretch();
-    return scrollPage(content, nullptr);
-}
-
-void InsightPanel::setConfidenceSeries(const QVector<double>& values, double latest)
-{
-    ChartSeries series;
-    series.name = QStringLiteral("Mean confidence");
-    series.color = palette::Accent;
-    series.filled = true;
-    series.values = values;
-    m_confidenceChart->setSeries({series});
-    m_confidenceChart->setValueBadge(values.isEmpty() ? QString()
-                                                      : QString::number(latest, 'f', 2));
-    m_tabs->setPageEnabled(m_confidencePage, !values.isEmpty());
-}
-
-void InsightPanel::setQuality(double meanConfidence, double lowConfidenceShare,
-                              double verifiedShare, int observations)
-{
-    const bool any = observations > 0;
-    m_meanConfidence->setText(any ? QString::number(meanConfidence, 'f', 2) : QStringLiteral("—"));
-    m_lowConfidence->setText(any ? percent(lowConfidenceShare) : QStringLiteral("—"));
-    m_lowConfidence->setStyleSheet(QStringLiteral("font-weight:600;color:%1")
-                                       .arg((any && lowConfidenceShare > 0.25 ? palette::Warning
-                                                                              : palette::TextPrimary)
-                                                .name()));
-    // Rounded down: 100% only when nothing is left to check.
-    m_verified->setText(any ? QStringLiteral("%1%").arg(int(verifiedShare * 100)) : QStringLiteral("—"));
-    m_unchecked = any ? qRound((1.0 - verifiedShare) * observations) : 0;
+    m_unchecked = boxes;
     showQueueEmptyState();
 }
 
@@ -1063,7 +992,8 @@ void InsightPanel::rebuildQueue()
             auto* item = new QListWidgetItem(QStringLiteral("ID %1").arg(track->trackId));
             item->setData(kTrackRole, track->trackId);
             item->setData(kColourRole, trackColor(int(track->trackId)));
-            item->setData(kSpeciesRole, QStringLiteral("%1 frames").arg(track->boxes));
+            item->setData(kSpeciesRole, track->boxes == 1 ? QStringLiteral("1 frame")
+                                                          : QStringLiteral("%1 frames").arg(track->boxes));
             item->setData(kConfidenceRole, track->score);
             item->setData(kReliabilityRole, int(track->reliability));
             item->setToolTip(QStringLiteral("Track score %1 (0-1): how far it can be trusted "
@@ -1074,7 +1004,7 @@ void InsightPanel::rebuildQueue()
                 m_queue->setCurrentItem(item);
         }
     }
-    m_tabs->setPageCount(m_queuePage, int(pending.size()));
+    m_sections->setPageCount(m_queuePage, int(pending.size()));
     m_queueHead->setVisible(!pending.isEmpty());
     m_queueSummary->setText(QStringLiteral("Most doubtful first  ·  A accepts, R rejects"));
     m_queue->setVisible(!pending.isEmpty());
@@ -1262,12 +1192,12 @@ void InsightPanel::stepQueue(int delta)
                                 : std::clamp(current + delta, 0, m_queue->count() - 1);
     m_queue->clearSelection();
     m_queue->setCurrentRow(row);  // jumps to the track's best frame
-    m_tabs->setCurrentPage(m_queuePage);
+    m_sections->setCurrentPage(m_queuePage);
 }
 
 void InsightPanel::showFramePage()
 {
-    m_tabs->setCurrentPage(m_framePage);
+    m_sections->setCurrentPage(m_framePage);
 }
 
 int InsightPanel::queueSize() const
@@ -1483,7 +1413,7 @@ void InsightPanel::setCurrentObservations(
                                          [](const auto& item) { return !item.humanVerified; });
     m_frameSummary->setText(unchecked > 0 ? QStringLiteral("%1 of %2 to check").arg(unchecked).arg(observations.size())
                                           : QStringLiteral("All checked"));
-    m_tabs->setPageCount(m_framePage, int(observations.size()));
+    m_sections->setPageCount(m_framePage, int(observations.size()));
 }
 
 void InsightPanel::setEditingEnabled(bool enabled)

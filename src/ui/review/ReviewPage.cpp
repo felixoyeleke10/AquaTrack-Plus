@@ -40,6 +40,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <future>
 #include <cmath>
 #include <exception>
 #include <iterator>
@@ -2081,17 +2082,8 @@ void ReviewPage::refreshProgress()
     const auto& all = allObservations();
     if (all.empty())
         return;
-    double confidenceSum = 0.0;
-    std::size_t weak = 0;
-    std::size_t verified = 0;
-    for (const auto& observation : all) {
-        confidenceSum += observation.confidence;
-        weak += observation.confidence < 0.5F ? 1 : 0;
-        verified += observation.humanVerified ? 1 : 0;
-    }
-    const double count = double(all.size());
-    m_insightPanel->setQuality(confidenceSum / count, double(weak) / count,
-                               double(verified) / count, int(all.size()));
+    const auto verified = std::count_if(all.begin(), all.end(), [](const auto& item) { return item.humanVerified; });
+    m_insightPanel->setUncheckedBoxes(int(all.size()) - int(verified));
     m_totals.verified = int(verified);
     m_surveyPanel->setTotals(m_totals);
 }
@@ -2106,8 +2098,7 @@ void ReviewPage::rebuildAnalytics()
         m_reviewPanel->timeline()->setLanes({});
         m_reviewPanel->timeline()->setMarkers({});
         m_reviewPanel->timeline()->setLinks({});
-        m_insightPanel->setConfidenceSeries({}, 0.0);
-        m_insightPanel->setQuality(0, 0, 0, 0);
+        m_insightPanel->setUncheckedBoxes(0);
         m_insightPanel->setIdSwitches({});
         m_insightPanel->setDuplicates({});
         m_trackQuality.clear();
@@ -2118,17 +2109,25 @@ void ReviewPage::rebuildAnalytics()
         return;
     }
 
+    // These only read the boxes, so they run at the same time: one after the
+    // other they take over a second on a large sequence.
+    auto spansReady = std::async(std::launch::async, [&all] { return analytics::trackSpans(all); });
+    auto peakReady = std::async(std::launch::async, [&all] { return analytics::peakConcurrentTracks(all); });
+    auto switchesReady = std::async(std::launch::async, [&all] { return analytics::idSwitchCandidates(all); });
+    auto duplicatesReady = std::async(std::launch::async, [&all, &answers = m_duplicateAnswers] {
+        return aquatrack::application::findDuplicateTracks(all, answers);
+    });
     refreshTrackQuality();
 
     const auto summary = analytics::summarize(all);
-    const auto spans = analytics::trackSpans(all);
-    const auto peak = analytics::peakConcurrentTracks(all);
+    const auto spans = spansReady.get();
+    const auto peak = peakReady.get();
 
     // Aim for roughly forty bins across the sequence, whatever its length.
     const auto sequenceMs = timestampFor(m_sequenceFrames);
     const auto binWidth = std::max<domain::TimestampMs>(1, sequenceMs / 40);
-    const auto bins = analytics::binObservations(all, binWidth);
-    m_idSwitches = analytics::idSwitchCandidates(all);
+    m_idSwitches = switchesReady.get();
+    auto duplicates = duplicatesReady.get();
     const auto events = analytics::notableEvents(all, binWidth, &m_idSwitches);
 
 
@@ -2217,26 +2216,7 @@ void ReviewPage::rebuildAnalytics()
     m_reviewPanel->timeline()->setMarkers(std::move(markers));
 
     m_insightPanel->setIdSwitches(m_idSwitches);
-    refreshDuplicates();
-
-    // Mean confidence per bin.
-    std::map<std::size_t, std::pair<double, std::size_t>> perBin;
-    for (const auto& observation : all) {
-        const auto index =
-            std::size_t((observation.timestampMs - summary.firstObservationMs) / binWidth);
-        auto& entry = perBin[index];
-        entry.first += observation.confidence;
-        ++entry.second;
-    }
-    QVector<double> confidence;
-    for (std::size_t index = 0; index < bins.size(); ++index) {
-        const auto found = perBin.find(index);
-        confidence.push_back(found == perBin.end() || found->second.second == 0
-                                 ? 0.0
-                                 : found->second.first / double(found->second.second));
-    }
-    m_insightPanel->setConfidenceSeries(
-        confidence, confidence.isEmpty() ? 0.0 : confidence.last());
+    m_insightPanel->setDuplicates(std::move(duplicates));
 
     // Species present, for the left-rail filter.
     QVector<QPair<int, QString>> species;

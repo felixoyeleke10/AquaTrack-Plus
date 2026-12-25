@@ -27,6 +27,10 @@ public:
     // The chevron at the right edge, so the title lines up with what is
     // under it.
     void setChevronAtEnd();
+    // Where the title starts, from the left edge (with the chevron at the end).
+    void setContentsInset(int left);
+    // What the section is for, instead of "Expand" / "Collapse".
+    void setTip(const QString& tip);
 
 signals:
     // The reviewer folded or unfolded the section.
@@ -42,7 +46,9 @@ protected:
 private:
     void toggle();
     void updateTip();
+    void changeEvent(QEvent* event) override;
 
+    QString m_tip;
     QLabel* m_title = nullptr;
     QLabel* m_detail = nullptr;
     bool m_expanded = true;

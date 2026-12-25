@@ -113,7 +113,7 @@ public:
     void redoEdit();
     void saveEdits();
     void selectAllInFrame();
-    void showDuplicates();  // the Duplicates tab
+    void showDuplicates();  // the Duplicates section
     void clearFishSelection();
     void stepDoubtful(int delta);
     void importAnnotationsFromFile();
