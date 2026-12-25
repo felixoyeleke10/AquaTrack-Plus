@@ -117,39 +117,7 @@ bool AnalysisRunner::locatePython(const QString& configured, QString* python, QS
 
 void AnalysisRunner::start(const AnalysisRequest& request)
 {
-    if (isRunning())
-        return;
-    delete m_process;
-    m_process = new QProcess(this);
-    m_buffer.clear();
-    m_stderrTail.clear();
-    m_reportedError.clear();
-    m_stage.clear();
-    m_cancelled = false;
-    m_loggedTenth = -1;
-    m_clock.start();
-    m_output = request.output;
-    QFile::remove(m_output);
-
-    auto environment = QProcessEnvironment::systemEnvironment();
-    if (!request.packageRoot.isEmpty()) {
-        const QString existing = environment.value(QStringLiteral("PYTHONPATH"));
-        environment.insert(QStringLiteral("PYTHONPATH"),
-                           existing.isEmpty() ? QDir::toNativeSeparators(request.packageRoot)
-                                              : QDir::toNativeSeparators(request.packageRoot) +
-                                                    QDir::listSeparator() + existing);
-    }
-    environment.insert(QStringLiteral("PYTHONUNBUFFERED"), QStringLiteral("1"));
-    environment.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
-    // Ultralytics must not try to pip-install packages from inside the app.
-    environment.insert(QStringLiteral("YOLO_AUTOINSTALL"), QStringLiteral("False"));
-    environment.insert(QStringLiteral("YOLO_OFFLINE"), QStringLiteral("True"));
-    m_process->setProcessEnvironment(environment);
-    if (!request.packageRoot.isEmpty())
-        m_process->setWorkingDirectory(QFileInfo(request.packageRoot).absolutePath());
-
-    QStringList arguments{QStringLiteral("-u"), QStringLiteral("-m"), QStringLiteral("aquatrack.analyze"),
-                          QStringLiteral("--source"), request.source,
+    QStringList arguments{QStringLiteral("--source"), request.source,
                           QStringLiteral("--weights"), request.weights,
                           QStringLiteral("--backend"), request.backend,
                           QStringLiteral("--model-name"), request.modelName,
@@ -163,7 +131,43 @@ void AnalysisRunner::start(const AnalysisRequest& request)
                           QStringLiteral("--max-missed"), QString::number(request.maximumMissed)};
     if (!request.classNames.isEmpty())
         arguments << QStringLiteral("--class-names") << request.classNames;
+    run({request.python, request.packageRoot, QStringLiteral("aquatrack.analyze"), arguments, request.output});
+}
 
+void AnalysisRunner::run(const PythonJob& job)
+{
+    if (isRunning())
+        return;
+    delete m_process;
+    m_process = new QProcess(this);
+    m_buffer.clear();
+    m_stderrTail.clear();
+    m_reportedError.clear();
+    m_stage.clear();
+    m_cancelled = false;
+    m_loggedTenth = -1;
+    m_clock.start();
+    m_output = job.output;
+    QFile::remove(m_output);
+
+    auto environment = QProcessEnvironment::systemEnvironment();
+    if (!job.packageRoot.isEmpty()) {
+        const QString existing = environment.value(QStringLiteral("PYTHONPATH"));
+        environment.insert(QStringLiteral("PYTHONPATH"),
+                           existing.isEmpty() ? QDir::toNativeSeparators(job.packageRoot)
+                                              : QDir::toNativeSeparators(job.packageRoot) +
+                                                    QDir::listSeparator() + existing);
+    }
+    environment.insert(QStringLiteral("PYTHONUNBUFFERED"), QStringLiteral("1"));
+    environment.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
+    // Ultralytics must not try to pip-install packages from inside the app.
+    environment.insert(QStringLiteral("YOLO_AUTOINSTALL"), QStringLiteral("False"));
+    environment.insert(QStringLiteral("YOLO_OFFLINE"), QStringLiteral("True"));
+    m_process->setProcessEnvironment(environment);
+    if (!job.packageRoot.isEmpty())
+        m_process->setWorkingDirectory(QFileInfo(job.packageRoot).absolutePath());
+
+    const QStringList arguments = QStringList{QStringLiteral("-u"), QStringLiteral("-m"), job.module} + job.arguments;
     connect(m_process, &QProcess::readyReadStandardOutput, this, &AnalysisRunner::readOutput);
     connect(m_process, &QProcess::readyReadStandardError, this, [this] {
         const auto lines = QString::fromUtf8(m_process->readAllStandardError())
@@ -195,12 +199,12 @@ void AnalysisRunner::start(const AnalysisRequest& request)
     });
     emit progress(0, 0, QStringLiteral("Starting Python..."));
     // The exact command, so a run can be repeated by hand in a terminal.
-    QStringList shown{request.python};
+    QStringList shown{job.python};
     for (const QString& argument : arguments)
         shown << (argument.contains(QLatin1Char(' ')) ? QLatin1Char('"') + argument + QLatin1Char('"')
                                                       : argument);
     say(shown.join(QLatin1Char(' ')), OutputKind::Command);
-    m_process->start(request.python, arguments, QIODevice::ReadOnly);
+    m_process->start(job.python, arguments, QIODevice::ReadOnly);
 }
 
 void AnalysisRunner::cancel()
@@ -241,14 +245,18 @@ void AnalysisRunner::readOutput()
             const int done = object.value(QStringLiteral("done")).toInt();
             const int total = object.value(QStringLiteral("total")).toInt();
             const double fps = object.value(QStringLiteral("fps")).toDouble();
-            QString text = QStringLiteral("Frame %1 of %2")
-                               .arg(QLocale::system().toString(done), QLocale::system().toString(total));
+            QString text = object.value(QStringLiteral("text")).toString();
+            if (text.isEmpty())
+                text = QStringLiteral("Frame %1 of %2")
+                           .arg(QLocale::system().toString(done), QLocale::system().toString(total));
             if (fps > 0.0 && total > done)
                 text += QStringLiteral("  ·  %1 fps  ·  ~%2 s left")
                             .arg(fps, 0, 'f', 0)
                             .arg(int(std::ceil((total - done) / fps)));
             emit progress(done, total, text);
             const int tenth = total > 0 ? std::clamp(done * 10 / total, 0, 10) : -1;
+            if (tenth < m_loggedTenth)
+                m_loggedTenth = -1;  // another stage
             if (tenth > m_loggedTenth) {
                 m_loggedTenth = tenth;
                 say(QStringLiteral("%1 %  ·  %2").arg(tenth * 10).arg(text), OutputKind::Info);
@@ -290,7 +298,7 @@ void AnalysisRunner::processFinished(int exitCode, QProcess::ExitStatus status)
             "\n\nThe Python interpreter is missing a package. Use the project's .venv "
             "(Settings → Python for detection) or install requirements into this one.");
     }
-    emit failed(message.isEmpty() ? QStringLiteral("Detection stopped unexpectedly (exit code %1)")
+    emit failed(message.isEmpty() ? QStringLiteral("Python stopped unexpectedly (exit code %1)")
                                         .arg(exitCode)
                                   : message);
 }

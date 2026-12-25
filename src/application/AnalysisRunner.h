@@ -44,6 +44,15 @@ enum class OutputKind {
     Success,
 };
 
+// One of the package's modules, run as `python -m <module> <arguments>`.
+struct PythonJob {
+    QString python;
+    QString packageRoot;
+    QString module;
+    QStringList arguments;
+    QString output;  // the file it writes on success
+};
+
 struct AnalysisResult {
     std::vector<domain::Observation> observations;
     QString modelName;
@@ -52,8 +61,9 @@ struct AnalysisResult {
     QStringList warnings;  // e.g. a damaged video read only part way
 };
 
-// Runs `python -m aquatrack.analyze` without blocking the UI, reporting its
-// JSON-lines progress, and reads the results it writes.
+// Runs `python -m aquatrack.analyze` (or another of the package's modules that
+// reports the same way) without blocking the UI, passing on its JSON-lines
+// progress, and reads the results it writes.
 class AnalysisRunner final : public QObject {
     Q_OBJECT
 
@@ -63,6 +73,7 @@ public:
 
     [[nodiscard]] bool isRunning() const;
     void start(const AnalysisRequest& request);
+    void run(const PythonJob& job);
     void cancel();
 
     // Finds an interpreter that can import aquatrack: `configured` if set,

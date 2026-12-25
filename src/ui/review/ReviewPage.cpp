@@ -1492,6 +1492,19 @@ void ReviewPage::toggleFrameComplete()
     emit commandStateChanged();
 }
 
+aquatrack::application::TrainingExportPlan ReviewPage::trainingPlan() const
+{
+    if (!m_repository)
+        return {};
+    return aquatrack::application::planTrainingFrames(m_projectMedia, m_repository->completeFrames(),
+                                                      m_trainingFolder, true);
+}
+
+void ReviewPage::appendLog(const QString& text, int kind)
+{
+    m_reviewPanel->activityLog()->append(text, LogView::Kind(kind));
+}
+
 void ReviewPage::exportForRetraining()
 {
     if (!m_repository || m_storePath.isEmpty()) {
@@ -1562,7 +1575,7 @@ void ReviewPage::exportForRetraining()
             error = QString::fromStdString(openError);
         } else {
             ok = aquatrack::application::exportTrainingSet(
-                media, repository, folder, 0.15,
+                media, repository, folder, aquatrack::application::HoldOutFraction,
                 [guard](int done, int total) {
                     if (guard && (done % 5 == 0 || done == total))
                         QMetaObject::invokeMethod(

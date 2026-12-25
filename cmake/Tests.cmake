@@ -215,6 +215,11 @@ target_include_directories(aquatrack-frame-complete-tests PRIVATE ${PROJECT_SOUR
 target_link_libraries(aquatrack-frame-complete-tests PRIVATE aquatrack-ui)
 add_test(NAME AquaTrackFrameComplete COMMAND aquatrack-frame-complete-tests)
 
+add_executable(aquatrack-retraining-tests tests/ui/RetrainingTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-retraining-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-retraining-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackRetraining COMMAND aquatrack-retraining-tests)
+
 add_executable(aquatrack-draw-box-tests tests/ui/DrawBoxTests.cpp tests/unit/native/TestSupport.h)
 target_include_directories(aquatrack-draw-box-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
 target_link_libraries(aquatrack-draw-box-tests PRIVATE aquatrack-ui)

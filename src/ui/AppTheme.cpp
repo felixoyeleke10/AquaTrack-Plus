@@ -211,6 +211,8 @@ QFrame[role="divider"]  { background: @lineSoft; border: none; max-height: 1px; 
 QWidget[role="bare"]    { background: transparent; }
 
 /* ---- Type scale ------------------------------------------------------ */
+QProgressBar#retrainBar { background: @surfaceRaised; border: none; border-radius: 3px; }
+QProgressBar#retrainBar::chunk { background: @accent; border-radius: 3px; }
 QLabel[type="display"]  { font-size: 28px; font-weight: 700; color: @text; }
 QLabel[type="title"]    { font-size: 20px; font-weight: 600; color: @text; }
 QLabel[type="subtitle"] { font-size: 16px; font-weight: 600; color: @text; }

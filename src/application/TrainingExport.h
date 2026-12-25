@@ -23,8 +23,18 @@ namespace aquatrack::application {
 // and the same video in two items counts once. With two or more videos, at
 // least one is held out for validation.
 //
+// Clips of one place filmed from one spot stay together too, as far as there
+// are places enough: tested where it was trained, a model looks far better
+// than it is elsewhere.
+//
+// Which side a video is on is kept in `picturesFolder`/split.json and never
+// changes: a video once trained on would flatter the model it is later used to
+// test. Only new videos are assigned.
+//
 // `picturesFolder` (the project's training/ folder) supplies pictures saved
 // when frames were marked; without one, frames are read from their media.
+inline constexpr double HoldOutFraction = 0.2;
+
 struct TrainingExportResult {
     int mediaItems = 0;   // with complete frames
     int frames = 0;       // images written
@@ -32,6 +42,7 @@ struct TrainingExportResult {
     int trainFrames = 0;
     int valFrames = 0;
     QStringList validationItems;  // the videos held out
+    int seenScenes = 0;   // of those, how many show a place that is trained on
     QStringList skipped;  // frames that could not be read, as "item frame N"
 };
 
@@ -41,6 +52,8 @@ struct TrainingExportPlan {
     int frames = 0;
     int boxes = 0;
     int videos = 0;           // separate videos the frames come from
+    int trainFrames = 0;      // how an export would divide them, if asked for
+    int valFrames = 0;
     QStringList unreachable;  // media with complete frames that can be read
                               // neither from their files nor from saved pictures
 };
@@ -48,11 +61,13 @@ struct TrainingExportPlan {
                                                     const data::JsonObservationRepository& store,
                                                     const QString& picturesFolder = {});
 // The same from the marks alone (boxes are not counted), so that it can run
-// off the UI thread while the store is in use.
+// off the UI thread while the store is in use. `divide`: also work out how an
+// export would divide them, which has to look at some of the pictures.
 using CompleteFrames = std::map<domain::VideoId, std::set<std::int64_t>>;
 [[nodiscard]] TrainingExportPlan planTrainingFrames(const QStringList& mediaPaths,
                                                     const CompleteFrames& marks,
-                                                    const QString& picturesFolder = {});
+                                                    const QString& picturesFolder = {},
+                                                    bool divide = false);
 
 // `progress(done, total)` is called as frames are written; returning false
 // cancels. Returns false (with `error`) if nothing could be written.

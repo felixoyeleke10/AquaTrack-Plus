@@ -1,6 +1,9 @@
 #include "ui/MainWindow.h"
 
 #include "application/AnalysisRunner.h"
+#include "application/Retraining.h"
+#include "application/TrainingExport.h"
+#include "ui/models/RetrainDialog.h"
 #include "application/AppState.h"
 #include "application/MediaImporter.h"
 #include "application/ModelImporter.h"
@@ -145,9 +148,35 @@ MainWindow::MainWindow(QWidget *parent)
   // app did stays readable after the page bar has moved on.
   connect(statusBar(), &QStatusBar::messageChanged, m_review, &ReviewPage::logStatus);
   // Saving, searching and detecting show bottom right while they run.
-  connect(m_review, &ReviewPage::activityChanged, m_dock, &NavigationDock::setActivity);
   auto &notices = aquatrack::ui::NoticeCenter::instance();
-  connect(m_review, &ReviewPage::activityChanged, &notices, &aquatrack::ui::NoticeCenter::setJob);
+  connect(m_review, &ReviewPage::activityChanged, this, [this](const QString &text, int percent) {
+    m_reviewActivity = text;
+    m_reviewPercent = percent;
+    showActivity();
+  });
+  m_retraining = new aquatrack::application::Retraining(this);
+  connect(m_retraining, &aquatrack::application::Retraining::progress, this,
+          [this](const QString &text, int percent) {
+            m_retrainActivity = QStringLiteral("Retraining · %1").arg(text);
+            m_retrainPercent = percent;
+            m_retrainDialog->showProgress(text, percent);
+            showActivity();
+          });
+  connect(m_retraining, &aquatrack::application::Retraining::output, m_review, &ReviewPage::appendLog);
+  connect(m_retraining, &aquatrack::application::Retraining::finished, this, &MainWindow::retrained);
+  connect(m_retraining, &aquatrack::application::Retraining::failed, this, [this](const QString &error) {
+    m_retrainActivity.clear();
+    showActivity();
+    if (error == QLatin1String("Cancelled")) {
+      m_retrainDialog->close();
+      statusBar()->showMessage(QStringLiteral("Retraining stopped; nothing was changed"), 5000);
+      return;
+    }
+    m_retrainDialog->showFailure(error);
+    m_retrainHistory.record(QStringLiteral("Retraining failed"), {}, error);
+    if (!m_retrainDialog->isVisible())
+      aquatrack::ui::notify::warning(this, QStringLiteral("Retraining did not finish"), error);
+  });
   // Messages that need no answer appear bottom right and stay listed behind
   // the bell; whatever is said there is also in the Review log.
   new aquatrack::ui::ToastHost(central, 56);
@@ -863,6 +892,14 @@ void MainWindow::changeEvent(QEvent *event) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
+  if (m_retraining->isRunning() &&
+      QMessageBox::question(this, QStringLiteral("Stop retraining?"),
+                            QStringLiteral("The detector is still being retrained. Closing AquaTrack+ stops it, and "
+                                           "it has to start again from the beginning."),
+                            QMessageBox::Close | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Close) {
+    event->ignore();
+    return;
+  }
   if (!m_review->maybeSaveAnnotations()) {
     event->ignore();
     return;
@@ -1367,6 +1404,11 @@ void MainWindow::editVideoSequence(const QString &folder) {
 void MainWindow::runAnalysis() {
   if (m_review->isAnalysisRunning() || !m_review->source().isOpen())
     return;
+  if (m_retraining->isRunning()) {
+    aquatrack::ui::notify::information(this, QStringLiteral("Retraining is using the graphics card"),
+                                       QStringLiteral("Detect & track can run when it has finished."));
+    return;
+  }
   const auto settings = m_settingsController->settings();
 
   // The detector: the active one if it is usable, else let the reviewer
@@ -1453,6 +1495,147 @@ void MainWindow::openSettings() {
   m_settingsWindow->raise();
   m_settingsWindow->activateWindow();
   m_header->setSettingsActive(true);
+}
+
+void MainWindow::showActivity() {
+  const bool review = !m_reviewActivity.isEmpty();
+  m_dock->setActivity(review ? m_reviewActivity : m_retrainActivity,
+                      review ? m_reviewPercent : m_retrainPercent);
+  // One job at a time is listed there: an autosave must not end the long one.
+  const bool retraining = !m_retrainActivity.isEmpty();
+  aquatrack::ui::NoticeCenter::instance().setJob(retraining ? m_retrainActivity : m_reviewActivity,
+                                                 retraining ? m_retrainPercent : m_reviewPercent);
+}
+
+void MainWindow::showRetraining() {
+  if (!m_projectController->project())
+    return;
+  if (!m_retrainDialog) {
+    m_retrainDialog = new aquatrack::ui::RetrainDialog(this);
+    connect(m_retrainDialog, &aquatrack::ui::RetrainDialog::startRequested, this, &MainWindow::startRetraining);
+    connect(m_retrainDialog, &aquatrack::ui::RetrainDialog::cancelRequested, m_retraining,
+            &aquatrack::application::Retraining::cancel);
+    connect(m_retrainDialog, &aquatrack::ui::RetrainDialog::useRequested, this, [this](const QString &modelId) {
+      if (m_projectController->projectPath() != m_retrainProject) {
+        aquatrack::ui::notify::information(
+            this, QStringLiteral("Another project is open"),
+            QStringLiteral("The new model belongs to %1. Open that project and choose it on the Models page.")
+                .arg(QFileInfo(m_retrainProject).completeBaseName()));
+        return;
+      }
+      if (chooseDetector(modelId, false)) {
+        m_history.record(QStringLiteral("Detector changed"), {}, modelId);
+        statusBar()->showMessage(QStringLiteral("This project now uses the retrained model"), 5000);
+      }
+    });
+  }
+  if (!m_retraining->isRunning()) {
+    if (!m_review->maybeSaveAnnotations())
+      return;
+    const auto plan = m_review->trainingPlan();
+    aquatrack::ui::RetrainDialog::Setup setup;
+    setup.trainFrames = plan.trainFrames;
+    setup.testFrames = plan.valFrames;
+    setup.videos = plan.videos;
+    setup.unreachable = plan.unreachable;
+    const auto *entry = m_modelController->find(effectiveDetectorId());
+    if (entry)
+      setup.detector = QString::fromStdString(entry->manifest.displayName);
+    const int needed = aquatrack::application::MinimumRetrainFrames;
+    if (!entry || !entry->isUsable())
+      setup.problem = QStringLiteral("Choose a detector on the Models page first: retraining improves one you have.");
+    else if (entry->manifest.backend != "ultralytics")
+      setup.problem = QStringLiteral("This detector cannot be retrained here. Choose a YOLO or RT-DETR model on the "
+                                     "Models page.");
+    else if (plan.frames < needed)
+      setup.problem =
+          QStringLiteral("At least %1 complete frames are needed, so %2 more. In Review, box every fish in a frame "
+                         "and press F. Pick frames from many videos: neighbouring frames teach little.")
+              .arg(needed)
+              .arg(needed - plan.frames);
+    else if (plan.videos < 2)
+      setup.problem = QStringLiteral("All the complete frames are from one video. Complete some in a second video, so "
+                                     "that the new model can be tested on footage it has not seen.");
+    else if (plan.trainFrames == 0 || plan.valFrames == 0)
+      setup.problem = QStringLiteral("The videos with complete frames are all kept for %1. Complete some frames in a "
+                                     "video you have not used yet.")
+                          .arg(plan.trainFrames == 0 ? QStringLiteral("testing") : QStringLiteral("training"));
+    else if (m_review->isAnalysisRunning())
+      setup.problem = QStringLiteral("Detect & track is using the graphics card. Retraining can start when it is done.");
+    m_retrainDialog->showSetup(setup);
+  }
+  m_retrainDialog->show();
+  m_retrainDialog->raise();
+  m_retrainDialog->activateWindow();
+}
+
+void MainWindow::startRetraining() {
+  const auto *entry = m_modelController->find(effectiveDetectorId());
+  // The window stays open while the app is used, so things may have changed.
+  if (m_retraining->isRunning() || m_review->isAnalysisRunning() || !m_projectController->project() || !entry ||
+      !entry->isUsable() || !m_review->maybeSaveAnnotations()) {
+    showRetraining();
+    return;
+  }
+  const auto settings = m_settingsController->settings();
+  aquatrack::application::RetrainRequest request;
+  QString error;
+  if (!aquatrack::application::AnalysisRunner::locatePython(
+          QString::fromStdString(settings.analysis.pythonExecutable), &request.python, &request.packageRoot,
+          &error)) {
+    m_retrainDialog->showFailure(error);
+    return;
+  }
+  const aquatrack::application::ProjectLayout layout(m_projectController->projectPath());
+  const auto &manifest = entry->manifest;
+  request.modelId = QString::fromStdString(manifest.id);
+  request.modelName = QString::fromStdString(manifest.displayName);
+  request.weights = entry->artifactPath;
+  request.imageSize = manifest.inputWidth > 0 ? manifest.inputWidth : settings.detection.inputSize;
+  request.confidence = manifest.confidence > 0.0 ? manifest.confidence : settings.detection.confidenceThreshold;
+  request.media = m_review->projectMedia();
+  request.store = m_review->storePath();
+  request.trainingFolder = layout.ensure(layout.training());
+  request.modelsFolder = layout.ensure(layout.models());
+  if (request.trainingFolder.isEmpty() || request.modelsFolder.isEmpty()) {
+    m_retrainDialog->showFailure(QStringLiteral("Could not create folders in the project."));
+    return;
+  }
+  m_retrainProject = m_projectController->projectPath();
+  m_retrainHistory = m_history;
+  m_retrainHistory.record(QStringLiteral("Retraining started"), {}, request.modelName);
+  m_retraining->start(request);
+}
+
+void MainWindow::retrained(const aquatrack::application::RetrainResult &result) {
+  using Verdict = aquatrack::application::RetrainResult::Verdict;
+  m_retrainActivity.clear();
+  showActivity();
+  const QString verdict = result.verdict == Verdict::Better    ? QStringLiteral("better")
+                          : result.verdict == Verdict::Worse   ? QStringLiteral("worse, not kept")
+                          : result.verdict == Verdict::Unclear ? QStringLiteral("no clear difference")
+                                                               : QStringLiteral("too few test frames to tell");
+  m_retrainHistory.record(QStringLiteral("Detector retrained"), {},
+                          QStringLiteral("%1: F1 %2 before, %3 after on %4 test frames%5")
+                              .arg(verdict)
+                              .arg(result.current.f1, 0, 'f', 3)
+                              .arg(result.retrained.f1, 0, 'f', 3)
+                              .arg(result.testFrames)
+                              .arg(result.modelId.isEmpty() ? QString() : QStringLiteral(", ") + result.modelId));
+  if (!result.modelId.isEmpty() && m_projectController->projectPath() == m_retrainProject)
+    m_modelController->scan(
+        aquatrack::application::ProjectLayout(m_projectController->projectPath()).models());
+  m_retrainDialog->showResult(result);
+  if (!m_retrainDialog->isVisible())
+    aquatrack::ui::notify::offer(this,
+                                 result.verdict == Verdict::Better ? aquatrack::ui::NoticeKind::Success
+                                                                   : aquatrack::ui::NoticeKind::Info,
+                                 QStringLiteral("Retraining finished"),
+                                 QStringLiteral("Result: %1.").arg(verdict), QStringLiteral("See the result"),
+                                 [this] {
+                                   m_retrainDialog->show();
+                                   m_retrainDialog->raise();
+                                 });
 }
 
 QVector<const aquatrack::data::ModelEntry *> MainWindow::usableDetectors() const {

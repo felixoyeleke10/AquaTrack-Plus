@@ -28,6 +28,7 @@ class QTimer;
 class ReviewPanel;
 
 namespace aquatrack::application {
+struct TrainingExportPlan;
 class AnnotationController;
 class ExportController;
 class ReviewController;
@@ -120,6 +121,12 @@ public:
     void toggleFrameComplete();
     // Writes every complete frame in the project as a training set (YOLO).
     void exportForRetraining();
+    // The complete frames, for retraining: how many there are and how they
+    // would be divided, and the files they are in.
+    [[nodiscard]] aquatrack::application::TrainingExportPlan trainingPlan() const;
+    [[nodiscard]] const QStringList& projectMedia() const { return m_projectMedia; }
+    [[nodiscard]] const QString& storePath() const { return m_storePath; }
+    void appendLog(const QString& text, int kind);
     // Where earlier analysis of the same footage may be: this project's media
     // items and store, other projects (their .aqp files), and the model the
     // project runs (preferred when several analysed the same footage).

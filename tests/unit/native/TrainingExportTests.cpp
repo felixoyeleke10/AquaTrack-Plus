@@ -1,5 +1,6 @@
 #include "TestSupport.h"
 
+#include "application/SceneSignature.h"
 #include "application/TrainingExport.h"
 #include "application/TrainingPictures.h"
 #include "data/media/MediaTools.h"
@@ -255,6 +256,44 @@ int main(int argc, char* argv[])
         requireTest(QFile::rename(root.filePath(QStringLiteral("elsewhere.mp4")), moving), "put it back");
         pictures.remove(source, 7);
         requireTest(pictures.savedFor("moving").empty(), "a reopened frame loses its picture");
+    }
+
+    // ---- Clips of one place are not split between training and testing -------
+    {
+        QStringList media;
+        aquatrack::data::JsonObservationRepository places(root.filePath(QStringLiteral("places.json")));
+        requireTest(places.open(error), "store");
+        // Three places, filmed as 4, 1 and 1 clips of different lengths; the
+        // moving noise stands for fish.
+        const char* pictures[] = {"mandelbrot=size=160x120:rate=10:end_scale=3", "testsrc=size=160x120:rate=10",
+                                  "smptebars=size=160x120:rate=10"};
+        const int clips[] = {4, 1, 1};
+        for (int place = 0; place < 3; ++place)
+            for (int clip = 0; clip < clips[place]; ++clip) {
+                const QString name = QStringLiteral("place%1_%2").arg(place).arg(clip);
+                media << root.filePath(name + QStringLiteral(".mp4"));
+                QProcess process;
+                process.start(aquatrack::media::ffmpegTool(QStringLiteral("ffmpeg")),
+                              {"-v", "error", "-y", "-f", "lavfi", "-i", QLatin1String(pictures[place]), "-frames:v",
+                               QString::number(6 + place * 5 + clip), "-pix_fmt", "yuv420p", media.last()});
+                requireTest(process.waitForFinished(60000) && process.exitCode() == 0, "generate a clip");
+                markComplete(places, name.toStdString(), {1, 4});
+            }
+        const QString folder = root.filePath(QStringLiteral("placesTraining"));
+        requireTest(aquatrack::application::exportTrainingSet(media, places, root.filePath(QStringLiteral("places")),
+                                                               0.2, {}, result, &message, folder),
+                    "export");
+        const auto held = [&] { return result.validationItems.filter(QStringLiteral("place0_")).size(); };
+        requireTest(result.valFrames > 0 && held() == 0 && result.seenScenes == 0,
+                    "a place that is trained on is not tested on");
+        const auto plan = aquatrack::application::planTrainingFrames(media, places.completeFrames(), folder, true);
+        requireTest(plan.trainFrames == result.trainFrames && plan.valFrames == result.valFrames,
+                    "the plan says how it is divided");
+        const QStringList one = media.mid(0, 4);
+        requireTest(aquatrack::application::exportTrainingSet(one, places, root.filePath(QStringLiteral("one")), 0.2,
+                                                               {}, result, &message, root.filePath(QStringLiteral("oneT"))) &&
+                        result.valFrames == 2 && result.seenScenes == 1,
+                    "with one place only, it is tested there and says so");
     }
 
     // Nothing marked: a clear message, nothing written.

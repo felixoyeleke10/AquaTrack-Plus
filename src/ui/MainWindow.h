@@ -21,10 +21,15 @@ class ProjectController;
 class ModelController;
 class SettingsController;
 class DatasetController;
+class Retraining;
+struct RetrainResult;
 struct ModelCandidate;
 } // namespace aquatrack::application
 namespace aquatrack::data {
 struct ModelEntry;
+}
+namespace aquatrack::ui {
+class RetrainDialog;
 }
 class AppHeader;
 class NavigationDock;
@@ -94,6 +99,12 @@ private:
   // Resolves the active detector and Python, then runs detection + tracking
   // over the media open in Review.
   void runAnalysis();
+  // Retraining the detector on the project's complete frames.
+  void showRetraining();
+  void startRetraining();
+  void retrained(const aquatrack::application::RetrainResult &result);
+  // The bottom right corner: Review's work, else a retraining in progress.
+  void showActivity();
   // Saves layout the user dragged (Review's panel heights) for next time.
   void rememberLayout();
   // Shows the settings window with the current settings (or raises it).
@@ -182,6 +193,15 @@ private:
   SettingsWindow *m_settingsWindow = nullptr;  // settings, in a window of their own
   SettingsPage *m_settings = nullptr;          // its contents
   ExportPage *m_export = nullptr;
+  aquatrack::application::Retraining *m_retraining = nullptr;
+  aquatrack::ui::RetrainDialog *m_retrainDialog = nullptr;
+  // The project being retrained for: another may be open when it finishes.
+  QString m_retrainProject;
+  aquatrack::application::ProjectHistory m_retrainHistory;
+  QString m_reviewActivity;
+  QString m_retrainActivity;
+  int m_reviewPercent = -1;
+  int m_retrainPercent = -1;
   // The open project's models folder, so switching projects can tell its
   // registry from one the reviewer opened elsewhere.
   QString m_projectModels;

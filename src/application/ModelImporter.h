@@ -21,6 +21,8 @@ struct ModelCandidate {
     QString dataset;        // dataset manifest the run trained on, if known
     QMap<QString, double> metrics;  // precision, recall, map50, map50_95
     qint64 bytes = 0;
+    double confidence = 0.0;  // detection threshold tuned for it; 0: none
+    QString basedOn;          // registry id of the model it was retrained from
     bool pilot = false;     // smoke tests and pilots: listed, not preselected
 
     // The figure to rank by: mAP@50 when measured.

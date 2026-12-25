@@ -90,6 +90,10 @@ QString metricName(const std::string& key)
         {QStringLiteral("f1"), QStringLiteral("F1")},
         {QStringLiteral("precision"), QStringLiteral("Precision")},
         {QStringLiteral("recall"), QStringLiteral("Recall")},
+        // Measured on this project's own held-out frames.
+        {QStringLiteral("project_f1"), QStringLiteral("F1 (your frames)")},
+        {QStringLiteral("project_precision"), QStringLiteral("Precision (your frames)")},
+        {QStringLiteral("project_recall"), QStringLiteral("Recall (your frames)")},
         {QStringLiteral("tuned_f1"), QStringLiteral("F1 (tuned)")},
         {QStringLiteral("tuned_precision"), QStringLiteral("Precision (tuned)")},
         {QStringLiteral("tuned_recall"), QStringLiteral("Recall (tuned)")},

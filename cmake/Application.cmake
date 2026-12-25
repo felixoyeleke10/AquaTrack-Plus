@@ -27,6 +27,10 @@ add_library(aquatrack-application
     src/application/TrainingExport.h
     src/application/TrainingPictures.cpp
     src/application/TrainingPictures.h
+    src/application/Retraining.cpp
+    src/application/SceneSignature.cpp
+    src/application/SceneSignature.h
+    src/application/Retraining.h
     src/application/TrackQuality.cpp
     src/application/TrackQuality.h
     src/application/controllers/ReviewController.cpp

@@ -17,6 +17,10 @@
 #include <QImage>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QAction>
+#include <QDialog>
+#include <QLabel>
+#include <QPushButton>
 #include <QTextStream>
 
 #include <iostream>
@@ -117,6 +121,19 @@ int main(int argc, char* argv[])
     // ---- Back to A: its media and annotations are still there --------------
     window.openProject(projectA);
     requireTest(projects->project()->mediaPaths.size() == 1, "A still lists its media");
+
+    // ---- Retraining says what is missing before it can start --------------
+    for (auto* action : window.findChildren<QAction*>())
+        if (action->text().startsWith(QStringLiteral("Retrain model"))) {
+            action->trigger();
+            break;
+        }
+    auto* retrain = window.findChild<QDialog*>(QStringLiteral("retrainDialog"));
+    requireTest(retrain && retrain->isVisible() &&
+                    !retrain->findChild<QPushButton*>(QStringLiteral("retrainStart"))->isEnabled() &&
+                    !retrain->findChild<QLabel*>(QStringLiteral("retrainAdvice"))->text().isEmpty(),
+                "the command opens the window, which cannot start yet");
+    retrain->close();
 
     // ---- Opening media before any project still joins the first project ---
     {

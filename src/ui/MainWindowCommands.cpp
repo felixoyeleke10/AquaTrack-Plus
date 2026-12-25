@@ -140,6 +140,10 @@ void MainWindow::buildCommands() {
               {}, [this] { m_review->exportForRetraining(); });
   exportTraining->setToolTip(QStringLiteral("Export every complete frame in the project as a "
                                             "training set (images and boxes, YOLO format)"));
+  auto *retrain = command(QStringLiteral("retrain"), QStringLiteral("Retrain model…"), Glyph::Train, {},
+                          [this] { showRetraining(); });
+  retrain->setToolTip(QStringLiteral("Retrain model: teach the detector with your complete frames, and see "
+                                     "whether it got better"));
   auto *settings = bind(command(QStringLiteral("settings"), QStringLiteral("Settings…"), Glyph::Settings,
                                 {}, [this] { openSettings(); }),
                         QKeySequence(Qt::CTRL | Qt::Key_Comma));
@@ -176,7 +180,7 @@ void MainWindow::buildCommands() {
   auto *refreshDatasets = command(QStringLiteral("refreshDatasets"), QStringLiteral("Refresh datasets"),
                                   Glyph::Refresh, {}, [this] { emit m_datasets->refreshRequested(); });
   auto *importRuns = command(QStringLiteral("importRuns"), QStringLiteral("Import training runs…"),
-                             Glyph::Train, {}, [this] { emit m_models->importRunsRequested(); });
+                             Glyph::AddFolder, {}, [this] { emit m_models->importRunsRequested(); });
   auto *importWeights = command(QStringLiteral("importWeights"), QStringLiteral("Import model weights…"),
                                 Glyph::Import, {}, [this] { emit m_models->importWeightsRequested(); });
   auto *scanModels = command(QStringLiteral("scanModels"), QStringLiteral("Scan for models…"),
@@ -256,7 +260,7 @@ void MainWindow::buildCommands() {
   file->addSeparator();
   file->addActions({addVideos, addFolder, addSequenceFolderCommand, newSequence, addFromDatasets});
   file->addSeparator();
-  file->addActions({importAnnotations, exportData, exportReport, exportTraining});
+  file->addActions({importAnnotations, exportData, exportReport, exportTraining, retrain});
   file->addSeparator();
   file->addAction(quit);
   auto *edit = bar->addMenu(QStringLiteral("Edit"));
@@ -305,11 +309,11 @@ void MainWindow::buildCommands() {
   // the model; the snapshot camera sits with the video's transport.)
   m_pageCommands[int(Page::Review)] = {selectTool,       drawTool,     nullptr, accept,  reject,
                                        split,            deleteBox,    relabel, nullptr, frameComplete,
-                                       exportTraining,   nullptr,      undo,    redo,    nullptr,
+                                       exportTraining,   retrain,      nullptr, undo,    redo,    nullptr,
                                        previousDoubtful, nextDoubtful, nullptr, importAnnotations};
   m_pageCommands[int(Page::Analytics)] = {exportSummary};
   m_pageCommands[int(Page::Datasets)] = {scanDatasets, refreshDatasets, nullptr, addFromDatasets};
-  m_pageCommands[int(Page::Models)] = {importRuns, importWeights, nullptr, scanModels, refreshModels};
+  m_pageCommands[int(Page::Models)] = {importRuns, importWeights, nullptr, retrain, nullptr, scanModels, refreshModels};
   // The Export page's format cards carry their own export buttons.
   m_pageCommands[int(Page::Export)] = {};
   Q_UNUSED(exportCsv);
@@ -352,6 +356,7 @@ void MainWindow::refreshCommandState() {
   enable("saveEdits", editing);
   enable("frameComplete", editing);
   enable("exportTraining", project);
+  enable("retrain", project);
   if (auto *frameDone = m_commands.value(QStringLiteral("frameComplete"));
       frameDone->isChecked() != state.frameComplete)
     frameDone->setChecked(state.frameComplete);

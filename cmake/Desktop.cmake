@@ -31,6 +31,8 @@ add_library(aquatrack-ui
     src/ui/common/CommandPalette.h
     src/ui/common/HistoryDialog.cpp
     src/ui/common/HistoryDialog.h
+    src/ui/models/RetrainDialog.cpp
+    src/ui/models/RetrainDialog.h
     src/ui/dashboard/DashboardPage.cpp
     src/ui/dashboard/DashboardPage.h
     src/ui/dashboard/DashboardCards.cpp

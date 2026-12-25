@@ -21,33 +21,14 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from aquatrack.scoring import IMAGE_SUFFIXES
+from aquatrack.scoring import iou as _iou
+from aquatrack.scoring import labels as _labels
+
 # Fish size, sqrt(box area) in original-frame pixels (1080p footage); the same
 # fish falls in the same band for every model. <48 px is under 16 px once a
 # 1920-wide frame is shrunk to 640.
 SIZE_BANDS = [("<48px", 0, 48), ("48-96px", 48, 96), (">=96px", 96, 1e9)]
-IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
-
-
-def _labels(label_path: Path, width: int, height: int) -> np.ndarray:
-    if not label_path.is_file():
-        return np.zeros((0, 4))
-    rows = [line.split() for line in label_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    boxes = []
-    for _, cx, cy, w, h in ((r[0], *map(float, r[1:5])) for r in rows):
-        boxes.append([(cx - w / 2) * width, (cy - h / 2) * height,
-                      (cx + w / 2) * width, (cy + h / 2) * height])
-    return np.array(boxes).reshape(-1, 4)
-
-
-def _iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    x1 = np.maximum(a[:, None, 0], b[None, :, 0])
-    y1 = np.maximum(a[:, None, 1], b[None, :, 1])
-    x2 = np.minimum(a[:, None, 2], b[None, :, 2])
-    y2 = np.minimum(a[:, None, 3], b[None, :, 3])
-    inter = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
-    area_a = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
-    area_b = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
-    return inter / (area_a[:, None] + area_b[None, :] - inter + 1e-9)
 
 
 def _operating_point(model, images: list[Path], label_dir: Path, imgsz: int, conf: float,

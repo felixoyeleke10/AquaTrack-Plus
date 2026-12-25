@@ -267,7 +267,7 @@ bool ModelImporter::import(const ModelCandidate& candidate, const QString& model
     QJsonObject metrics;
     for (auto it = candidate.metrics.cbegin(); it != candidate.metrics.cend(); ++it)
         metrics.insert(it.key(), it.value());
-    const QJsonObject object{
+    QJsonObject object{
         {QStringLiteral("id"), id},
         {QStringLiteral("name"), candidate.name},
         {QStringLiteral("type"), candidate.type},
@@ -281,6 +281,10 @@ bool ModelImporter::import(const ModelCandidate& candidate, const QString& model
         {QStringLiteral("source"), QDir::toNativeSeparators(candidate.weights)},
         {QStringLiteral("trainedOn"), QDir::toNativeSeparators(candidate.dataset)},
     };
+    if (candidate.confidence > 0.0)
+        object.insert(QStringLiteral("confidence"), candidate.confidence);
+    if (!candidate.basedOn.isEmpty())
+        object.insert(QStringLiteral("basedOn"), candidate.basedOn);
     const QString path = QDir(folder).filePath(QStringLiteral("model.json"));
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)
