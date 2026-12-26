@@ -36,6 +36,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <functional>
 
 using namespace aquatrack::ui;
 namespace analytics = aquatrack::analytics;
@@ -181,11 +182,41 @@ class Scrubber final : public QSlider {
 public:
     using QSlider::QSlider;
 
-    void setReview(QVector<aquatrack::ui::FrameReview> frames)
+    void setReview(QVector<aquatrack::ui::FrameReview> frames, QVector<aquatrack::ui::ReviewPart> parts)
     {
         m_review = std::move(frames);
+        m_parts = std::move(parts);
+        m_known = std::any_of(m_review.cbegin(), m_review.cend(),
+                              [](const auto& frame) { return frame.boxes > 0 || frame.complete; });
+        // Added up once: asked for on every frame that plays.
+        m_sums.clear();
+        for (const auto& part : std::as_const(m_parts)) {
+            aquatrack::ui::FrameReview all;
+            for (int frame = std::max(1, part.first); frame <= part.last && frame <= m_review.size(); ++frame) {
+                all.boxes += m_review[frame - 1].boxes;
+                all.left += m_review[frame - 1].left;
+            }
+            m_sums.push_back(all);
+        }
         update();
     }
+
+    [[nodiscard]] bool isKnown() const { return m_known; }
+    [[nodiscard]] bool hasClips() const { return m_parts.size() > 1; }
+    [[nodiscard]] const aquatrack::ui::ReviewPart* partAt(int frame) const
+    {
+        const auto found = std::find_if(m_parts.cbegin(), m_parts.cend(), [frame](const auto& part) {
+            return frame >= part.first && frame <= part.last;
+        });
+        return found == m_parts.cend() ? nullptr : &*found;
+    }
+    // All the boxes of a part, and how many are left.
+    [[nodiscard]] aquatrack::ui::FrameReview sum(const aquatrack::ui::ReviewPart& part) const
+    {
+        return m_sums.at(&part - m_parts.constData());
+    }
+
+    std::function<void(const aquatrack::ui::ReviewPart&)> markReviewed;
 
     // The next frame after this one with a box to check, going round to the
     // start; 0 when there is none.
@@ -204,14 +235,12 @@ protected:
     // What is left to check, with a knob where the video is.
     void paintEvent(QPaintEvent* event) override
     {
-        const bool known = std::any_of(m_review.cbegin(), m_review.cend(),
-                                       [](const auto& frame) { return frame.boxes > 0 || frame.complete; });
-        if (!isEnabled() || !known) {
+        if (!isEnabled() || !m_known) {
             QSlider::paintEvent(event);
             return;
         }
         QPainter painter(this);
-        aquatrack::ui::paintReviewLine(painter, QRectF(kHandle / 2, height() / 2.0 - 5, width() - kHandle, 10), m_review);
+        aquatrack::ui::paintReviewLine(painter, QRectF(kHandle / 2, height() / 2 - 3, width() - kHandle, 6), m_review, m_parts);
         const double x = kHandle / 2.0 + double(value() - minimum()) / std::max(1, maximum() - minimum()) * (width() - kHandle);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(QPen(palette::Accent, 3));
@@ -224,10 +253,13 @@ protected:
         if (event->type() == QEvent::ToolTip && !m_review.isEmpty()) {
             const auto* help = static_cast<QHelpEvent*>(event);
             const int frame = std::clamp(frameAt(help->pos().x()), 1, int(m_review.size()));
-            QToolTip::showText(help->globalPos(),
-                               QStringLiteral("Frame %1: %2\nRed: to check   Amber: partly checked   Green: checked   Grey: no boxes")
-                                   .arg(QLocale::system().toString(frame), aquatrack::ui::reviewText(m_review[frame - 1])),
-                               this);
+            QString text = QStringLiteral("Frame %1: %2")
+                               .arg(QLocale::system().toString(frame), aquatrack::ui::reviewText(m_review[frame - 1]));
+            if (const auto* part = partAt(frame); part && hasClips())
+                text.prepend(QStringLiteral("%1: %2\n").arg(part->name, aquatrack::ui::reviewText(sum(*part))));
+            if (m_known)
+                text += QStringLiteral("\n\nRed: not reviewed yet. Green: reviewed.\nPlaying the video does not review it.");
+            QToolTip::showText(help->globalPos(), text, this);
             return true;
         }
         return QSlider::event(event);
@@ -244,6 +276,12 @@ protected:
         const int next = nextToCheck();
         menu->addAction(QStringLiteral("Go to the next frame to check"), this, [this, next] { setValue(next); })
             ->setEnabled(next > 0);
+        if (const auto* part = partAt(here); part && markReviewed && sum(*part).left > 0) {
+            menu->addSeparator();
+            menu->addAction(hasClips() ? QStringLiteral("Mark %1 as checked").arg(QString(part->name).replace(QLatin1Char('&'), QStringLiteral("&&")))
+                                       : QStringLiteral("Mark this video as checked"),
+                            this, [this, chosen = *part] { markReviewed(chosen); });
+        }
         aquatrack::ui::popUp(menu, event->globalPos());
     }
 
@@ -275,6 +313,9 @@ private:
     void follow(const QMouseEvent* event) { setValue(frameAt(int(event->position().x()))); }
 
     QVector<aquatrack::ui::FrameReview> m_review;
+    QVector<aquatrack::ui::ReviewPart> m_parts;
+    QVector<aquatrack::ui::FrameReview> m_sums;  // one per part
+    bool m_known = false;
 };
 
 // The handle between the picture and the log: a short grip in the middle
@@ -873,6 +914,7 @@ void ReviewPanel::resizeEvent(QResizeEvent* event)
         m_transport.first()->setVisible(!narrow);
         m_transport.last()->setVisible(!narrow);
         m_frameCounter->setVisible(width() >= 680);
+        refreshPart();
     }
 }
 
@@ -930,7 +972,37 @@ QWidget* ReviewPanel::buildTransport()
     m_clockTotal->setProperty("role", "clockTotal");
     m_clockTotal->setToolTip(QStringLiteral("Duration"));
     leftRow->addWidget(m_clockTotal);
+    // What the colours above mean here, in words, and how to change them.
+    m_partRow = new QWidget(left);
+    m_partRow->setProperty("role", "bare");
+    m_partRow->setObjectName(QStringLiteral("reviewPart"));
+    auto* partRow = new QHBoxLayout(m_partRow);
+    partRow->setContentsMargins(16, 0, 0, 0);
+    partRow->setSpacing(6);
+    m_partDot = new QLabel(m_partRow);
+    m_partDot->setFixedSize(8, 8);
+    partRow->addWidget(m_partDot);
+    m_partText = new QLabel(m_partRow);
+    m_partText->setObjectName(QStringLiteral("reviewPartText"));
+    m_partText->setProperty("role", "clockTotal");
+    partRow->addWidget(m_partText);
+    m_partDone = textButton(QStringLiteral("Mark as checked"), m_partRow, "ghost");
+    m_partDone->setObjectName(QStringLiteral("reviewPartDone"));
+    m_partDone->setFocusPolicy(Qt::TabFocus);
+    partRow->addWidget(m_partDone);
+    leftRow->addWidget(m_partRow);
+    m_partRow->hide();
     leftRow->addStretch(1);
+    const auto markReviewed = [this](const aquatrack::ui::ReviewPart& part) {
+        emit partReviewed(part.first, part.last,
+                          static_cast<Scrubber*>(m_frameSlider)->hasClips() ? part.name : QString());
+    };
+    static_cast<Scrubber*>(m_frameSlider)->markReviewed = markReviewed;
+    connect(m_partDone, &QPushButton::clicked, this, [this, markReviewed] {
+        if (const auto* part = static_cast<Scrubber*>(m_frameSlider)->partAt(m_frameSlider->value()))
+            markReviewed(aquatrack::ui::ReviewPart(*part));  // (the line is redrawn on the way)
+    });
+    connect(m_frameSlider, &QSlider::valueChanged, this, &ReviewPanel::refreshPart);
     row->addWidget(left, 1);
 
     auto* deck = new QWidget(bar);
@@ -1082,6 +1154,7 @@ void ReviewPanel::showClock(int frame, int total, qint64 timeMs)
     m_clock->setToolTip(QStringLiteral("Timecode %1  (hours:minutes:seconds:frames)").arg(timecode(timeMs, m_frameRate)));
     m_clockTotal->setText(QStringLiteral("/ ") + brief(length));
     m_frameCounter->setText(QStringLiteral("Frame %1 of %2").arg(locale.toString(frame), locale.toString(total)));
+    refreshPart();  // (the slider follows the video without a signal)
 }
 
 void ReviewPanel::setPlaybackResolution(const QString& id)
@@ -1129,10 +1202,36 @@ void ReviewPanel::setEventsTable(const std::vector<analytics::SurveyEvent>& even
                                          : QStringLiteral("Events (%1)").arg(events.size()));
 }
 
-void ReviewPanel::setReviewLine(const QVector<aquatrack::ui::FrameReview>& frames)
+void ReviewPanel::setReviewLine(const QVector<aquatrack::ui::FrameReview>& frames,
+                                const QVector<aquatrack::ui::ReviewPart>& parts)
 {
-    static_cast<Scrubber*>(m_frameSlider)->setReview(frames);
-    m_activity->setReview(frames);
+    static_cast<Scrubber*>(m_frameSlider)->setReview(frames, parts);
+    refreshPart();
+}
+
+void ReviewPanel::refreshPart()
+{
+    const auto* line = static_cast<Scrubber*>(m_frameSlider);
+    const auto* part = line->partAt(m_frameSlider->value());
+    const bool shown = part && line->isKnown() && width() >= 860;
+    m_partRow->setVisible(shown);
+    if (!shown)
+        return;
+    const auto all = line->sum(*part);
+    const QString where = line->hasClips() ? QStringLiteral("this clip") : QStringLiteral("this video");
+    m_partText->setText(all.left > 0    ? QStringLiteral("%1 to check in %2").arg(QLocale::system().toString(all.left), where)
+                        : all.boxes > 0 ? QStringLiteral("%1 is checked").arg(where.left(1).toUpper() + where.mid(1))
+                                        : QStringLiteral("No boxes in %1").arg(where));
+    m_partText->setToolTip(line->hasClips() ? part->name : QString());
+    m_partDot->setStyleSheet(QStringLiteral("background:%1;border-radius:4px")
+                                 .arg((all.left > 0    ? palette::Danger
+                                       : all.boxes > 0 ? palette::Success
+                                                       : palette::LineStrong)
+                                          .name()));
+    m_partDone->setVisible(all.left > 0);
+    m_partDone->setToolTip(QStringLiteral("You have watched %1 and its boxes are right:\n"
+                                          "this checks the ones left, and the line turns green.")
+                               .arg(where));
 }
 
 void ReviewPanel::clearAnalytics()

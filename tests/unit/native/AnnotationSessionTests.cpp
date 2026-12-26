@@ -68,6 +68,15 @@ int main() {
                   frames.observations()[1].humanVerified && !frames.observations()[2].humanVerified,
               "verify a whole frame");
   requireTest(!frames.verifyFrame("video-1", 4), "nothing left to verify on it");
+  // A clip marked as checked: its frames only, and one undo.
+  aquatrack::domain::AnnotationSession clip(
+      {observation("c1", 3, 1), observation("c2", 4, 1), observation("c3", 6, 1), observation("c4", 7, 1)});
+  requireTest(clip.verifyFrames("video-1", 4, 6) && !clip.observations()[0].humanVerified &&
+                  clip.observations()[1].humanVerified && clip.observations()[2].humanVerified &&
+                  !clip.observations()[3].humanVerified,
+              "verify a stretch of frames");
+  requireTest(clip.undo() && !clip.observations()[1].humanVerified && !clip.observations()[2].humanVerified,
+              "one undo for the stretch");
 
   // A reviewer draws a fish the detector missed.
   requireTest(bulk.add(observation("new", 5, 4)) && bulk.observations().back().humanVerified,

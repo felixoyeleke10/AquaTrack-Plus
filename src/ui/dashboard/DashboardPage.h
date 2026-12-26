@@ -74,6 +74,8 @@ signals:
     void createSequenceRequested();
     void editSequenceRequested(QString path);
     void manageMediaRequested();
+    void analyzeRequested(QString path);
+    void removeMediaRequested(QStringList paths);
     void openProjectFolderRequested();
     void clearMissingRecentRequested();
     // Open one media item in Review, optionally at a frame (0: wherever).

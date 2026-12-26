@@ -241,6 +241,8 @@ private:
     void refreshHeader();
     // Adds a line to the project's history, about the open media.
     void remember(const QString& action, const QString& detail) const;
+    // The reviewer has looked at every box from `first` to `last`.
+    void markPartReviewed(int first, int last, const QString& name);
     // Says what was done and offers to take it back, until the next edit.
     void offerUndo(const QString& title, const QString& text);
     // Every box of the fish shown in the evidence card, to the right rail.

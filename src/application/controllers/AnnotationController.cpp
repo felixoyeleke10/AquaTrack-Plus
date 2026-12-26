@@ -50,8 +50,10 @@ bool AnnotationController::updateBox(const domain::ObservationId &id, aquatrack:
   changed();
   return true;
 }
-bool AnnotationController::verifyFrame(std::int64_t frame) {
-  if (!m_session || !m_session->verifyFrame(m_videoId, frame))
+bool AnnotationController::verifyFrame(std::int64_t frame) { return verifyFrames(frame, frame); }
+
+bool AnnotationController::verifyFrames(std::int64_t first, std::int64_t last) {
+  if (!m_session || !m_session->verifyFrames(m_videoId, first, last))
     return false;
   changed();
   return true;

@@ -1,16 +1,14 @@
 #pragma once
 
+#include <QString>
 #include <QVector>
 
 class QPainter;
 class QRectF;
-class QString;
 
-// Along a timeline: what has been checked, and what is left.
-//
-// Thick and red where most boxes are still to check, amber where some are,
-// thin and green where none is, thin and grey where there is nothing to
-// check. The thickness says it without the colours, too.
+// Along the position slider: red where something is still to be reviewed,
+// green once every box there is checked. Two colours and one thickness, so
+// there is nothing to learn. Plain where there are no boxes.
 namespace aquatrack::ui {
 
 struct FrameReview {
@@ -19,9 +17,17 @@ struct FrameReview {
     bool complete = false;  // marked complete, perhaps with no fish in it
 };
 
-// `frames`: one per frame, in order. Drawn across the area's width, centred
-// on its height.
-void paintReviewLine(QPainter& painter, const QRectF& area, const QVector<FrameReview>& frames);
+// One clip of a sequence, or the whole of a single video.
+struct ReviewPart {
+    QString name;
+    int first = 1;  // frames, both included
+    int last = 1;
+};
+
+// `frames`: one per frame, in order. `parts`: with several, a small gap is
+// left between them where there is room.
+void paintReviewLine(QPainter& painter, const QRectF& area, const QVector<FrameReview>& frames,
+                     const QVector<ReviewPart>& parts = {});
 // "12 of its 30 boxes still to check".
 [[nodiscard]] QString reviewText(const FrameReview& frame);
 

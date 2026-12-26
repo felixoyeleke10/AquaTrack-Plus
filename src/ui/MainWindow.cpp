@@ -350,6 +350,8 @@ MainWindow::MainWindow(QWidget *parent)
     if (!root.isEmpty())
       openDatasets(root);
   });
+  connect(m_dashboard, &DashboardPage::removeMediaRequested, m_videos, &VideosPage::removeMediaRequested);
+  connect(m_dashboard, &DashboardPage::analyzeRequested, m_videos, &VideosPage::analyzeRequested);
   connect(m_videos, &VideosPage::removeMediaRequested, this,
           [this](const QStringList &paths) {
             QString error;

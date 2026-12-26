@@ -132,9 +132,14 @@ bool AnnotationSession::verifyTracks(const VideoId &videoId,
       [this](auto &value) { verify(value); });
 }
 bool AnnotationSession::verifyFrame(const VideoId &videoId, std::int64_t frame) {
+  return verifyFrames(videoId, frame, frame);
+}
+
+bool AnnotationSession::verifyFrames(const VideoId &videoId, std::int64_t first, std::int64_t last) {
   return modify(
       [&](const auto &value) {
-        return value.videoId == videoId && value.frameIndex == frame && !value.humanVerified;
+        return value.videoId == videoId && value.frameIndex >= first && value.frameIndex <= last &&
+               !value.humanVerified;
       },
       [this](auto &value) { verify(value); });
 }

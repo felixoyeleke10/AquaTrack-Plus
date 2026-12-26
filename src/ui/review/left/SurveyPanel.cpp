@@ -237,6 +237,7 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     filterBody->addLayout(confidenceHead);
 
     m_confidence = new QSlider(Qt::Horizontal, filterCard);
+    m_confidence->setObjectName(QStringLiteral("confidenceThreshold"));
     m_confidence->setAccessibleName(QStringLiteral("Lowest confidence shown"));
     m_confidence->setRange(0, 100);
     m_confidence->setValue(0);

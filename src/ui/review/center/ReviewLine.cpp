@@ -3,6 +3,7 @@
 #include "ui/AppTheme.h"
 
 #include <QPainter>
+#include <QPainterPath>
 #include <QRectF>
 #include <QString>
 
@@ -10,39 +11,43 @@
 
 namespace aquatrack::ui {
 
-void paintReviewLine(QPainter& painter, const QRectF& area, const QVector<FrameReview>& frames)
+void paintReviewLine(QPainter& painter, const QRectF& area, const QVector<FrameReview>& frames,
+                     const QVector<ReviewPart>& parts)
 {
     // Short blocks, not single pixels: those flicker between colours.
-    constexpr int kBlock = 4;
+    constexpr int kBlock = 6;
+    constexpr int kNarrowestPart = 10;
     const int width = int(area.width());
-    const int blocks = (width + kBlock - 1) / kBlock;
-    if (blocks < 1 || frames.isEmpty())
+    if (width < 1 || frames.isEmpty())
         return;
     painter.save();
+    QPainterPath rounded;
+    rounded.addRoundedRect(area, area.height() / 2, area.height() / 2);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setClipPath(rounded);
+    painter.fillRect(area, palette::LineStrong);
     painter.setRenderHint(QPainter::Antialiasing, false);
-    const int thick = int(area.height());
-    const int thin = std::min(3, thick);
-    const int middle = (thick + thin) / 2;
-    for (int block = 0; block < blocks; ++block) {
-        // Every frame in the block counts: a single unchecked box shows.
-        const auto first = qsizetype(qint64(block) * kBlock * frames.size() / width);
-        const auto last = std::max(first + 1, qsizetype(qint64(block + 1) * kBlock * frames.size() / width));
-        qint64 boxes = 0;
-        qint64 left = 0;
-        bool complete = false;
+    for (int x = 0; x < width; x += kBlock) {
+        // Every frame in the block counts: it is green only when all of them
+        // are done.
+        const auto first = qsizetype(qint64(x) * frames.size() / width);
+        const auto last = std::max(first + 1, qsizetype(qint64(x + kBlock) * frames.size() / width));
+        bool left = false;
+        bool done = false;
         for (auto at = first; at < last && at < frames.size(); ++at) {
-            boxes += frames[at].boxes;
-            left += frames[at].left;
-            complete = complete || frames[at].complete;
+            left = left || frames[at].left > 0;
+            done = done || frames[at].boxes > 0 || frames[at].complete;
         }
-        const bool mostly = left * 2 >= boxes;
-        const int height = left == 0 ? thin : mostly ? thick : middle;
-        const QColor colour = left > 0                ? (mostly ? palette::Danger : palette::Warning)
-                              : boxes > 0 || complete ? palette::Success
-                                                      : palette::LineStrong;
-        const int x = int(area.left()) + block * kBlock;
-        painter.fillRect(QRect(x, int(area.top()) + (thick - height) / 2, std::min(kBlock, width - block * kBlock), height),
-                         colour);
+        if (left || done)
+            painter.fillRect(QRectF(area.left() + x, area.top(), std::min(kBlock, width - x), area.height()),
+                             left ? palette::Danger : palette::Success);
+    }
+    if (parts.size() > 1 && width / parts.size() >= kNarrowestPart) {
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        for (qsizetype index = 1; index < parts.size(); ++index) {
+            const double x = area.left() + double(parts[index].first - 1) * width / double(frames.size());
+            painter.fillRect(QRectF(int(x) - 1, area.top(), 2, area.height()), palette::Chrome);
+        }
     }
     painter.restore();
 }

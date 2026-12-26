@@ -3,6 +3,8 @@
 #include "TestSupport.h"
 
 #include "data/media/MediaTools.h"
+#include "data/media/VideoProbe.h"
+#include "data/media/VideoSequenceManifest.h"
 #include "data/observations/JsonObservationRepository.h"
 #include "ui/common/ContextMenu.h"
 #include "ui/review/ReviewPage.h"
@@ -13,6 +15,8 @@
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QClipboard>
+#include <QLabel>
+#include <QPushButton>
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QElapsedTimer>
@@ -28,6 +32,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <set>
@@ -124,32 +129,34 @@ int main(int argc, char* argv[])
 
     // ---- The line that shows what is left ----------------------------------
     {
-        QImage image(100, 11, QImage::Format_RGB32);
-        image.fill(Qt::black);
         QVector<aquatrack::ui::FrameReview> frames(400);
         for (int at = 0; at < 100; ++at)
             frames[at] = {4, 4, false};    // nothing checked
         for (int at = 100; at < 200; ++at)
             frames[at] = {4, 0, false};    // all checked
-        frames[250] = {10, 1, false};      // one box left, alone among empty frames
-        QPainter painter(&image);
-        aquatrack::ui::paintReviewLine(painter, QRectF(0, 0, 100, 11), frames);
-        painter.end();
-        const auto thickness = [&](int x) {
-            int rows = 0;
-            for (int y = 0; y < image.height(); ++y)
-                rows += image.pixelColor(x, y) != QColor(Qt::black);
-            return rows;
+        frames[130] = {10, 1, false};      // but for one box
+        const auto paint = [&frames](const QVector<aquatrack::ui::ReviewPart>& parts) {
+            QImage image(400, 6, QImage::Format_RGB32);
+            image.fill(Qt::black);
+            QPainter painter(&image);
+            aquatrack::ui::paintReviewLine(painter, QRectF(0, 0, 400, 6), frames, parts);
+            return image;
         };
-        requireTest(thickness(10) > thickness(35) && thickness(35) > 0, "unchecked is thicker than checked");
-        const QColor left = image.pixelColor(10, 5);
-        const QColor done = image.pixelColor(35, 5);
+        QImage image = paint({});
+        const QColor left = image.pixelColor(50, 3);
+        const QColor done = image.pixelColor(180, 3);
+        const QColor none = image.pixelColor(300, 3);
         requireTest(left.red() > left.green() && done.green() > done.red(), "red is left, green is done");
-        const QColor none = image.pixelColor(90, 5);
-        const QColor partly = image.pixelColor(62, 5);
-        requireTest(none != left && none != done, "nothing to check is neither");
-        requireTest(partly != none && partly != done && thickness(62) > thickness(35) && thickness(62) < thickness(10),
-                    "a single unchecked box is not lost between empty frames");
+        requireTest(none != left && none != done, "no boxes: neither");
+        requireTest(image.pixelColor(130, 3) == left, "one unchecked box keeps its place red");
+        requireTest(image.pixelColor(50, 0) == left && image.pixelColor(180, 0) == done, "one thickness");
+        for (int at = 0; at < 100; ++at)
+            frames[at].left = 0;
+        image = paint({});
+        requireTest(image.pixelColor(50, 3) == done, "reviewed: it turns green");
+        image = paint({{"a", 1, 100}, {"b", 101, 400}});
+        requireTest(image.pixelColor(100, 3) != done && image.pixelColor(96, 3) == done && image.pixelColor(104, 3) == done,
+                    "a gap between two clips");
     }
 
     const QString tool = aquatrack::media::ffmpegTool("ffmpeg");
@@ -262,6 +269,25 @@ int main(int argc, char* argv[])
     requireTest(menu && !entry(menu, "Go to the next frame to check")->isEnabled(), "all checked: nowhere to go");
     menu->close();
 
+    // In words under the line, and turned green from there.
+    auto* partText = page.findChild<QLabel*>("reviewPartText");
+    auto* partDone = page.findChild<QPushButton*>("reviewPartDone");
+    const auto uncheckedBoxes = [&page] {
+        const auto& all = page.observations();
+        return std::count_if(all.begin(), all.end(), [](const auto& item) { return !item.humanVerified; });
+    };
+    requireTest(partText->text() == "This video is checked" && partDone->isHidden(), "nothing left, nothing to press");
+    page.undoEdit();
+    requireTest(uncheckedBoxes() == 20 && partText->text() == "20 to check in this video" && partDone->isVisible(), "undone");
+    partDone->click();
+    requireTest(uncheckedBoxes() == 0 && partText->text() == "This video is checked", "marked as checked");
+    page.undoEdit();
+    requireTest(uncheckedBoxes() == 20, "one undo takes it back");
+    auto* least = page.findChild<QSlider*>("confidenceThreshold");
+    least->setValue(95);
+    partDone->click();
+    requireTest(uncheckedBoxes() == 20 && least->value() == 0, "hidden boxes are shown first, not checked unseen");
+
     // The picture and the other lists answer too.
     auto* view = page.findChild<SequenceView*>();
     menu = rightClick(view, {3, 3});
@@ -280,5 +306,53 @@ int main(int argc, char* argv[])
     menu = rightClick(page.findChild<QWidget*>("activityStrip"), {200, 40});
     requireTest(entry(menu, "Go to"), "the activity strip");
     menu->close();
+
+    // A sequence: clip by clip.
+    {
+        namespace media = aquatrack::media;
+        media::VideoSequenceManifest manifest;
+        manifest.name = "pair";
+        media::VideoInfo info;
+        requireTest(media::probeVideo(video, info), "probe");
+        manifest.clips = {info, info};
+        const QString folder = root.filePath("pair");
+        requireTest(manifest.save(folder), "a sequence");
+        {
+            std::vector<aquatrack::domain::Observation> boxes;
+            for (const int frame : {3, 9, 25}) {
+                aquatrack::domain::Observation item;
+                item.id = "pair:" + std::to_string(frame);
+                item.videoId = "pair";
+                item.frameIndex = frame;
+                item.localTrackId = frame;
+                item.box = {100, 100, 160, 160};
+                item.className = "Fish";
+                item.confidence = 0.9F;
+                boxes.push_back(item);
+            }
+            aquatrack::data::JsonObservationRepository repository(store);
+            std::string error;
+            requireTest(repository.open(error) && repository.replaceObservationsForVideo("pair", boxes, error), "store");
+        }
+        ReviewPage second;
+        second.resize(1500, 950);
+        second.show();
+        requireTest(second.setObservationStore(store) && second.loadSequence(folder), "open the sequence");
+        auto* slider = second.findChild<QSlider*>("frameScrubber");
+        auto* words = second.findChild<QLabel*>("reviewPartText");
+        requireTest(waitFor([&] { return words->text() == "2 to check in this clip"; }), "the first clip");
+        second.findChild<QPushButton*>("reviewPartDone")->click();
+        requireTest(words->text() == "This clip is checked", "done");
+        second.goToFrame(22);
+        requireTest(waitFor([&] { return second.currentFrame() == 22; }) && words->text() == "1 to check in this clip",
+                    "the words follow the video: the second is not");
+        second.goToFrame(5);
+        requireTest(waitFor([&] { return second.currentFrame() == 5; }) && words->text() == "This clip is checked", "and back");
+        second.goToFrame(22);
+        requireTest(waitFor([&] { return second.currentFrame() == 22; }), "there again");
+        menu = rightClick(slider, {slider->width() * 3 / 4, 9});
+        choose(menu, "Mark dive as checked");
+        requireTest(words->text() == "This clip is checked", "from the menu too");
+    }
     return 0;
 }

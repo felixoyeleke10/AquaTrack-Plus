@@ -66,8 +66,10 @@ public:
     void setPlaybackResolution(const QString& id);
     void setEventsTable(const std::vector<aquatrack::analytics::SurveyEvent>& events);
     void clearAnalytics();
-    // What is checked and what is not, one per frame, along both timelines.
-    void setReviewLine(const QVector<aquatrack::ui::FrameReview>& frames);
+    // What is reviewed and what is not, one per frame, along the position
+    // slider; `parts` are the clips, for the words under it.
+    void setReviewLine(const QVector<aquatrack::ui::FrameReview>& frames,
+                       const QVector<aquatrack::ui::ReviewPart>& parts);
     // Heights of the panels under the picture (0 = collapsed). Applied once
     // the panel has been laid out, so they are absolute, not shares.
     struct PanelHeights {
@@ -94,6 +96,8 @@ signals:
     void reuseDismissed();
     void drawTrackActionRequested();
     void frameCompleteRequested();
+    // Every box from `first` to `last` was looked at and is right.
+    void partReviewed(int first, int last, QString name);
     // The reviewer dragged a panel's edge.
     void panelHeightsChanged();
     // The reviewer folded or unfolded a panel.
@@ -137,6 +141,13 @@ private:
     QLabel* m_clockTotal = nullptr;  // "/ duration"
     QLabel* m_frameCounter = nullptr;
     void showClock(int frame, int total, qint64 timeMs);
+    // "● 1,204 to check in this clip  [Mark as checked]", for the clip on
+    // screen.
+    QWidget* m_partRow = nullptr;
+    QLabel* m_partDot = nullptr;
+    QLabel* m_partText = nullptr;
+    QPushButton* m_partDone = nullptr;
+    void refreshPart();
 
     QSplitter* m_logSplit = nullptr;      // picture | activity | log
     std::optional<PanelHeights> m_pendingHeights;  // to apply once laid out

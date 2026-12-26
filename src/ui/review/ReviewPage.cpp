@@ -373,6 +373,7 @@ ReviewPage::ReviewPage(QWidget* parent)
         annotationsEdited(Edited::VerdictsOnly);
         offerUndo(QStringLiteral("Tracks accepted"), batch + QLatin1Char('.'));
     });
+    connect(m_reviewPanel, &ReviewPanel::partReviewed, this, &ReviewPage::markPartReviewed);
     connect(m_reviewPanel, &ReviewPanel::timestampRequested, this, [this](qint64 milliseconds) {
         if (m_controller->isLoaded())
             m_controller->setFrame(frameForTimestamp(milliseconds));
@@ -2085,6 +2086,41 @@ void ReviewPage::refreshTrackQuality()
     sendTrackEvidence();   // the shown fish may have been edited (or deleted)
 }
 
+void ReviewPage::markPartReviewed(int first, int last, const QString& name)
+{
+    if (!m_annotationController || !m_annotationController->hasSession())
+        return;
+    const auto filters = m_surveyPanel->filters();
+    int boxes = 0;
+    int hidden = 0;
+    for (const auto& item : allObservations()) {
+        if (item.frameIndex < first || item.frameIndex > last || item.humanVerified)
+            continue;
+        ++boxes;
+        hidden += !filters.showDetections || filters.speciesClassId >= 0 || double(item.confidence) < filters.minConfidence;
+    }
+    const QLocale locale = QLocale::system();
+    const QString where = name.isEmpty() ? QStringLiteral("this video") : name;
+    if (hidden > 0) {
+        // Nobody can vouch for a box they were not shown.
+        m_surveyPanel->showEveryBox();
+        aquatrack::ui::notify::information(
+            this, QStringLiteral("Check the hidden boxes first"),
+            QStringLiteral("The Display filters were hiding some of the boxes in %1. They are shown now: "
+                           "look through it again, then choose Mark as checked.")
+                .arg(where));
+        return;
+    }
+    if (boxes == 0 || !m_annotationController->verifyFrames(first, last))
+        return;
+    const QString batch = boxes == 1 ? QStringLiteral("1 box") : QStringLiteral("%1 boxes").arg(locale.toString(boxes));
+    m_reviewPanel->activityLog()->append(QStringLiteral("Marked %1 as checked (%2)").arg(where, batch), LogView::Kind::Success);
+    remember(QStringLiteral("Clip marked as checked"), QStringLiteral("%1, %2").arg(where, batch));
+    annotationsEdited(Edited::VerdictsOnly);
+    offerUndo(QStringLiteral("%1 is checked").arg(where.left(1).toUpper() + where.mid(1)),
+              QStringLiteral("%1 counted as reviewed by you.").arg(batch));
+}
+
 void ReviewPage::refreshProgress()
 {
     const auto& all = allObservations();
@@ -2099,7 +2135,14 @@ void ReviewPage::refreshProgress()
         for (const auto number : m_repository->completeFrames(m_videoId))
             if (number >= 1 && number <= frames.size())
                 frames[number - 1].complete = true;
-    m_reviewPanel->setReviewLine(frames);
+    QVector<aquatrack::ui::ReviewPart> parts;
+    for (const auto& clip : m_controller->source().clips())
+        parts.push_back({QFileInfo(clip.path).completeBaseName(), clip.firstFrame, m_sequenceFrames});
+    for (qsizetype index = 1; index < parts.size(); ++index)
+        parts[index - 1].last = parts[index].first - 1;
+    if (parts.isEmpty())
+        parts.push_back({QString(), 1, m_sequenceFrames});
+    m_reviewPanel->setReviewLine(frames, parts);
     if (all.empty())
         return;
     const auto verified = std::count_if(all.begin(), all.end(), [](const auto& item) { return item.humanVerified; });

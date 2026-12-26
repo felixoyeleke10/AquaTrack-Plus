@@ -632,19 +632,33 @@ QWidget* DashboardPage::buildOverview()
             grid,
             [this](QMenu& menu, const QModelIndex& index) {
                 const QString path = index.data(PathRole).toString();
-                if (path.isEmpty())
+                if (path.isEmpty()) {
+                    // The "Single videos" card, or the space around the cards.
+                    menu.addAction(QStringLiteral("Add videos…"), this, &DashboardPage::addVideosRequested);
+                    menu.addAction(QStringLiteral("New sequence…"), this, &DashboardPage::createSequenceRequested);
+                    menu.addSeparator();
+                    menu.addAction(QStringLiteral("Manage videos"), this, &DashboardPage::manageMediaRequested);
                     return;
+                }
                 const QString whole = index.data(OpenRole).toString();
                 const int frame = index.data(FrameRole).toInt();
                 const bool exists = index.data(ExistsRole).toBool();
                 menu.addAction(whole.isEmpty() ? QStringLiteral("Open in Review") : QStringLiteral("Open in Review here"), this,
                                [this, open = whole.isEmpty() ? path : whole, frame] { emit mediaReviewRequested(open, frame); })
                     ->setEnabled(exists);
+                if (whole.isEmpty())
+                    menu.addAction(QStringLiteral("Detect && track fish"), this, [this, path] { emit analyzeRequested(path); })
+                        ->setEnabled(exists);
                 if (exists && isSequence(path))
                     menu.addAction(QStringLiteral("Edit sequence…"), this, [this, path] { emit editSequenceRequested(path); });
                 menu.addSeparator();
                 menu.addAction(QStringLiteral("Show in folder"), this, [path] { showInFolder(path); })->setEnabled(exists);
                 menu.addAction(QStringLiteral("Copy file path"), this, [path] { copyText(QDir::toNativeSeparators(path)); });
+                if (whole.isEmpty()) {  // (a clip belongs to its sequence)
+                    menu.addSeparator();
+                    menu.addAction(QStringLiteral("Remove from project"), this,
+                                   [this, path] { emit removeMediaRequested({path}); });
+                }
             },
             RightClick::LeavesSelection);
     auto* mediaRow = new QHBoxLayout;

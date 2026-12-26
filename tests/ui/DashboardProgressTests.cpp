@@ -8,6 +8,8 @@
 #include "ui/dashboard/DashboardPage.h"
 
 #include <QApplication>
+#include <QContextMenuEvent>
+#include <QMenu>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QLabel>
@@ -187,5 +189,31 @@ int main(int argc, char* argv[])
     page.refreshProgress();
     counted();
     requireTest(sequences->currentRow() == 1, "also for a sequence");
+
+    // Every card answers a right click, and so does the space beside them.
+    const auto offered = [](QListWidget* grid, const QPoint& at) {
+        QContextMenuEvent event(QContextMenuEvent::Mouse, at, grid->viewport()->mapToGlobal(at));
+        QApplication::sendEvent(grid->viewport(), &event);
+        QStringList all;
+        if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+            for (const auto* action : menu->actions())
+                if (!action->isSeparator())
+                    all << action->text();
+            menu->close();
+        }
+        return all.join(QLatin1Char('|'));
+    };
+    const auto card = [&offered](QListWidget* grid, int row) {
+        return offered(grid, grid->visualItemRect(grid->item(row)).center());
+    };
+    requireTest(card(sequences, 0).contains("Open in Review") && card(sequences, 0).contains("Edit sequence") &&
+                    card(sequences, 0).contains("Remove from project"),
+                "a sequence");
+    requireTest(card(sequences, 2).contains("Add videos") && !card(sequences, 2).contains("Remove"), "the single videos");
+    requireTest(offered(sequences, {sequences->viewport()->width() - 4, 20}).contains("Add videos"), "beside the cards");
+    requireTest(card(videos, 0).contains("Open in Review here") && !card(videos, 0).contains("Remove"),
+                "a sequence's video is not removed from here");
+    sequences->setCurrentRow(2);
+    requireTest(card(videos, 0).contains("Detect") && card(videos, 0).contains("Remove from project"), "a video of its own");
     return 0;
 }

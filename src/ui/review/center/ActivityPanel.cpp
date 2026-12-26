@@ -132,12 +132,6 @@ public:
         update();
     }
 
-    void setReview(QVector<FrameReview> frames)
-    {
-        m_review = std::move(frames);
-        update();
-    }
-
     void setPlayhead(qint64 milliseconds)
     {
         if (milliseconds == m_playheadMs)
@@ -231,23 +225,18 @@ protected:
                                                : QStringLiteral("Activity appears once there are annotations"));
         }
 
-        const bool review = reviewShown();
-        if (review)
-            paintReviewLine(painter, QRectF(strip.left(), strip.bottom() + 3, strip.width(), 7), m_review);
-
         // Time axis.
         QFont axis = font();
         axis.setPixelSize(11);
         painter.setFont(axis);
         painter.setPen(palette::TextDim);
         constexpr int kTicks = 6;
-        const qreal axisTop = strip.bottom() + (review ? 12 : 4);
         for (int i = 0; i <= kTicks; ++i) {
             const double x = strip.left() + strip.width() * i / kTicks;
             const Qt::Alignment align = i == 0 ? Qt::AlignLeft : i == kTicks ? Qt::AlignRight : Qt::AlignHCenter;
-            const QRectF box = i == 0         ? QRectF(x, axisTop, 60, 16)
-                               : i == kTicks ? QRectF(x - 60, axisTop, 60, 16)
-                                             : QRectF(x - 30, axisTop, 60, 16);
+            const QRectF box = i == 0         ? QRectF(x, strip.bottom() + 4, 60, 16)
+                               : i == kTicks ? QRectF(x - 60, strip.bottom() + 4, 60, 16)
+                                             : QRectF(x - 30, strip.bottom() + 4, 60, 16);
             painter.drawText(box, align | Qt::AlignVCenter, clock(m_durationMs * i / kTicks));
         }
 
@@ -324,22 +313,13 @@ protected:
         const qint64 at = timeAt(x);
         const int second = int(at / 1000);
         const int value = second >= 0 && second < m_values.size() ? m_values[second] : 0;
-        QString text = QStringLiteral("%1  ·  %2 %3").arg(clock(at)).arg(value).arg(m_unit);
-        if (!m_review.isEmpty())
-            text += QLatin1Char('\n') +
-                    reviewText(m_review[std::clamp<qint64>(at * m_review.size() / m_durationMs, 0, m_review.size() - 1)]);
-        QToolTip::showText(event->globalPosition().toPoint(), text, this);
+        QToolTip::showText(event->globalPosition().toPoint(),
+                           QStringLiteral("%1  ·  %2 %3").arg(clock(at)).arg(value).arg(m_unit), this);
     }
 
 private:
     // The heat band: under the time bubble, above the axis labels.
-    QRectF bar() const
-    {
-        return QRectF(8, 28, width() - 16, std::max(20, height() - 28 - 22 - (reviewShown() ? 8 : 0)));
-    }
-
-    // Not where the strip itself would be squeezed.
-    bool reviewShown() const { return !m_review.isEmpty() && m_durationMs > 0 && height() >= 80; }
+    QRectF bar() const { return QRectF(8, 28, width() - 16, std::max(20, height() - 28 - 22)); }
 
     double xFor(qint64 milliseconds) const
     {
@@ -367,7 +347,6 @@ private:
     qint64 m_durationMs = 0;
     qint64 m_playheadMs = 0;
     double m_hoverX = -1;
-    QVector<FrameReview> m_review;
     QVector<ActivityPanel::Thumbnail> m_thumbnails;
     std::function<void(qint64)> m_request;
 };
@@ -540,8 +519,6 @@ void ActivityPanel::setActivity(const QVector<int>& tracksPerSecond,
     applyMode();
 }
 
-void ActivityPanel::setReview(QVector<aquatrack::ui::FrameReview> frames) { m_strip->setReview(std::move(frames)); }
-
 void ActivityPanel::setDuration(qint64 milliseconds)
 {
     m_strip->setDuration(milliseconds);
@@ -561,7 +538,6 @@ void ActivityPanel::clear()
 {
     setActivity({}, {}, 0);
     m_strip->setDuration(0);
-    m_strip->setReview({});
     m_strip->setPlayhead(0);
     m_strip->setThumbnails({});
     m_lanes->clear();

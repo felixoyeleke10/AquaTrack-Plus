@@ -37,6 +37,8 @@ public:
   // Every box on one frame confirmed (the frame was checked as complete).
   // False when there was nothing left to verify.
   [[nodiscard]] bool verifyFrame(const VideoId &videoId, std::int64_t frame);
+  // The same for every frame from `first` to `last`, as one undo step.
+  [[nodiscard]] bool verifyFrames(const VideoId &videoId, std::int64_t first, std::int64_t last);
   [[nodiscard]] bool eraseTracks(const VideoId &videoId,
                                  const std::vector<LocalTrackId> &tracks);
   // `drop` is the same fish as `keep`, boxed twice: removes its boxes named in
