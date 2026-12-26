@@ -192,6 +192,21 @@ int main(int argc, char *argv[]) {
   pump();
   requireTest(log->isVisible(), "it comes back with the room");
 
+  // A report covers the whole project, so it is one click away on every page.
+  auto *dockForReport = window.findChild<NavigationDock *>();
+  requireTest(dockForReport != nullptr, "the pages");
+  for (const int page : {0, 1, 2, 3, 4, 5, 7}) {
+    emit dockForReport->pageRequested(page);
+    pump();
+    bool offered = false;
+    for (auto *button : bar->findChildren<QToolButton *>())
+      offered = offered || (button->isVisible() && button->accessibleName().contains(QStringLiteral("eport")) &&
+                            button->accessibleName().contains(QStringLiteral("Generate")));
+    requireTest(offered, "every page offers the report");
+  }
+  emit dockForReport->pageRequested(2);
+  pump();
+
   // Screen readers: every control says what it is.
   QStringList nameless;
   for (auto *widget : window.findChildren<QWidget *>()) {

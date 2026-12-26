@@ -327,7 +327,7 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
                                                 "uses your Windows account name."),
                                  m_reviewer, this),
                       settingRow(QStringLiteral("Organisation"),
-                                 QStringLiteral("Heads the PDF report."), m_organisation,
+                                 QStringLiteral("Heads your reports."), m_organisation,
                                  this)},
                      this)},
               this));

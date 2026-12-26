@@ -11,12 +11,10 @@
 
 namespace aquatrack::ui {
 
-void paintReviewLine(QPainter& painter, const QRectF& area, const QVector<FrameReview>& frames,
-                     const QVector<ReviewPart>& parts)
+void paintReviewLine(QPainter& painter, const QRectF& area, const QVector<FrameReview>& frames)
 {
     // Short blocks, not single pixels: those flicker between colours.
     constexpr int kBlock = 2;
-    constexpr int kNarrowestPart = 10;
     const int width = int(area.width());
     if (width < 1 || frames.isEmpty())
         return;
@@ -41,13 +39,6 @@ void paintReviewLine(QPainter& painter, const QRectF& area, const QVector<FrameR
         if (left || done)
             painter.fillRect(QRectF(area.left() + x, area.top(), std::min(kBlock, width - x), area.height()),
                              left ? palette::Danger : palette::Success);
-    }
-    if (parts.size() > 1 && width / parts.size() >= kNarrowestPart) {
-        painter.setCompositionMode(QPainter::CompositionMode_Source);
-        for (qsizetype index = 1; index < parts.size(); ++index) {
-            const double x = area.left() + double(parts[index].first - 1) * width / double(frames.size());
-            painter.fillRect(QRectF(int(x) - 1, area.top(), 2, area.height()), palette::Chrome);
-        }
     }
     painter.restore();
 }

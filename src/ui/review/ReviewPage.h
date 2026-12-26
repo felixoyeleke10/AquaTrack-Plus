@@ -4,6 +4,7 @@
 #include "analytics/SurveyAnalytics.h"
 #include "application/DuplicateTracks.h"
 #include "application/WatchedFrames.h"
+#include "application/ClipNotes.h"
 #include "application/ProjectHistory.h"
 #include "application/AnalysisRunner.h"
 #include "application/FootageReuse.h"
@@ -165,6 +166,12 @@ public:
     // frame's new number, 0 when it is gone.
     void moveWatched(const QString& fromId, const QString& toId, const std::function<int(int)>& place);
 
+    // Writes what was watched now instead of in a few seconds.
+    void saveWatched();
+    // A copy of a video took its place in the project: its comment and tags
+    // come along.
+    void copyClipNotes(const QString& from, const QString& to);
+
     [[nodiscard]] bool hasUnsavedAnnotations() const;
     // Asks to save, discard or cancel when there are unsaved annotation
     // edits. Returns true when it is safe to continue.
@@ -221,7 +228,17 @@ signals:
     // commandState() may have changed (selection, edits, tool, media).
     void commandStateChanged();
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+
 private:
+    // Width the picture cannot use goes to the panels beside it.
+    void fitColumns();
+    // The part of a frame to show: black bars recorded into a clip are left
+    // out. By clip, and only ever growing: whatever turned out to hold
+    // picture or a box stays on show.
+    QRect areaToShow(const QImage& image, int frame);
+    QHash<int, QRect> m_pictureAreas;
     void startAnnotationSession();
     // What an edit touched. Verdicts only say who checked a box: tracks,
     // species and timing are as before, so their charts are left alone.
@@ -249,7 +266,12 @@ private:
     // The reviewer has looked at every box from `first` to `last`.
     void markPartReviewed(int first, int last, const QString& name);
     void forgetWatched(int first, int last);
-    void saveWatched();
+    // Comments and tags on the videos listed on the left.
+    void editClipComment(const QString& path);
+    void addClipTag(const QString& path);
+    void setClipTag(const QString& path, const QString& tag, bool on);
+    bool keepClipNote(const QString& path, const aquatrack::application::ClipNote& note);
+    void refreshTagChoices();
     // Says what was done and offers to take it back, until the next edit.
     void offerUndo(const QString& title, const QString& text);
     // Every box of the fish shown in the evidence card, to the right rail.
@@ -335,6 +357,7 @@ private:
     std::vector<aquatrack::analytics::IdSwitchCandidate> m_idSwitches;
     aquatrack::application::DuplicateAnswers m_duplicateAnswers;
     aquatrack::application::WatchedFrames m_watched;
+    aquatrack::application::ClipNotes m_clipNotes;
     QTimer* m_watchedSave = nullptr;
     QTimer* m_analyticsLater = nullptr;
     // frame -> indices into allObservations(); rebuilt whenever it changes.

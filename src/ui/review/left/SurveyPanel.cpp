@@ -1,6 +1,7 @@
 #include "ui/review/left/SurveyPanel.h"
 
 #include "ui/AppTheme.h"
+#include "ui/common/Glyphs.h"
 #include "ui/common/SectionHeader.h"
 #include "ui/common/SectionSorter.h"
 #include "ui/common/Widgets.h"
@@ -34,6 +35,15 @@ constexpr int kMostEntries = 10;   // longer lists scroll, however tall the wind
 constexpr int kMargin = 16;        // one left edge for titles and what is under them
 constexpr int kTrailingRole = Qt::UserRole + 1;
 constexpr int kPathRole = Qt::UserRole + 20;
+constexpr int kNotedHeight = 48;  // a row with its comment or tags under the name
+constexpr int kTakesNotesRole = Qt::UserRole + 21;
+constexpr int kCommentRole = Qt::UserRole + 22;
+constexpr int kTagsRole = Qt::UserRole + 23;
+
+bool isNoted(const QModelIndex& index)
+{
+    return !index.data(kCommentRole).toString().isEmpty() || !index.data(kTagsRole).toStringList().isEmpty();
+}
 
 // A layout-only container; plain QWidgets otherwise take the canvas colour.
 QWidget* bare(QWidget* parent)
@@ -59,14 +69,15 @@ QWidget* figureRow(const QString& name, QLabel*& value, QWidget* parent)
 }
 
 // A clip row: the label, elided in the middle so the clip number and the
-// extension survive, and the duration right-aligned in a fixed column.
+// extension survive, and the duration right-aligned in a fixed column. Tags
+// and the comment go on a second line.
 class EntryDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex& index) const override
     {
-        return {0, kEntryHeight};
+        return {0, isNoted(index) ? kNotedHeight : kEntryHeight};
     }
 
     void paint(QPainter* painter, const QStyleOptionViewItem& option,
@@ -88,7 +99,8 @@ public:
         const QFontMetrics metrics(font);
         const QString trailing = index.data(kTrailingRole).toString();
         const int trailingWidth = trailing.isEmpty() ? 0 : metrics.horizontalAdvance(trailing);
-        const QRectF text = row.adjusted(10, 0, -10, 0);
+        const bool noted = isNoted(index);
+        const QRectF text = row.adjusted(10, noted ? 5 : 0, -10, noted ? -23 : 0);
         painter->setFont(font);
         if (!trailing.isEmpty()) {
             painter->setPen(selected ? palette::TextSecondary : palette::TextDim);
@@ -100,7 +112,33 @@ public:
                           Qt::AlignLeft | Qt::AlignVCenter,
                           metrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideMiddle,
                                              labelWidth));
+        if (noted)
+            paintNote(painter, QRectF(text.left(), text.bottom() + 1, text.width(), 17), index);
         painter->restore();
+    }
+
+private:
+    // Tags first, then as much of the comment as fits.
+    static void paintNote(QPainter* painter, const QRectF& line, const QModelIndex& index)
+    {
+        QFont font = painter->font();
+        font.setPixelSize(11);
+        painter->setFont(font);
+        const QFontMetrics metrics(font);
+        double left = line.left();
+        const auto part = [&](Glyph glyph, const QString& text, const QColor& colour) {
+            const double room = line.right() - left - 16;
+            if (text.isEmpty() || room < 12)
+                return;
+            paintGlyph(*painter, glyph, QRectF(left, line.center().y() - 6, 12, 12), colour);
+            const QString shown = metrics.elidedText(text, Qt::ElideRight, int(room));
+            painter->setPen(colour);
+            painter->drawText(QRectF(left + 16, line.top(), room, line.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                              shown);
+            left += 16 + metrics.horizontalAdvance(shown) + 10;
+        };
+        part(Glyph::Relabel, index.data(kTagsRole).toStringList().join(QStringLiteral(", ")), palette::Accent);
+        part(Glyph::Comment, index.data(kCommentRole).toString().simplified(), palette::TextDim);
     }
 };
 
@@ -171,6 +209,25 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
                 menu.addAction(QStringLiteral("Go to this clip"), this, [this, frame] { emit sequenceFileRequested(frame); });
             if (path.isEmpty())
                 return;
+            if (index.data(kTakesNotesRole).toBool()) {
+                menu.addSeparator();
+                menu.addAction(index.data(kCommentRole).toString().isEmpty() ? QStringLiteral("Add comment…")
+                                                                             : QStringLiteral("Edit comment…"),
+                               this, [this, path] { emit commentRequested(path); });
+                auto* tags = menu.addMenu(QStringLiteral("Tags"));
+                roundMenu(tags);
+                const QStringList chosen = index.data(kTagsRole).toStringList();
+                for (const auto& tag : m_tagChoices) {
+                    auto* action = tags->addAction(QString(tag).replace(QLatin1Char('&'), QLatin1String("&&")));
+                    action->setCheckable(true);
+                    action->setChecked(chosen.contains(tag, Qt::CaseInsensitive));
+                    connect(action, &QAction::triggered, this,
+                            [this, path, tag](bool on) { emit tagToggled(path, tag, on); });
+                }
+                tags->addSeparator();
+                tags->addAction(QStringLiteral("New tag…"), this, [this, path] { emit newTagRequested(path); });
+                menu.addSeparator();
+            }
             menu.addAction(QStringLiteral("Show in folder"), this, [path] { aquatrack::ui::showInFolder(path); });
             menu.addSeparator();
             menu.addAction(QStringLiteral("Copy file path"), this,
@@ -318,26 +375,65 @@ void SurveyPanel::setSequence(const QString& name, const QString& location, cons
     m_sequenceFiles->clear();
     m_rowsByFrame.clear();
     m_highlightedRow = -1;
+    bool notes = false;
     for (int index = 0; index < entries.size(); ++index) {
         const Entry& entry = entries.at(index);
         auto* item = new QListWidgetItem(entry.label, m_sequenceFiles);
         item->setData(Qt::UserRole, entry.frame);
         item->setData(kTrailingRole, entry.trailing);
         item->setData(kPathRole, entry.path);
-        item->setToolTip(entry.frame > 0
-                             ? QStringLiteral("%1\nClick to jump to frame %2")
-                                   .arg(entry.label, QLocale::system().toString(entry.frame))
-                             : entry.label);
+        item->setData(kTakesNotesRole, entry.takesNotes);
+        notes = notes || entry.takesNotes;
+        showNote(item, entry.comment, entry.tags);
         if (entry.frame > 0)
             m_rowsByFrame.push_back({entry.frame, index});
     }
     std::sort(m_rowsByFrame.begin(), m_rowsByFrame.end());
     m_sequenceFiles->setUpdatesEnabled(true);
-    // As tall as its rows, up to a limit; longer lists scroll.
-    const int rows = int(entries.size());
-    m_sequenceFiles->setMinimumHeight(std::min(rows, kFewestEntries) * kEntryHeight + 2);
-    m_sequenceFiles->setMaximumHeight(std::min(rows, kMostEntries) * kEntryHeight + 2);
+    // An image sequence has thousands of rows, all the same height.
+    m_sequenceFiles->setUniformItemSizes(!notes);
+    fitSequenceFiles();
+}
+
+void SurveyPanel::fitSequenceFiles()
+{
+    const int rows = m_sequenceFiles->count();
+    int height = rows * kEntryHeight;
+    if (!m_sequenceFiles->uniformItemSizes())
+        for (int row = 0; row < rows; ++row)
+            if (isNoted(m_sequenceFiles->model()->index(row, 0)))
+                height += kNotedHeight - kEntryHeight;
+    m_sequenceFiles->setMinimumHeight(std::min(height, kFewestEntries * kEntryHeight) + 2);
+    m_sequenceFiles->setMaximumHeight(std::min(height, kMostEntries * kEntryHeight) + 2);
     m_sequenceFiles->setVisible(rows > 0);
+}
+
+void SurveyPanel::showNote(QListWidgetItem* item, const QString& comment, const QStringList& tags)
+{
+    item->setData(kCommentRole, comment);
+    item->setData(kTagsRole, tags);
+    QStringList said{item->text()};
+    if (!tags.isEmpty())
+        said << QStringLiteral("Tags: %1").arg(tags.join(QStringLiteral(", ")));
+    if (!comment.isEmpty())
+        said << QStringLiteral("Comment: %1").arg(comment);
+    item->setData(Qt::AccessibleTextRole, said.join(QLatin1Char('\n')));
+    const int frame = item->data(Qt::UserRole).toInt();
+    if (frame > 0)
+        said << QStringLiteral("Click to jump to frame %1").arg(QLocale::system().toString(frame));
+    // What a person typed is shown as typed, never read as HTML.
+    item->setToolTip(tags.isEmpty() && comment.isEmpty() ? said.join(QLatin1Char('\n'))
+                                                         : Qt::convertFromPlainText(said.join(QLatin1Char('\n')),
+                                                                                    Qt::WhiteSpaceNormal));
+}
+
+void SurveyPanel::setNote(const QString& path, const QString& comment, const QStringList& tags)
+{
+    for (int row = 0; row < m_sequenceFiles->count(); ++row)
+        if (auto* item = m_sequenceFiles->item(row); item->data(kPathRole).toString() == path)
+            showNote(item, comment, tags);
+    m_sequenceFiles->doItemsLayout();  // the row's height may have changed
+    fitSequenceFiles();
 }
 
 void SurveyPanel::setCurrentFrame(int frame)

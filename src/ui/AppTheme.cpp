@@ -349,17 +349,17 @@ QPushButton[role="overlayActive"] {
 }
 
 /* ---- Inputs ---------------------------------------------------------- */
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit {
     background: @sunken; border: 1px solid @line; border-radius: 8px;
     padding: 7px 10px; color: @text; selection-background-color: @accent;
 }
-QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover { border-color: @lineStrong; }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border-color: @accent; }
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QDateEdit:hover { border-color: @lineStrong; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus { border-color: @accent; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {
     color: @disabled; background: @sunken; border-color: @lineSoft;
 }
-QComboBox::drop-down { border: none; width: 26px; }
-QComboBox::down-arrow { image: url(:/aquatrack/caret-down.svg); width: 12px; height: 12px; }
+QComboBox::drop-down, QDateEdit::drop-down { border: none; width: 26px; }
+QComboBox::down-arrow, QDateEdit::down-arrow { image: url(:/aquatrack/caret-down.svg); width: 12px; height: 12px; }
 QAbstractSpinBox { padding-right: 26px; }
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
     subcontrol-origin: border; width: 24px; border: none; background: transparent;
@@ -389,6 +389,27 @@ QPlainTextEdit#activityLog {
     font-family: "Cascadia Mono", "Consolas", monospace; font-size: 12px;
     color: @textSecondary; padding: 6px 8px;
     selection-background-color: @accentSunken; selection-color: @text;
+}
+
+/* ---- Report builder ----------------------------------------------------- */
+#reportDialog { background: @canvas; }
+#reportRail { background: @chrome; border: none; border-right: 1px solid @line; }
+#reportBar { background: @chrome; border: none; border-bottom: 1px solid @line; }
+#reportFooter { background: @chrome; border: none; border-top: 1px solid @line; }
+QListWidget[role="ticks"] {
+    background: @sunken; border: 1px solid @line; border-radius: 8px; outline: none; padding: 3px;
+}
+QListWidget[role="ticks"]::item {
+    border: none; border-radius: 6px; padding: 0 6px; min-height: 30px; color: @text;
+}
+QListWidget[role="ticks"]::item:hover { background: @surface; }
+QListWidget[role="ticks"]::item:selected { background: @surfaceRaised; color: @text; }
+QListWidget[role="ticks"]::indicator {
+    width: 15px; height: 15px; border: 1px solid @lineStrong; border-radius: 4px; background: @sunken;
+    margin-right: 6px;
+}
+QListWidget[role="ticks"]::indicator:checked {
+    background: @accent; border-color: @accent; image: url(:/aquatrack/check.svg);
 }
 
 /* ---- Settings window --------------------------------------------------- */
@@ -517,6 +538,11 @@ QMenu::separator { height: 1px; background: @line; margin: 5px 8px; }
 
 /* ---- Dialogs --------------------------------------------------------- */
 QMessageBox, QInputDialog, QFileDialog { background: @surface; }
+QInputDialog QPlainTextEdit, QPlainTextEdit#reportIntroduction {
+    background: @sunken; border: 1px solid @line; border-radius: 8px;
+    padding: 6px; color: @text; selection-background-color: @accent;
+}
+QInputDialog QPlainTextEdit:focus, QPlainTextEdit#reportIntroduction:focus { border-color: @accent; }
 
 /* ---- Status bar ------------------------------------------------------ */
 QStatusBar { background: @chrome; color: @textDim; border-top: 1px solid @lineSoft; }

@@ -8,6 +8,7 @@
 #include "application/TrainingPictures.h"
 #include "application/controllers/AnnotationController.h"
 #include "application/controllers/ReviewController.h"
+#include "data/media/PictureArea.h"
 #include "data/media/FrameDecoder.h"
 #include "data/media/VideoProbe.h"
 #include "data/observations/JsonObservationRepository.h"
@@ -109,6 +110,7 @@ ReviewPage::ReviewPage(QWidget* parent)
     columns->addWidget(m_reviewPanel, 1);
     columns->addWidget(m_insightPanel);
     page->addLayout(columns, 1);
+    connect(m_reviewPanel, &ReviewPanel::pictureSpaceChanged, this, &ReviewPage::fitColumns);
 
     // ---- Left rail ----------------------------------------------------
     connect(m_surveyPanel, &SurveyPanel::filtersChanged, this, &ReviewPage::applyFilters);
@@ -375,6 +377,9 @@ ReviewPage::ReviewPage(QWidget* parent)
     });
     connect(m_reviewPanel, &ReviewPanel::partReviewed, this, &ReviewPage::markPartReviewed);
     connect(m_reviewPanel, &ReviewPanel::partForgotten, this, &ReviewPage::forgetWatched);
+    connect(m_surveyPanel, &SurveyPanel::commentRequested, this, &ReviewPage::editClipComment);
+    connect(m_surveyPanel, &SurveyPanel::newTagRequested, this, &ReviewPage::addClipTag);
+    connect(m_surveyPanel, &SurveyPanel::tagToggled, this, &ReviewPage::setClipTag);
     m_watchedSave = new QTimer(this);
     m_watchedSave->setSingleShot(true);
     m_watchedSave->setInterval(5000);
@@ -560,7 +565,8 @@ void ReviewPage::closeMedia()
     m_sequenceFrames = 0;
     m_filmstripGeneration->fetch_add(1);
     m_reviewPanel->activity()->setThumbnails({});
-    m_reviewPanel->sequenceView()->clear();
+    m_reviewPanel->clearPicture();
+    m_pictureAreas.clear();
     m_insightPanel->detectorBar()->setMediaOpen(false);
     m_reviewPanel->configureSequence(0, m_frameRate, 0);
     // A session on the old media would otherwise keep showing (and saving)
@@ -794,6 +800,10 @@ void ReviewPage::updateSequenceNavigator()
             entries.push_back({clips.size() > 1 ? QStringLiteral("%1.  %2").arg(index + 1).arg(name)
                                                 : name,
                                media::formatDuration(clip.durationMs), clip.firstFrame, clip.path});
+            const auto note = m_clipNotes.note(clip.path);
+            entries.back().takesNotes = m_clipNotes.isOpen();
+            entries.back().comment = note.comment;
+            entries.back().tags = note.tags;
         }
         detail = clips.size() > 1
                      ? QStringLiteral("%1 clips  \u00b7  %2  \u00b7  %3")
@@ -1064,7 +1074,7 @@ void ReviewPage::saveSnapshot()
     if (path.isEmpty())
         return;
     // The canvas, not the raw frame, so boxes, IDs and trails are included.
-    if (!m_reviewPanel->sequenceView()->grab().save(path))
+    if (!m_reviewPanel->sequenceView()->grabPicture().save(path))
         aquatrack::ui::notify::warning(this, QStringLiteral("Snapshot failed"),
                              QStringLiteral("Could not write %1").arg(path));
 }
@@ -1083,6 +1093,13 @@ bool ReviewPage::setObservationStore(const QString& path, QString* error)
     saveWatched();  // the project before this one
     m_watched.open(QFileInfo(path).dir().filePath(QStringLiteral("watched.json")));
     m_duplicateAnswers.open(QFileInfo(path).dir().filePath(QStringLiteral("not_duplicates.json")));
+    QString notesError;
+    if (!m_clipNotes.open(QFileInfo(path).dir().filePath(QStringLiteral("clip_notes.json")),
+                          QDir::cleanPath(QFileInfo(path).dir().filePath(QStringLiteral(".."))), &notesError))
+        aquatrack::ui::notify::warning(this, QStringLiteral("Could not read the comments and tags"), notesError);
+    refreshTagChoices();
+    if (m_controller->isLoaded())
+        updateSequenceNavigator();
     m_annotationController =
         std::make_unique<aquatrack::application::AnnotationController>(*m_repository);
     m_annotationController->setReviewer(m_reviewer.toStdString());
@@ -1200,7 +1217,7 @@ void ReviewPage::displayFrame(const QImage& image, QVector<aquatrack::GroundTrut
     m_reviewPanel->sequenceView()->setFrameComplete(
         m_repository && !m_videoId.empty() && m_repository->completeFrames(m_videoId).contains(frame));
     m_reviewPanel->showFrame(image, m_annotations, frame, total, timestampFor(frame),
-                             m_controller->source().frameSizeAt(frame));
+                             m_controller->source().frameSizeAt(frame), areaToShow(image, frame));
     m_reviewPanel->sequenceView()->setTrails(trailsFor(frame));
     m_surveyPanel->setCurrentFrame(frame);
     refreshFrameDetail();
@@ -2071,6 +2088,9 @@ void ReviewPage::buildFilmstrip()
             if (source.isVideo()) {
                 const auto& clip = source.clips().at(source.clipIndexForFrame(frame));
                 image = media::grabClipFrame(clip, frame - clip.firstFrame + 1, kThumbnailWidth);
+                // Without the black bars some clips were recorded with.
+                if (const QRect area = media::pictureArea(image, image.size()); !area.isEmpty() && area != image.rect())
+                    image = image.copy(area);
             } else {
                 QImageReader reader(source.imagePath(frame));
                 const QSize full = reader.size();
@@ -2122,6 +2142,89 @@ void ReviewPage::saveWatched()
     QString error;
     if (!m_watched.save(&error) && !error.isEmpty())
         aquatrack::ui::notify::warning(this, QStringLiteral("Could not save what you have watched"), error);
+}
+
+void ReviewPage::editClipComment(const QString& path)
+{
+    auto note = m_clipNotes.note(path);
+    QInputDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("clipComment"));
+    dialog.setWindowTitle(note.comment.isEmpty() ? QStringLiteral("Add comment") : QStringLiteral("Edit comment"));
+    dialog.setLabelText(QStringLiteral("Comment on %1").arg(QFileInfo(path).fileName()));
+    dialog.setOption(QInputDialog::UsePlainTextEditForTextInput);
+    dialog.setTextValue(note.comment);
+    dialog.setOkButtonText(QStringLiteral("Save"));
+    dialog.resize(440, 240);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const bool had = !note.comment.isEmpty();
+    note.comment = dialog.textValue().trimmed();
+    if (note.comment == m_clipNotes.note(path).comment || !keepClipNote(path, note))
+        return;
+    remember(note.comment.isEmpty() ? QStringLiteral("Comment removed")
+             : had                  ? QStringLiteral("Comment changed")
+                                    : QStringLiteral("Comment added"),
+             note.comment.isEmpty() ? QFileInfo(path).fileName()
+                                    : QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), note.comment));
+}
+
+void ReviewPage::addClipTag(const QString& path)
+{
+    bool accepted = false;
+    QString tag = QInputDialog::getText(this, QStringLiteral("New tag"),
+                                        QStringLiteral("Tag for %1").arg(QFileInfo(path).fileName()),
+                                        QLineEdit::Normal, QString(), &accepted)
+                      .simplified()
+                      .left(40);
+    if (!accepted || tag.isEmpty())
+        return;
+    // The spelling already in use, so one tag does not become two.
+    for (const auto& known : m_clipNotes.tags())
+        if (known.compare(tag, Qt::CaseInsensitive) == 0)
+            tag = known;
+    setClipTag(path, tag, true);
+}
+
+void ReviewPage::setClipTag(const QString& path, const QString& tag, bool on)
+{
+    auto note = m_clipNotes.note(path);
+    if (note.tags.contains(tag, Qt::CaseInsensitive) == on)
+        return;
+    if (on)
+        note.tags << tag;
+    else
+        note.tags.removeIf([&](const QString& held) { return held.compare(tag, Qt::CaseInsensitive) == 0; });
+    if (keepClipNote(path, note))
+        remember(on ? QStringLiteral("Tag added") : QStringLiteral("Tag removed"),
+                 QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), tag));
+}
+
+bool ReviewPage::keepClipNote(const QString& path, const aquatrack::application::ClipNote& note)
+{
+    QString error;
+    const bool kept = m_clipNotes.set(path, note, &error);
+    if (!kept)
+        aquatrack::ui::notify::warning(this, QStringLiteral("Could not save the comment or tag"), error);
+    const auto now = m_clipNotes.note(path);
+    m_surveyPanel->setNote(path, now.comment, now.tags);
+    refreshTagChoices();
+    return kept;
+}
+
+void ReviewPage::refreshTagChoices()
+{
+    QStringList choices{QStringLiteral("Look again"), QStringLiteral("No fish"), QStringLiteral("Poor visibility"),
+                        QStringLiteral("Good example")};
+    for (const auto& tag : m_clipNotes.tags())
+        if (!choices.contains(tag, Qt::CaseInsensitive))
+            choices << tag;
+    m_surveyPanel->setTagChoices(choices);
+}
+
+void ReviewPage::copyClipNotes(const QString& from, const QString& to)
+{
+    if (const auto note = m_clipNotes.note(from); !note.isEmpty())
+        keepClipNote(to, note);
 }
 
 void ReviewPage::moveWatched(const QString& fromId, const QString& toId, const std::function<int(int)>& place)
@@ -2638,6 +2741,50 @@ bool ReviewPage::applyDetections(const media::MediaSource& media,
     m_reviewPanel->activityLog()->append(note, LogView::Kind::Success);
     emit statusMessage(note);
     return true;
+}
+
+QRect ReviewPage::areaToShow(const QImage& image, int frame)
+{
+    const auto& source = m_controller->source();
+    if (image.isNull() || source.kind() == media::MediaKind::ImageSequence)
+        return {};
+    const QSize decoded = image.size();
+    const QSize full = source.frameSizeAt(frame).isValid() ? source.frameSizeAt(frame) : decoded;
+    QRect& known = m_pictureAreas[source.clips().isEmpty() ? 0 : source.clipIndexForFrame(frame)];
+    const QRect whole(QPoint(0, 0), full);
+    if (known == whole)
+        return {};
+    QRect area = media::pictureArea(image, full);
+    if (area.isEmpty())
+        return known;  // too dark to tell: as before
+    // Every box can be seen, wherever it is.
+    for (const auto& annotation : m_annotations)
+        if (!area.contains(annotation.box.center().toPoint()))
+            area |= annotation.box.toAlignedRect() & whole;
+    known |= area;
+    return known;
+}
+
+void ReviewPage::fitColumns()
+{
+    constexpr int kLeft = 248, kLeftMost = 460;
+    constexpr int kRight = 344, kRightMost = 640;
+    constexpr int kCentre = 840;  // the controls under the picture in full
+    const auto margins = layout()->contentsMargins();
+    const int centre = width() - margins.left() - margins.right() - 2 * 12 - kLeft - kRight;
+    const int picture = m_reviewPanel->widthForPicture();
+    const int spare = picture > 0 ? std::max(0, centre - std::max(picture, kCentre)) : 0;
+    int left = std::min(spare * 2 / 5, kLeftMost - kLeft);
+    const int right = std::min(spare - left, kRightMost - kRight);
+    left = std::min(spare - right, kLeftMost - kLeft);
+    m_surveyPanel->setFixedWidth(kLeft + left);
+    m_insightPanel->setFixedWidth(kRight + right);
+}
+
+void ReviewPage::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    fitColumns();
 }
 
 ReviewPanel::PanelHeights ReviewPage::panelHeights() const

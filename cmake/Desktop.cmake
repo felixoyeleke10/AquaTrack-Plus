@@ -53,8 +53,18 @@ add_library(aquatrack-ui
     src/ui/datasets/DatasetInspector.h
     src/ui/export/ExportPage.cpp
     src/ui/export/ExportPage.h
-    src/ui/export/SurveyReport.cpp
-    src/ui/export/SurveyReport.h
+    src/ui/export/PdfReport.cpp
+    src/ui/export/ProjectReportWriter.cpp
+    src/ui/export/ProjectReportWriter.h
+    src/ui/export/ReportDialog.cpp
+    src/ui/export/ReportDialog.h
+    src/ui/export/ReportDocument.h
+    src/ui/export/ReportPages.h
+    src/ui/export/ReportPreview.cpp
+    src/ui/export/ReportPreview.h
+    src/ui/export/WordReport.cpp
+    src/ui/export/ZipWriter.cpp
+    src/ui/export/ZipWriter.h
     src/ui/navigation/AppHeader.cpp
     src/ui/navigation/AppHeader.h
     src/ui/navigation/CommandBar.cpp
@@ -95,7 +105,7 @@ if(WIN32)
     # Rounded corners and border colour for the frameless main window.
     target_link_libraries(aquatrack-ui PRIVATE dwmapi)
 endif()
-target_link_libraries(aquatrack-ui PUBLIC aquatrack-application aquatrack-domain aquatrack-data aquatrack-inference aquatrack-analytics Qt6::Svg Qt6::Widgets)
+target_link_libraries(aquatrack-ui PUBLIC aquatrack-application aquatrack-domain aquatrack-data aquatrack-inference aquatrack-analytics Qt6::PrintSupport Qt6::Svg Qt6::Widgets)
 
 qt_add_executable(AquaTrack apps/desktop/main.cpp)
 target_link_libraries(AquaTrack PRIVATE aquatrack-ui aquatrack-system)

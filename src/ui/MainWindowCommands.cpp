@@ -245,12 +245,10 @@ void MainWindow::buildCommands() {
                            [this] { showWarnings(); });
   auto *history = command(QStringLiteral("history"), QStringLiteral("Project history…"), Glyph::History, {},
                           [this] { showHistory(); });
-  auto *exportReport = command(QStringLiteral("exportReport"), QStringLiteral("Export PDF report…"),
-                               Glyph::Report, {}, [this] {
-                                 if (m_exportStale)
-                                   refreshExport();
-                                 m_export->exportAs(ExportPage::Format::Report);
-                               });
+  auto *report = bind(command(QStringLiteral("report"), QStringLiteral("Generate report…"), Glyph::Report, {},
+                              [this] { showReport(); }),
+                      QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R));
+  report->setToolTip(QStringLiteral("Generate report (Ctrl+Shift+R): PDF, Word or CSV of the project and everything done in it"));
 
   // ---- Help ------------------------------------------------------------------
   auto *help = bind(command(QStringLiteral("help"), QStringLiteral("AquaTrack+ help"), Glyph::Help, {},
@@ -272,7 +270,9 @@ void MainWindow::buildCommands() {
   file->addSeparator();
   file->addActions({addVideos, addFolder, addSequenceFolderCommand, newSequence, addFromDatasets});
   file->addSeparator();
-  file->addActions({importAnnotations, exportData, exportReport, exportTraining, retrain});
+  file->addAction(report);
+  file->addSeparator();
+  file->addActions({importAnnotations, exportData, exportTraining, retrain});
   file->addSeparator();
   file->addActions({blindCopy, compare});
   file->addSeparator();
@@ -313,7 +313,7 @@ void MainWindow::buildCommands() {
   scanDatasets->setProperty("barPrimary", true);
   m_pageCommands[int(Page::Dashboard)] = {newProject, openProject, saveProject, nullptr,
                                           addVideos,  addFolder,   addSequenceFolderCommand, newSequence,
-                                          nullptr,    exportData};
+                                          nullptr,    report,      exportData};
   m_pageCommands[int(Page::Videos)] = {addVideos, addFolder, addSequenceFolderCommand, addFromDatasets, newSequence};
   // One home per action: what is here is not repeated on the page. (Detect
   // & track keeps its split button in the Review header, which also picks
@@ -329,6 +329,15 @@ void MainWindow::buildCommands() {
   m_pageCommands[int(Page::Export)] = {};
   Q_UNUSED(exportCsv);
   Q_UNUSED(exportMot);
+
+  // Last on every page: a report covers all of them.
+  for (auto &commands : m_pageCommands) {
+    if (commands.contains(report))
+      continue;
+    if (!commands.isEmpty())
+      commands << nullptr;
+    commands << report;
+  }
 
   connect(m_review, &ReviewPage::commandStateChanged, this, &MainWindow::refreshCommandState);
 }
@@ -349,7 +358,8 @@ void MainWindow::refreshCommandState() {
       action->setEnabled(on);
   };
   enable("history", project);
-  for (const char *id : {"exportCsv", "exportMot", "exportReport"})
+  enable("report", project);
+  for (const char *id : {"exportCsv", "exportMot"})
     enable(id, m_review->hasObservations());
   enable("saveProject", project && m_projectController->isDirty());
   for (const char *id : {"addVideos", "addFolder", "addSequenceFolder", "newSequence", "addFromDatasets"})

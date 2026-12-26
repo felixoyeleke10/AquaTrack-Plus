@@ -104,10 +104,16 @@ void SequenceView::contextMenuEvent(QContextMenuEvent* event)
     emit contextMenuRequested(event->globalPos(), fish ? fish->trackId : 0);
 }
 
+QRect SequenceView::shownArea() const
+{
+    const QRect frame(QPoint(0, 0), m_sourceSize.isValid() ? m_sourceSize : m_image.size());
+    const QRect area = m_area & frame;
+    return area.isEmpty() ? frame : area;
+}
+
 QRect SequenceView::pictureRect() const
 {
-    const QSize scaled = (m_sourceSize.isValid() ? m_sourceSize : m_image.size())
-                             .scaled(size(), Qt::KeepAspectRatio);
+    const QSize scaled = shownArea().size().scaled(size(), Qt::KeepAspectRatio);
     return {(width() - scaled.width()) / 2, (height() - scaled.height()) / 2, scaled.width(),
             scaled.height()};
 }
@@ -115,24 +121,24 @@ QRect SequenceView::pictureRect() const
 QPointF SequenceView::toSource(const QPointF& view) const
 {
     const QRect target = pictureRect();
-    const QSize space = m_sourceSize.isValid() ? m_sourceSize : m_image.size();
-    if (target.isEmpty() || space.isEmpty())
+    const QRectF area = shownArea();
+    if (target.isEmpty() || area.isEmpty())
         return {};
-    const double x = (view.x() - target.x()) * space.width() / double(target.width());
-    const double y = (view.y() - target.y()) * space.height() / double(target.height());
-    return {std::clamp(x, 0.0, double(space.width())), std::clamp(y, 0.0, double(space.height()))};
+    const double x = area.x() + (view.x() - target.x()) * area.width() / double(target.width());
+    const double y = area.y() + (view.y() - target.y()) * area.height() / double(target.height());
+    return {std::clamp(x, area.left(), area.right()), std::clamp(y, area.top(), area.bottom())};
 }
 
 QRectF SequenceView::toView(const QRectF& source) const
 {
     const QRect target = pictureRect();
-    const QSize space = m_sourceSize.isValid() ? m_sourceSize : m_image.size();
-    if (space.isEmpty())
+    const QRectF area = shownArea();
+    if (area.isEmpty())
         return {};
-    const double sx = target.width() / double(space.width());
-    const double sy = target.height() / double(space.height());
-    return {target.x() + source.x() * sx, target.y() + source.y() * sy, source.width() * sx,
-            source.height() * sy};
+    const double sx = target.width() / area.width();
+    const double sy = target.height() / area.height();
+    return {target.x() + (source.x() - area.x()) * sx, target.y() + (source.y() - area.y()) * sy,
+            source.width() * sx, source.height() * sy};
 }
 
 const aquatrack::GroundTruth* SequenceView::fishAt(const QPointF& view) const
@@ -285,8 +291,9 @@ void SequenceView::keyPressEvent(QKeyEvent* event)
 }
 
 void SequenceView::setFrame(QImage image, QVector<aquatrack::GroundTruth> annotations,
-                            QSize sourceSize)
+                            QSize sourceSize, QRect area)
 {
+    m_area = area;
     m_sourceSize = sourceSize.isValid() ? sourceSize : image.size();
     m_image = std::move(image);
     m_annotations = std::move(annotations);
@@ -317,6 +324,7 @@ void SequenceView::clear()
 {
     m_image = QImage();
     m_sourceSize = QSize();
+    m_area = QRect();
     m_annotations.clear();
     m_trails.clear();
     m_lastTagged.clear();
@@ -348,8 +356,8 @@ void SequenceView::paintEvent(QPaintEvent* event)
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
 
-    // Letterbox background.
-    painter.fillRect(rect(), aquatrack::ui::palette::Backdrop);
+    // What the picture leaves free belongs to the card around it: no bars.
+    painter.fillRect(rect(), aquatrack::ui::palette::Surface);
 
     if (m_image.isNull()) {
         painter.setPen(palette::TextDim);
@@ -363,16 +371,21 @@ void SequenceView::paintEvent(QPaintEvent* event)
     }
 
     const QRect target = pictureRect();
-    painter.drawImage(target, m_image);
-
     // Annotations are in source pixels, which differ from the decoded image's
     // when a large video was scaled down for display.
-    const QSize space = m_sourceSize.isValid() ? m_sourceSize : m_image.size();
-    const qreal scaleX = qreal(target.width()) / space.width();
-    const qreal scaleY = qreal(target.height()) / space.height();
+    const QRectF area = shownArea();
+    const QSizeF space = m_sourceSize.isValid() ? m_sourceSize : m_image.size();
+    const qreal decodedX = m_image.width() / space.width();
+    const qreal decodedY = m_image.height() / space.height();
+    painter.drawImage(QRectF(target), m_image,
+                      QRectF(area.x() * decodedX, area.y() * decodedY, area.width() * decodedX, area.height() * decodedY));
+    const qreal scaleX = target.width() / area.width();
+    const qreal scaleY = target.height() / area.height();
     const auto pointToView = [&](const QPointF& point) {
-        return QPointF(target.x() + point.x() * scaleX, target.y() + point.y() * scaleY);
+        return QPointF(target.x() + (point.x() - area.x()) * scaleX, target.y() + (point.y() - area.y()) * scaleY);
     };
+    // A box may reach a little over the edge of the picture.
+    painter.setClipRect(target);
 
     // ---- Track trails, drawn under the boxes --------------------------
     if (m_overlays.showTracks) {
@@ -426,10 +439,7 @@ void SequenceView::paintEvent(QPaintEvent* event)
         // The primary box follows a move or resize while it is dragged.
         const bool dragging = primary && (m_drag == Drag::Move || m_drag == Drag::Resize);
         const QRectF box = dragging ? toView(m_dragBox)
-                                    : QRectF(target.x() + annotation.box.x() * scaleX,
-                                             target.y() + annotation.box.y() * scaleY,
-                                             annotation.box.width() * scaleX,
-                                             annotation.box.height() * scaleY);
+                                    : toView(annotation.box);
 
         if (m_overlays.showDetections || selected) {
             painter.setBrush(Qt::NoBrush);
@@ -519,6 +529,7 @@ void SequenceView::paintEvent(QPaintEvent* event)
     }
 
     m_lastTagged = std::move(tagged);
+    painter.setClipping(false);
 
     // ---- Editing feedback -------------------------------------------------
     // Corner handles on the selected box (drag to resize, inside to move).

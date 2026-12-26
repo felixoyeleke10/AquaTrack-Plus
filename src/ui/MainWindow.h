@@ -143,6 +143,8 @@ private:
   // tracks of the media open in Review.
   void showPalette();
   void showHistory();
+  // Generate report; about `mediaPath` when it is given.
+  void showReport(const QString &mediaPath = {});
   // The line on Analytics about what the counts were made with.
   [[nodiscard]] QString methodText() const;
   // Adds media to the project, copying it into the project's media folder

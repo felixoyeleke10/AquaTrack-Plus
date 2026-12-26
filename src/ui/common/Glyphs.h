@@ -97,6 +97,7 @@ enum class Glyph {
     History,
     Report,
     Bookmark,
+    Comment,
 };
 
 enum class GlyphStyle {

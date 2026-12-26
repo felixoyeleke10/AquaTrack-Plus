@@ -58,7 +58,7 @@ struct AppearanceSettings {
 // Who is working: put on verified boxes, the project history and reports.
 struct ReviewerSettings {
   std::string name;          // empty: the Windows account name
-  std::string organisation;  // heads the PDF report; may be empty
+  std::string organisation;  // heads the reports; may be empty
 };
 // Window layout the user chose by dragging, restored next session.
 struct LayoutSettings {

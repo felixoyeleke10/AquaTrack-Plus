@@ -28,10 +28,8 @@ struct ReviewPart {
     int last = 1;
 };
 
-// `frames`: one per frame, in order. `parts`: with several, a small gap is
-// left between them where there is room.
-void paintReviewLine(QPainter& painter, const QRectF& area, const QVector<FrameReview>& frames,
-                     const QVector<ReviewPart>& parts = {});
+// `frames`: one per frame, in order. One unbroken line, sequence or not.
+void paintReviewLine(QPainter& painter, const QRectF& area, const QVector<FrameReview>& frames);
 // "12 of its 30 boxes still to check".
 [[nodiscard]] QString reviewText(const FrameReview& frame);
 

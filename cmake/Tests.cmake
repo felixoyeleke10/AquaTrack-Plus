@@ -243,6 +243,17 @@ target_include_directories(aquatrack-watched-frames-tests PRIVATE tests/unit/nat
 target_link_libraries(aquatrack-watched-frames-tests PRIVATE aquatrack-application)
 add_test(NAME AquaTrackWatchedFrames COMMAND aquatrack-watched-frames-tests)
 
+add_executable(aquatrack-clip-notes-tests
+    tests/unit/native/ClipNotesTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-clip-notes-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-clip-notes-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackClipNotes COMMAND aquatrack-clip-notes-tests)
+
+add_executable(aquatrack-project-report-tests tests/ui/ProjectReportTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-project-report-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-project-report-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackProjectReport COMMAND aquatrack-project-report-tests)
+
 add_executable(aquatrack-duplicate-review-tests
     tests/ui/DuplicateReviewTests.cpp tests/unit/native/TestSupport.h)
 target_include_directories(aquatrack-duplicate-review-tests PRIVATE tests/unit/native)

@@ -7,6 +7,7 @@
 #include "data/media/FrameDecoder.h"
 #include "data/media/MediaSource.h"
 #include "data/media/MediaTools.h"
+#include "data/media/PictureArea.h"
 #include "data/media/VideoProbe.h"
 #include "data/media/VideoSequenceManifest.h"
 
@@ -15,6 +16,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
+#include <QPainter>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTextStream>
@@ -347,6 +349,41 @@ int main(int argc, char* argv[])
         writeFile(results, R"json({"format":"aquatrack-analysis","frames":29,"observations":[]})json");
         requireTest(!AnalysisRunner::readResults(results, clip, result, &error),
                     "results for a different frame count are refused");
+    }
+
+    // ---- Black bars recorded into a video ---------------------------------
+    {
+        const QSize full(1920, 1080);
+        const auto framed = [&](const QRect& picture, const QColor& colour, const QSize& size) {
+            QImage image(full, QImage::Format_RGB888);
+            image.fill(QColor(2, 1, 3));  // compressed black
+            QPainter painter(&image);
+            painter.fillRect(picture, colour);
+            painter.end();
+            return image.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        };
+        const QRect whole(QPoint(0, 0), full);
+        const QColor water(20, 60, 70);
+        const QRect sides(240, 0, 1440, 1080);
+        for (const QSize size : {full, QSize(960, 540), QSize(480, 270)}) {
+            requireTest(media::pictureArea(framed(whole, water, size), full) == whole, "a full picture is left alone");
+            const QRect found = media::pictureArea(framed(sides, water, size), full);
+            const int slack = full.width() / size.width() * 2;
+            requireTest(found.contains(sides) && found.width() <= sides.width() + 2 * slack && found.height() == 1080,
+                        "bars at the sides, at any decoded size");
+        }
+        requireTest(media::pictureArea(framed({0, 138, 1920, 804}, water, full), full) == QRect(0, 138, 1920, 804),
+                    "bars above and below");
+        requireTest(media::pictureArea(framed({}, water, full), full).isEmpty(), "a black frame tells nothing");
+        requireTest(media::pictureArea(framed({800, 400, 200, 200}, Qt::white, full), full).isEmpty(),
+                    "a torch in the dark is not a small picture");
+        // A dim picture right up to its edge, and something small and bright
+        // where the bar would be.
+        requireTest(media::pictureArea(framed(whole, QColor(4, 16, 18), full), full) == whole, "dark water is picture");
+        QImage lit = framed(sides, water, full);
+        QPainter(&lit).fillRect(QRect(40, 500, 60, 40), Qt::white);
+        requireTest(media::pictureArea(lit, full).left() <= 40, "a fish beside the picture is kept");
+        requireTest(media::pictureArea({}, full).isEmpty(), "no picture");
     }
     return 0;
 }

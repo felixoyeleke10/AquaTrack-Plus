@@ -38,7 +38,17 @@ void SettingsController::rememberRecentProject(const QString &path) {
   const auto entry = QDir::cleanPath(QFileInfo(path).absoluteFilePath()).toStdString();
   auto updated = m_settings;
   auto &recent = updated.storage.recentProjects;
-  recent.erase(std::remove(recent.begin(), recent.end(), entry), recent.end());
+  // Windows paths differ in letter case without being different files.
+  recent.erase(std::remove_if(recent.begin(), recent.end(),
+                              [&entry](const std::string &item) {
+#ifdef Q_OS_WIN
+                                return QString::fromStdString(item).compare(
+                                           QString::fromStdString(entry), Qt::CaseInsensitive) == 0;
+#else
+                                return item == entry;
+#endif
+                              }),
+               recent.end());
   recent.insert(recent.begin(), entry);
   if (recent.size() > system::settings::MaxRecentProjects)
     recent.resize(system::settings::MaxRecentProjects);

@@ -41,7 +41,7 @@ public:
     void configureSequence(int frames, int frameRate, qint64 durationMs = -1);
     // `sourceSize`: pixel space of `annotations` (see SequenceView::setFrame).
     void showFrame(const QImage& image, const QVector<aquatrack::GroundTruth>& annotations,
-                   int frame, int total, qint64 timeMs, QSize sourceSize = {});
+                   int frame, int total, qint64 timeMs, QSize sourceSize = {}, QRect area = {});
 
     // Header above the canvas: what is open, with short facts about it (the
     // most useful first), and how far its boxes are checked.
@@ -80,6 +80,10 @@ public:
     };
     [[nodiscard]] PanelHeights panelHeights() const;
     void setPanelHeights(PanelHeights heights);
+    void clearPicture();
+    // How wide this panel is when the picture, at the height it has now,
+    // reaches both sides; 0 with nothing open.
+    [[nodiscard]] int widthForPicture() const;
     // Panels folded to their header ("activity", "log").
     [[nodiscard]] QStringList foldedPanels() const;
     void setFoldedPanels(const QStringList& ids);
@@ -102,6 +106,8 @@ signals:
     void partReviewed(int first, int last, QString name);
     // Red again: the reviewer wants to watch it once more.
     void partForgotten(int first, int last);
+    // widthForPicture() may have changed.
+    void pictureSpaceChanged();
     // The reviewer dragged a panel's edge.
     void panelHeightsChanged();
     // The reviewer folded or unfolded a panel.
@@ -110,6 +116,7 @@ signals:
 protected:
     void resizeEvent(QResizeEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     // Narrow windows drop the status, so the title keeps its room.

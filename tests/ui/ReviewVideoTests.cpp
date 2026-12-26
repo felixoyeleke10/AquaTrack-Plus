@@ -332,7 +332,7 @@ int main(int argc, char* argv[])
     clickAt(1.0);
     requireTest(scrubber->value() == scrubber->maximum(), "a click at the end goes to the last frame");
     requireTest(waitFor([&] {
-                    return label(window, "frameCounter")->text().startsWith(
+                    return label(window, "frameCounter")->toolTip().startsWith(
                         QStringLiteral("Frame %1 of").arg(QLocale::system().toString(scrubber->maximum())));
                 }),
                 "the frame on screen follows");

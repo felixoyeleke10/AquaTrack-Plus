@@ -10,6 +10,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <string>
 #include <tuple>
@@ -24,6 +25,9 @@ struct Box {
     qint64 track = 0;
     QString species;
     bool verified = false;
+    double score = 0.0;
+    std::string checkedBy;
+    qint64 checkedAtMs = 0;
 };
 
 // One piece of footage inside a media item: a video file (a clip of a
@@ -53,6 +57,9 @@ struct Coverage {
     QHash<QString, QSet<QString>> tracksBySpecies;
     QHash<QString, QSet<QString>> verifiedBySpecies;
     QHash<QString, int> boxesPerSpecies;
+    QHash<QString, int> verifiedPerSpecies;
+    QHash<QString, double> scorePerSpecies;
+    std::map<std::string, ReviewerCount> reviewers;
 };
 
 QString footageKey(const QString& path)
@@ -132,25 +139,32 @@ ProjectSummary summarizeProject(const QStringList& mediaPaths, const QString& ob
             for (const auto& observation : repository.observationsForVideo(videoId))
                 boxes.push_back({observation.frameIndex, observation.localTrackId,
                                  QString::fromStdString(observation.className),
-                                 observation.humanVerified});
+                                 observation.humanVerified, observation.confidence,
+                                 observation.humanVerified ? observation.verifiedBy : std::string(),
+                                 observation.verifiedAtMs});
         } else if (item.available && source.kind() == media::MediaKind::ImageSequence) {
             const auto& sequence = source.imageSequence();
             for (int frame = 1; frame <= sequence.frameCount(); ++frame)
                 for (const auto& truth : sequence.annotations(frame))
                     boxes.push_back({frame, truth.trackId,
-                                     BrackishMotSequence::className(truth.classId), false});
+                                     BrackishMotSequence::className(truth.classId), false, truth.confidence,
+                                     {}, 0});
             analysed = !boxes.isEmpty();
         }
 
         // The item's own figures, for its card.
         std::set<qint64> frames;
         std::set<qint64> tracks;
+        std::set<qint64> verifiedTracks;
         for (const Box& box : boxes) {
             frames.insert(box.frame);
             tracks.insert(box.track);
-            if (box.verified)
+            if (box.verified) {
                 ++item.verified;
+                verifiedTracks.insert(box.track);
+            }
         }
+        item.verifiedTracks = int(verifiedTracks.size());
         item.observations = int(boxes.size());
         item.annotatedFrames = int(frames.size());
         item.tracks = int(tracks.size());
@@ -180,11 +194,16 @@ ProjectSummary summarizeProject(const QStringList& mediaPaths, const QString& ob
             const QString species = box.species.isEmpty() ? QStringLiteral("Unlabelled") : box.species;
             coverage.tracksBySpecies[species].insert(track);
             ++coverage.boxesPerSpecies[species];
+            coverage.scorePerSpecies[species] += box.score;
             if (box.verified) {
                 ++coverage.verified;
                 verifiedFramesPerSegment[index].insert(box.frame);
                 coverage.verifiedTracks.insert(track);
                 coverage.verifiedBySpecies[species].insert(track);
+                ++coverage.verifiedPerSpecies[species];
+                auto& reviewer = coverage.reviewers[box.checkedBy];
+                ++reviewer.boxes;
+                reviewer.lastAtMs = std::max(reviewer.lastAtMs, box.checkedAtMs);
             }
         }
         if (item.kind == media::MediaKind::VideoSequence && covered.size() == source.clips().size())
@@ -192,7 +211,8 @@ ProjectSummary summarizeProject(const QStringList& mediaPaths, const QString& ob
                 const auto& clip = source.clips().at(i);
                 item.videos.push_back({clip.path, QFileInfo(clip.path).completeBaseName(), clip.firstFrame,
                                        clip.frameCount, covered[i].segment.durationMs, covered[i].observations,
-                                       covered[i].verified});
+                                       covered[i].verified, int(covered[i].tracks.size()),
+                                       int(covered[i].verifiedTracks.size())});
             }
         for (int i = 0; i < covered.size(); ++i) {
             covered[i].annotatedFrames = int(framesPerSegment[i].size());
@@ -211,6 +231,9 @@ ProjectSummary summarizeProject(const QStringList& mediaPaths, const QString& ob
     QHash<QString, QSet<QString>> tracksBySpecies;
     QHash<QString, QSet<QString>> verifiedBySpecies;
     QHash<QString, int> boxesPerSpecies;
+    QHash<QString, int> verifiedPerSpecies;
+    QHash<QString, double> scorePerSpecies;
+    std::map<std::string, ReviewerCount> reviewers;
     for (const QString& key : footageOrder) {
         const auto& candidates = coverageByFootage[key];
         if (candidates.size() > 1)
@@ -241,13 +264,28 @@ ProjectSummary summarizeProject(const QStringList& mediaPaths, const QString& ob
             verifiedBySpecies[it.key()].unite(it.value());
         for (auto it = best.boxesPerSpecies.cbegin(); it != best.boxesPerSpecies.cend(); ++it)
             boxesPerSpecies[it.key()] += it.value();
+        for (auto it = best.verifiedPerSpecies.cbegin(); it != best.verifiedPerSpecies.cend(); ++it)
+            verifiedPerSpecies[it.key()] += it.value();
+        for (auto it = best.scorePerSpecies.cbegin(); it != best.scorePerSpecies.cend(); ++it)
+            scorePerSpecies[it.key()] += it.value();
+        for (const auto& [name, count] : best.reviewers) {
+            auto& reviewer = reviewers[name];
+            reviewer.boxes += count.boxes;
+            reviewer.lastAtMs = std::max(reviewer.lastAtMs, count.lastAtMs);
+        }
     }
     summary.tracks = int(tracks.size());
     summary.verifiedTracks = int(verifiedTracks.size());
 
     for (auto it = tracksBySpecies.cbegin(); it != tracksBySpecies.cend(); ++it)
         summary.species.push_back({it.key(), int(verifiedBySpecies.value(it.key()).size()),
-                                   int(it.value().size()), boxesPerSpecies.value(it.key())});
+                                   int(it.value().size()), boxesPerSpecies.value(it.key()),
+                                   verifiedPerSpecies.value(it.key()),
+                                   scorePerSpecies.value(it.key()) / std::max(1, boxesPerSpecies.value(it.key()))});
+    for (const auto& [name, count] : reviewers)
+        summary.reviewers.push_back({QString::fromStdString(name), count.boxes, count.lastAtMs});
+    std::stable_sort(summary.reviewers.begin(), summary.reviewers.end(),
+                     [](const auto& left, const auto& right) { return left.boxes > right.boxes; });
     std::sort(summary.species.begin(), summary.species.end(),
               [](const SpeciesCount& left, const SpeciesCount& right) {
                   return std::make_tuple(-left.individuals, -left.tracks, left.name) <

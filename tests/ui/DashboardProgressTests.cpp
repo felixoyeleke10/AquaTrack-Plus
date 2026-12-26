@@ -215,5 +215,25 @@ int main(int argc, char* argv[])
                 "a sequence's video is not removed from here");
     sequences->setCurrentRow(2);
     requireTest(card(videos, 0).contains("Detect") && card(videos, 0).contains("Remove from project"), "a video of its own");
+
+    // Copies of one project: each card says which one it is.
+    const auto locations = [&page](const QStringList& paths) {
+        page.setRecentProjects(paths);
+        auto* list = page.findChild<QListWidget*>("recentProjects");
+        QStringList shown;
+        for (int row = 0; row < list->count(); ++row)
+            shown << QDir::fromNativeSeparators(list->item(row)->data(aquatrack::ui::dashboard::DetailRole).toString());
+        return shown;
+    };
+    const auto shown = locations({"C:/Users/me/Temp/qa/ux-pass/snapshot/demo/Bay/Bay.aqp", "C:/Users/me/Temp/qa/snapshot/demo/Bay/Bay.aqp",
+                                  "D:/Work/AquaTrack+/demo/Bay/Bay.aqp", "C:/Users/me/Projects/Reef/Reef.aqp",
+                                  "d:/work/aquatrack+/demo/bay/bay.aqp"});
+    std::cerr << shown.join(" | ").toStdString() << "\n";
+    requireTest(shown == QStringList({"C:/.../ux-pass/snapshot/...", "C:/.../qa/snapshot/...", "D:/.../AquaTrack+/...",
+                                      ".../Projects/Reef"}),
+                "copies are told apart, and one project is one card");
+    requireTest(locations({"C:/demo/Bay/Bay.aqp", "D:/demo/Bay/Bay.aqp"}) == QStringList({"C:/demo/...", "D:/demo/..."}),
+                "by the drive alone");
+    requireTest(locations({"C:/a/demo/Bay/Bay.aqp", "C:/demo/Bay/Bay.aqp"}).removeDuplicates() == 0, "one folder deeper");
     return 0;
 }

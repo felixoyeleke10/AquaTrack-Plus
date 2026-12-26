@@ -1,5 +1,5 @@
 // The shared pieces: notices and their Undo, tables, search, the project's
-// history, who verified what, and the PDF report.
+// history, and who verified what.
 #include "TestSupport.h"
 
 #include "application/ProjectHistory.h"
@@ -8,7 +8,6 @@
 #include "ui/common/CommandPalette.h"
 #include "ui/common/Notices.h"
 #include "ui/common/TableKit.h"
-#include "ui/export/SurveyReport.h"
 
 #include <QApplication>
 #include <QFile>
@@ -187,38 +186,6 @@ int main(int argc, char* argv[])
         }
         requireTest(controller.undo() && controller.observations().front().verifiedBy.empty(),
                     "undo takes the name off too");
-    }
-    // ---- Report ------------------------------------------------------------------
-    {
-        ReportData report;
-        report.organisation = QStringLiteral("Bay <Trust>");
-        report.preparedBy = QStringLiteral("Ana");
-        report.project = QStringLiteral("Palma");
-        report.media = QStringLiteral("dive");
-        report.frames = 200;
-        report.durationMs = 20000;
-        report.run.modelName = "Fish model";
-        report.run.modelId = "fish-3";
-        report.run.tracker = "botsort";
-        report.run.confidence = 0.25;
-        for (int frame = 1; frame <= 200; ++frame)
-            report.observations.push_back(box(frame, 1 + frame / 50, frame % 2 ? "Fish" : "Crab", frame != 7));
-        for (int i = 0; i < 40; ++i)
-            report.history.push_back({QDateTime::currentDateTime(), "Ana", "Accepted", "dive", "track"});
-        const QString html = surveyReportHtml(report);
-        requireTest(html.contains("Bay &lt;Trust&gt;") && !html.contains("<Trust>"), "names are escaped");
-        requireTest(html.contains("99%") && !html.contains("100%</span>"), "one unchecked box is not 100%");
-        requireTest(html.contains("partly unchecked"), "and the report says so");
-        requireTest(html.contains("4 of 5"), "a track with two species is counted once");
-        requireTest(html.contains("Fish model") && html.contains("fish-3") && html.contains("0.25"), "the method is stated");
-        requireTest(methodLine(report.run).contains("BoT-SORT") && methodLine({}).isEmpty(), "method line");
-        const QString path = qEnvironmentVariable("AQUATRACK_REPORT_OUT", folder.filePath("report.pdf"));
-        QString problem;
-        requireTest(writeSurveyReport(path, report, &problem), "report is written");
-        QFile file(path);
-        requireTest(file.open(QIODevice::ReadOnly) && file.read(5) == "%PDF-" && file.size() > 10000, "it is a PDF");
-        requireTest(!writeSurveyReport(folder.filePath("no/such/folder/r.pdf"), report, &problem) && !problem.isEmpty(),
-                    "a bad path is reported");
     }
     return 0;
 }

@@ -237,14 +237,18 @@ public:
     {
         return m_sums.value(&part - m_parts.constData());
     }
-    [[nodiscard]] static QString text(const Sum& all)
+    // Short: for a narrow panel. Shortest: how much was watched, no counts.
+    enum class Words { Full, Short, Shortest };
+    [[nodiscard]] static QString text(const Sum& all, Words words = Words::Full)
     {
         if (all.left == 0 && all.boxes > 0)
             return QStringLiteral("All checked");
-        return QStringLiteral("%1% watched  ·  %2")
-            .arg(all.percentWatched())
-            .arg(all.boxes > 0 ? QStringLiteral("%1 to check").arg(QLocale::system().toString(all.left))
-                               : QStringLiteral("no boxes"));
+        const QString left = all.boxes > 0 ? (words == Words::Short ? QStringLiteral("%1 left") : QStringLiteral("%1 to check"))
+                                                 .arg(QLocale::system().toString(all.left))
+                                           : QStringLiteral("no boxes");
+        if (words == Words::Shortest)
+            return QStringLiteral("%1% watched").arg(all.percentWatched());
+        return QStringLiteral("%1% watched  ·  %2").arg(all.percentWatched()).arg(left);
     }
 
     std::function<void(const aquatrack::ui::ReviewPart&)> markReviewed;
@@ -272,7 +276,7 @@ protected:
             return;
         }
         QPainter painter(this);
-        aquatrack::ui::paintReviewLine(painter, QRectF(kHandle / 2, height() / 2 - 3, width() - kHandle, 6), m_review, m_parts);
+        aquatrack::ui::paintReviewLine(painter, QRectF(kHandle / 2, height() / 2 - 3, width() - kHandle, 6), m_review);
         const double x = kHandle / 2.0 + double(value() - minimum()) / std::max(1, maximum() - minimum()) * (width() - kHandle);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(QPen(palette::Accent, 3));
@@ -408,7 +412,13 @@ protected:
 
 constexpr int kDefaultActivityHeight = 200;
 constexpr int kDefaultLogHeight = 200;
+// Panel widths at which the words under the picture fit:
+// shortest, short and in full.
+constexpr int kRoomForPart = 730;
+constexpr int kRoomForCounts = 838;
+constexpr int kRoomInFull = 930;
 constexpr int kRoomForLog = 760;  // panel height that fits picture, activity and log
+constexpr int kRoomForLogAndPicture = 1000;  // the same with a picture worth its name
 constexpr int kLogMinimum = 96;  // the tab strip and a few lines
 
 // HH:MM:SS:FF, the frame within its second, as editing software shows it.
@@ -500,6 +510,7 @@ ReviewPanel::ReviewPanel(QWidget* parent) : QWidget(parent)
     canvasBody->setSpacing(0);
     canvasBody->addWidget(buildHeader());
     m_view = new SequenceView(canvasCard);
+    m_view->installEventFilter(this);  // its height decides widthForPicture()
     canvasBody->addWidget(m_view, 1);
     canvasBody->addWidget(buildTransport());
     // Header (52) + the frame's minimum (130) + transport (54) + border: the card
@@ -770,7 +781,7 @@ void ReviewPanel::fitLogToHeight()
     // strip until there is room, unless the user opened or folded it.
     if (m_logChosen || !isVisible())
         return;
-    const bool shortWindow = height() < kRoomForLog;
+    const bool shortWindow = height() < (m_pictureSize.isEmpty() ? kRoomForLog : kRoomForLogAndPicture);
     if (shortWindow && !m_logFolded) {
         setLogFolded(true, false);
         m_logAutoFolded = true;
@@ -928,6 +939,36 @@ void ReviewPanel::setAnnotationSource(const QString& text, const QColor& accent,
     m_statusDot->setStyleSheet(QStringLiteral("background:%1;border-radius:4px").arg(accent.name()));
 }
 
+void ReviewPanel::clearPicture()
+{
+    m_view->clear();
+    m_pictureSize = {};
+    fitLogToHeight();
+    emit pictureSpaceChanged();
+}
+
+int ReviewPanel::widthForPicture() const
+{
+    if (m_pictureSize.isEmpty())
+        return 0;
+    // Hints above the picture come and go; the columns stay where they are.
+    int room = m_view->height();
+    for (const QWidget* hint : {m_drawRow, m_reuseRow})
+        if (hint->isVisible())
+            room += hint->height();
+    return int(std::ceil(double(room) * m_pictureSize.width() / m_pictureSize.height())) + 2;
+}
+
+bool ReviewPanel::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_view && event->type() == QEvent::Resize) {
+        const auto* resize = static_cast<QResizeEvent*>(event);
+        if (resize->size().height() != resize->oldSize().height())
+            emit pictureSpaceChanged();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void ReviewPanel::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
@@ -1011,7 +1052,7 @@ QWidget* ReviewPanel::buildTransport()
     m_partRow->setProperty("role", "bare");
     m_partRow->setObjectName(QStringLiteral("reviewPart"));
     auto* partRow = new QHBoxLayout(m_partRow);
-    partRow->setContentsMargins(16, 0, 0, 0);
+    partRow->setContentsMargins(12, 0, 0, 0);
     partRow->setSpacing(6);
     m_partDot = new QLabel(m_partRow);
     m_partDot->setFixedSize(8, 8);
@@ -1160,10 +1201,15 @@ void ReviewPanel::configureSequence(int frames, int frameRate, qint64 durationMs
 }
 
 void ReviewPanel::showFrame(const QImage& image, const QVector<aquatrack::GroundTruth>& annotations,
-                            int frame, int total, qint64 timeMs, QSize sourceSize)
+                            int frame, int total, qint64 timeMs, QSize sourceSize, QRect area)
 {
-    m_pictureSize = sourceSize.isValid() ? sourceSize : image.size();
-    m_view->setFrame(image, annotations, sourceSize);
+    const QSize size = sourceSize.isValid() ? sourceSize : image.size();
+    m_view->setFrame(image, annotations, sourceSize, area);
+    if (size != m_pictureSize) {
+        m_pictureSize = size;
+        fitLogToHeight();
+        emit pictureSpaceChanged();
+    }
     m_view->setFrameInfo(frame, total, timeMs);
     {
         const QSignalBlocker blocker(m_frameSlider);
@@ -1186,11 +1232,9 @@ void ReviewPanel::showClock(int frame, int total, qint64 timeMs)
     // Hours only in footage that has them.
     const qint64 length = m_durationMs > 0 ? m_durationMs : qint64(total) * 1000 / m_frameRate;
     const auto brief = [length](qint64 ms) { return clock(ms).mid(length < 3'600'000 ? 3 : 0); };
-    const QLocale locale = QLocale::system();
     m_clock->setText(brief(timeMs));
     m_clock->setToolTip(QStringLiteral("Timecode %1  (hours:minutes:seconds:frames)").arg(timecode(timeMs, m_frameRate)));
     m_clockTotal->setText(QStringLiteral("/ ") + brief(length));
-    m_frameCounter->setText(QStringLiteral("Frame %1 of %2").arg(locale.toString(frame), locale.toString(total)));
     refreshPart();  // (the slider follows the video without a signal)
 }
 
@@ -1250,16 +1294,30 @@ void ReviewPanel::setFrameWatched(int frame) { static_cast<Scrubber*>(m_frameSli
 
 void ReviewPanel::refreshPart()
 {
+    // The duration is also under Fish activity.
+    m_clockTotal->setVisible(width() >= kRoomInFull);
+    if (m_totalFrames > 0) {
+        const QLocale locale = QLocale::system();
+        const QString frame = locale.toString(m_frameSlider->value());
+        const QString total = locale.toString(m_totalFrames);
+        const QString full = QStringLiteral("Frame %1 of %2").arg(frame, total);
+        m_frameCounter->setText(width() < kRoomInFull ? QStringLiteral("%1 / %2").arg(frame, total) : full);
+        m_frameCounter->setToolTip(full);
+    }
     const auto* line = static_cast<Scrubber*>(m_frameSlider);
     const auto* part = line->partAt(m_frameSlider->value());
-    const bool shown = part && line->isKnown() && width() >= 860;
+    const bool shown = part && line->isKnown() && width() >= kRoomForPart;
     m_partRow->setVisible(shown);
     if (!shown)
         return;
     const auto all = line->sum(*part);
     const QString where = line->hasClips() ? QStringLiteral("this clip") : QStringLiteral("this video");
-    m_partText->setText(Scrubber::text(all));
-    m_partText->setToolTip((line->hasClips() ? part->name + QLatin1Char('\n') : QString()) +
+    const bool brief = width() < kRoomInFull;
+    m_partText->setText(Scrubber::text(all, width() < kRoomForCounts ? Scrubber::Words::Shortest
+                                            : brief                  ? Scrubber::Words::Short
+                                                                     : Scrubber::Words::Full));
+    m_partDone->setText(brief ? QStringLiteral("Mark checked") : QStringLiteral("Mark as checked"));
+    m_partText->setToolTip((brief ? Scrubber::text(all) + QLatin1Char('\n') : QString()) + (line->hasClips() ? part->name + QLatin1Char('\n') : QString()) +
                            QStringLiteral("Playing %1 turns the line above green.\n"
                                           "Its boxes count as real fish once they are checked.")
                                .arg(where));

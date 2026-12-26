@@ -68,7 +68,7 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.fillRect(rect(), palette::Backdrop);
+        painter.fillRect(rect(), palette::Surface);
         if (m_image.isNull()) {
             painter.setPen(palette::TextDim);
             painter.drawText(rect(), Qt::AlignCenter, m_emptyText);

@@ -2,18 +2,23 @@
 // timeline.
 #include "TestSupport.h"
 
+#include "application/ClipNotes.h"
 #include "data/media/MediaTools.h"
 #include "data/media/VideoProbe.h"
 #include "data/media/VideoSequenceManifest.h"
 #include "data/observations/JsonObservationRepository.h"
 #include "ui/common/ContextMenu.h"
 #include "ui/review/ReviewPage.h"
+#include "ui/review/right/InsightPanel.h"
+#include "ui/review/left/SurveyPanel.h"
+#include "ui/AppTheme.h"
 #include "ui/review/center/ReviewLine.h"
 #include "ui/review/center/video/SequenceView.h"
 #include "ui/videos/VideosPage.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
+#include <QMouseEvent>
 #include <QClipboard>
 #include <QLabel>
 #include <QPushButton>
@@ -21,6 +26,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QListWidget>
 #include <QMenu>
@@ -32,6 +38,7 @@
 #include <QStandardPaths>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <algorithm>
 #include <functional>
@@ -136,14 +143,14 @@ int main(int argc, char* argv[])
         for (int at = 100; at < 200; ++at)
             frames[at] = {4, 0, false};    // all checked
         frames[130] = {10, 1, false};      // but for one box
-        const auto paint = [&frames](const QVector<aquatrack::ui::ReviewPart>& parts) {
+        const auto paint = [&frames] {
             QImage image(400, 6, QImage::Format_RGB32);
             image.fill(Qt::black);
             QPainter painter(&image);
-            aquatrack::ui::paintReviewLine(painter, QRectF(0, 0, 400, 6), frames, parts);
+            aquatrack::ui::paintReviewLine(painter, QRectF(0, 0, 400, 6), frames);
             return image;
         };
-        QImage image = paint({});
+        QImage image = paint();
         const QColor left = image.pixelColor(50, 3);
         const QColor done = image.pixelColor(180, 3);
         const QColor none = image.pixelColor(300, 3);
@@ -153,11 +160,15 @@ int main(int argc, char* argv[])
         requireTest(image.pixelColor(50, 0) == left && image.pixelColor(180, 0) == done, "one thickness");
         for (int at = 0; at < 100; ++at)
             frames[at].left = 0;
-        image = paint({});
+        image = paint();
         requireTest(image.pixelColor(50, 3) == done, "reviewed: it turns green");
-        image = paint({{"a", 1, 100}, {"b", 101, 400}});
-        requireTest(image.pixelColor(100, 3) != done && image.pixelColor(96, 3) == done && image.pixelColor(104, 3) == done,
-                    "a gap between two clips");
+        for (auto& frame : frames)
+            frame = {4, 0, false};
+        image = paint();
+        bool unbroken = true;
+        for (int x = 4; x < 396; ++x)
+            unbroken = unbroken && image.pixelColor(x, 3) == done;
+        requireTest(unbroken, "one line from end to end");
     }
 
     const QString tool = aquatrack::media::ffmpegTool("ffmpeg");
@@ -279,7 +290,7 @@ int main(int argc, char* argv[])
     };
     requireTest(partText->text() == "All checked" && partDone->isHidden(), "nothing left, nothing to press");
     page.undoEdit();
-    requireTest(uncheckedBoxes() == 20 && partText->text().endsWith("20 to check") && partDone->isVisible(), "undone");
+    requireTest(uncheckedBoxes() == 20 && partText->text().endsWith("20 left") && partDone->isVisible(), "undone");
     partDone->click();
     requireTest(uncheckedBoxes() == 0 && partText->text() == "All checked", "marked as checked");
     page.undoEdit();
@@ -310,7 +321,7 @@ int main(int argc, char* argv[])
         requireTest(isGreen(colourAt(4)) && isRed(colourAt(10)), "green behind the video, red ahead of it");
         requireTest(waitFor([&] { return page.currentFrame() == 20; }), "to the end");
         requireTest(isGreen(colourAt(4)) && isGreen(colourAt(9)) && isGreen(colourAt(14)), "all of it green");
-        requireTest(uncheckedBoxes() == 20 && partText->text().endsWith("20 to check"), "no box was counted as a fish by playing");
+        requireTest(uncheckedBoxes() == 20 && partText->text().endsWith("20 left"), "no box was counted as a fish by playing");
 
         ReviewPage later;
         later.resize(1500, 950);
@@ -381,11 +392,11 @@ int main(int argc, char* argv[])
         requireTest(second.setObservationStore(store) && second.loadSequence(folder), "open the sequence");
         auto* slider = second.findChild<QSlider*>("frameScrubber");
         auto* words = second.findChild<QLabel*>("reviewPartText");
-        requireTest(waitFor([&] { return words->text().endsWith(" 2 to check"); }), "the first clip");
+        requireTest(waitFor([&] { return words->text().endsWith(" 2 left"); }), "the first clip");
         second.findChild<QPushButton*>("reviewPartDone")->click();
         requireTest(words->text() == "All checked", "done");
         second.goToFrame(22);
-        requireTest(waitFor([&] { return second.currentFrame() == 22; }) && words->text().endsWith(" 1 to check"),
+        requireTest(waitFor([&] { return second.currentFrame() == 22; }) && words->text().endsWith(" 1 left"),
                     "the words follow the video: the second is not");
         second.goToFrame(5);
         requireTest(waitFor([&] { return second.currentFrame() == 5; }) && words->text() == "All checked", "and back");
@@ -394,6 +405,124 @@ int main(int argc, char* argv[])
         menu = rightClick(slider, {slider->width() * 3 / 4, 9});
         choose(menu, "Mark dive as checked");
         requireTest(words->text() == "All checked", "from the menu too");
+
+        // The picture reaches both sides: width it cannot use belongs to the
+        // panels beside it, and what they cannot take is never a black bar.
+        auto* view = second.findChild<SequenceView*>();
+        auto* left = second.findChild<SurveyPanel*>();
+        auto* right = second.findChild<InsightPanel*>();
+        for (const QSize size : {QSize(1240, 720), QSize(1500, 950), QSize(1680, 860), QSize(1900, 900), QSize(1900, 1240), QSize(3000, 900)}) {
+            second.resize(size);
+            QElapsedTimer settle;
+            settle.start();
+            while (settle.elapsed() < 120)
+                QApplication::processEvents(QEventLoop::AllEvents, 10);
+            const QImage seen = view->grab().toImage();
+            const int across = seen.height() / 2;
+            int bar = 0;
+            while (bar < seen.width() / 2 && seen.pixelColor(bar, across) == aquatrack::ui::palette::Surface)
+                ++bar;
+            std::cerr << size.width() << "x" << size.height() << ": " << left->width() << " | " << view->width() << "x"
+                      << view->height() << " | " << right->width() << ", beside the picture " << bar << "\n";
+            requireTest(left->width() >= 248 && right->width() >= 344 && view->width() >= 590, "every column has its room");
+            const bool full = left->width() == 460 && right->width() == 640;
+            requireTest(bar <= 2 || full || view->width() <= 840, "no bars beside the picture");
+            requireTest(words->text() == "All checked" || view->width() < 836 || words->isVisible(), "what is left to do is on show");
+            requireTest(seen.pixelColor(1, across) != aquatrack::ui::palette::Backdrop, "and none is black");
+        }
+    }
+
+    // ---- A clip with black bars recorded at its sides ----------------------
+    {
+        SequenceView view;
+        view.resize(600, 450);
+        view.setEditable(true);
+        view.setTool(SequenceView::Tool::Draw);
+        view.show();
+        QImage image(960, 540, QImage::Format_RGB32);  // decoded at half size
+        image.fill(Qt::black);
+        for (int y = 0; y < 540; ++y)
+            for (int x = 120; x < 840; ++x)
+                image.setPixelColor(x, y, QColor(0, 120, 140));
+        aquatrack::GroundTruth fish;
+        fish.trackId = 7;
+        fish.classId = 1;
+        fish.confidence = 0.9F;
+        fish.box = QRectF(960, 540, 144, 108);
+        view.setFrame(image, {fish}, QSize(1920, 1080), QRect(240, 0, 1440, 1080));
+        const QImage seen = view.grab().toImage();
+        for (const QPoint corner : {QPoint(1, 225), QPoint(598, 225), QPoint(300, 1), QPoint(300, 448)})
+            requireTest(seen.pixelColor(corner).blue() > 100, "only the picture shows, from side to side");
+        requireTest(view.grabPicture().size() == QSize(600, 450), "a snapshot is the picture");
+        const auto mouse = [&view](QEvent::Type type, QPointF at) {
+            QMouseEvent event(type, at, view.mapToGlobal(at), Qt::LeftButton,
+                              type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(&view, &event);
+        };
+        QRectF drawn;
+        QObject::connect(&view, &SequenceView::boxDrawn, [&drawn](const QRectF& box) { drawn = box; });
+        mouse(QEvent::MouseButtonPress, {100, 100});
+        mouse(QEvent::MouseMove, {200, 150});
+        mouse(QEvent::MouseButtonRelease, {200, 150});
+        requireTest(drawn == QRectF(480, 240, 240, 120), "a drawn box is in the video's own pixels");
+        // And back: the fish's box is on screen where its pixels are.
+        view.setTool(SequenceView::Tool::Select);
+        int clicked = -1;
+        QObject::connect(&view, &SequenceView::fishClicked, [&clicked](int track, bool) { clicked = track; });
+        mouse(QEvent::MouseButtonPress, {330, 247});  // (960 + 72 - 240) / 2.4, (540 + 54) / 2.4
+        mouse(QEvent::MouseButtonRelease, {330, 247});
+        requireTest(clicked == 7, "the box is where the fish is");
+        mouse(QEvent::MouseButtonPress, {280, 247});
+        mouse(QEvent::MouseButtonRelease, {280, 247});
+        requireTest(clicked == 0, "and nowhere else");
+    }
+
+    // ---- Comments and tags on the videos listed on the left ---------------
+    {
+        auto* clips = page.findChild<QListWidget*>("sequenceFiles");
+        requireTest(clips && clips->count() == 1, "the video is listed");
+        const int plain = clips->visualRect(clips->model()->index(0, 0)).height();
+        // The dialog is modal: answered from inside its own loop.
+        const auto answer = [](const QString& text, bool accept) {
+            QTimer::singleShot(0, qApp, [text, accept] {
+                auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+                requireTest(dialog, "it asks");
+                dialog->setTextValue(text);
+                accept ? dialog->accept() : dialog->reject();
+            });
+        };
+        answer("Big school <b>at the start</b>", true);
+        choose(rightClickRow(clips, 0), "Add comment");
+        auto menu = rightClickRow(clips, 0);
+        requireTest(entry(menu, "Edit comment") && !entry(menu, "Add comment"), "it has one now");
+        auto* tags = entry(menu, "Tags")->menu();
+        requireTest(tags && entry(tags, "Look again") && !entry(tags, "Look again")->isChecked(), "tags to choose from");
+        entry(tags, "Look again")->trigger();
+        menu->close();
+        answer("night dive", true);
+        menu = rightClickRow(clips, 0);
+        auto* fresh = entry(entry(menu, "Tags")->menu(), "New tag");
+        menu->close();  // as a click does, before its dialog opens
+        fresh->trigger();
+        menu = rightClickRow(clips, 0);
+        tags = entry(menu, "Tags")->menu();
+        requireTest(entry(tags, "night dive")->isChecked() && entry(tags, "Look again")->isChecked(), "both are on");
+        entry(tags, "Look again")->trigger();
+        menu->close();
+        answer("changed my mind", false);
+        choose(rightClickRow(clips, 0), "Edit comment");
+        const auto* row = clips->item(0);
+        requireTest(row->toolTip().contains("night dive") && !row->toolTip().contains("Look again") &&
+                        row->toolTip().contains("&lt;b&gt;") && !row->toolTip().contains("changed my mind"),
+                    "shown as typed");
+        QApplication::processEvents();
+        requireTest(clips->visualRect(clips->model()->index(0, 0)).height() > plain && clips->maximumHeight() > plain + 2,
+                    "on a line of its own");
+        aquatrack::application::ClipNotes kept;
+        requireTest(kept.open(root.filePath("clip_notes.json"), QFileInfo(root.path()).path()) &&
+                        kept.note(video).comment == "Big school <b>at the start</b>" &&
+                        kept.note(video).tags == QStringList{"night dive"},
+                    "and kept with the project");
     }
     return 0;
 }

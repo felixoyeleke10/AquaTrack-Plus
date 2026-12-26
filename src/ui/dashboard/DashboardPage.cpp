@@ -149,6 +149,61 @@ bool samePath(const QString& left, const QString& right)
                .compare(QDir::cleanPath(QFileInfo(right).absoluteFilePath()), Qt::CaseInsensitive) == 0;
 }
 
+// Where each project is, in a few words. Copies of one project often end in
+// the same folders, so those with the same name and ending are told apart by
+// the folders where they differ: "C:\\...\\backup\\..." and "D:\\...\\surveys\\...".
+QStringList projectLocations(const QStringList& paths)
+{
+    QStringList labels;
+    QStringList keys;
+    for (const auto& path : paths) {
+        const QFileInfo info(path);
+        labels << shortLocation(info);
+        keys << (info.completeBaseName() + QLatin1Char('\n') + labels.last()).toCaseFolded();
+    }
+    const auto same = [](const QString& a, const QString& b) { return a.compare(b, Qt::CaseInsensitive) == 0; };
+    for (qsizetype first = 0; first < paths.size(); ++first) {
+        if (keys.indexOf(keys.at(first)) != first || keys.count(keys.at(first)) < 2)
+            continue;
+        QVector<qsizetype> group;
+        QVector<QStringList> folders;
+        for (qsizetype at = first; at < paths.size(); ++at)
+            if (keys.at(at) == keys.at(first)) {
+                group << at;
+                folders << QDir::cleanPath(QFileInfo(paths.at(at)).absolutePath()).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            }
+        // The ending they all share says nothing.
+        const auto shareEnding = [&] {
+            return std::all_of(folders.cbegin(), folders.cend(), [&](const QStringList& one) {
+                return one.size() > 2 && same(one.last(), folders.first().last());
+            });
+        };
+        while (shareEnding())
+            for (auto& one : folders)
+                one.removeLast();
+        for (qsizetype at = 0; at < group.size(); ++at) {
+            const auto& mine = folders.at(at);
+            const auto ending = [](const QStringList& of, qsizetype length) {
+                return of.mid(std::max<qsizetype>(1, of.size() - length)).join(QLatin1Char('/'));
+            };
+            // As few folders as set it apart from every other copy.
+            qsizetype length = 1;
+            const auto alone = [&] {
+                for (qsizetype other = 0; other < folders.size(); ++other)
+                    if (other != at && same(mine.first(), folders.at(other).first()) &&
+                        same(ending(mine, length), ending(folders.at(other), length)))
+                        return false;
+                return true;
+            };
+            while (length < mine.size() - 1 && !alone())
+                ++length;
+            const QString between = mine.size() - 1 > length ? QStringLiteral("/.../") : QStringLiteral("/");
+            labels[group.at(at)] = QDir::toNativeSeparators(mine.first() + between + ending(mine, length) + QStringLiteral("/..."));
+        }
+    }
+    return labels;
+}
+
 QListWidgetItem* itemForPath(QListWidget* list, const QString& path)
 {
     for (int i = 0; i < list->count(); ++i)
@@ -736,7 +791,12 @@ void DashboardPage::showEvent(QShowEvent* event)
 
 void DashboardPage::setRecentProjects(const QStringList& paths)
 {
-    m_recentPaths = paths;
+    // One card per project, however its path was typed.
+    m_recentPaths.clear();
+    for (const auto& path : paths)
+        if (std::none_of(m_recentPaths.cbegin(), m_recentPaths.cend(),
+                         [&path](const QString& known) { return samePath(known, path); }))
+            m_recentPaths << path;
     rebuildRecent();
 }
 
@@ -744,6 +804,8 @@ void DashboardPage::rebuildRecent()
 {
     m_recent->clear();
     int missing = 0;
+    const QStringList locations = projectLocations(m_recentPaths);
+    qsizetype at = 0;
     for (const auto& path : m_recentPaths) {
         const QFileInfo info(path);
         const bool exists = info.exists();
@@ -751,7 +813,7 @@ void DashboardPage::rebuildRecent()
         item->setData(PathRole, path);
         item->setData(ExistsRole, exists);
         item->setData(CurrentRole, samePath(path, m_projectPath));
-        item->setData(DetailRole, shortLocation(info));
+        item->setData(DetailRole, locations.at(at++));
         item->setData(PosterRole, m_posters.value(path));
         if (exists) {
             const QString edited = QStringLiteral("Edited %1").arg(ago(info.lastModified()));
