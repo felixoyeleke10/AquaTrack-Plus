@@ -43,6 +43,8 @@ add_library(aquatrack-ui
     src/ui/videos/SequenceDialog.h
     src/ui/analytics/AnalyticsPage.cpp
     src/ui/analytics/AnalyticsPage.h
+    src/ui/datasets/ProjectFrames.cpp
+    src/ui/datasets/ProjectFrames.h
     src/ui/datasets/DatasetsPage.cpp
     src/ui/datasets/DatasetsPage.h
     src/ui/datasets/DatasetInspector.cpp

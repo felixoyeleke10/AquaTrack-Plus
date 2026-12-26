@@ -20,6 +20,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QPointer>
+#include <QSignalBlocker>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
@@ -278,8 +279,9 @@ QWidget* DashboardPage::buildBrowser()
     // The grid's cards carry their own inset; line its edges up with the
     // header above.
     auto* gridRow = new QHBoxLayout;
-    gridRow->setContentsMargins(-8, -8, -8, 0);
+    gridRow->addSpacing(-8);  // (a layout ignores negative margins)
     gridRow->addWidget(m_recent);
+    gridRow->addSpacing(-8);
     body->addLayout(gridRow);
 
     // First run: nothing to list yet.
@@ -567,14 +569,52 @@ QWidget* DashboardPage::buildOverview()
     row->addWidget(progressCard, 2);
     body->addLayout(row);
 
-    // ---- Media.
+    // ---- Sequences, then the videos of the one selected.
+    m_sequencesHead = new QWidget(content);
+    m_sequencesHead->setProperty("role", "bare");
+    auto* sequencesHead = new QHBoxLayout(m_sequencesHead);
+    sequencesHead->setContentsMargins(0, 8, 0, 0);
+    sequencesHead->setSpacing(4);
+    sequencesHead->addWidget(eyebrow(QStringLiteral("Sequences"), m_sequencesHead));
+    m_sequenceCount = typedLabel(QString(), "dim", m_sequencesHead);
+    sequencesHead->addWidget(m_sequenceCount);
+    sequencesHead->addStretch();
+    body->addWidget(m_sequencesHead);
+    m_sequences = new CardGrid(230, MediaCardDelegate::TextHeight, content);
+    m_sequences->setObjectName(QStringLiteral("projectSequences"));
+    m_sequences->setAccessibleName(QStringLiteral("Sequences in this project"));
+    m_sequences->setItemDelegate(new MediaCardDelegate(m_sequences));
+    connect(m_sequences, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
+        if (!item)
+            return;
+        m_sequence = item->data(PathRole).toString();
+        m_choseSingles = m_sequence.isEmpty();
+        showVideos();
+    });
+    connect(m_sequences, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        if (item->data(ExistsRole).toBool() && !item->data(PathRole).toString().isEmpty())
+            emit mediaReviewRequested(item->data(PathRole).toString(), 0);
+    });
+    auto* sequencesRow = new QHBoxLayout;
+    sequencesRow->addSpacing(-8);  // (a layout ignores negative margins)
+    sequencesRow->addWidget(m_sequences);
+    sequencesRow->addSpacing(-8);
+    body->addLayout(sequencesRow);
+
     auto* mediaHead = new QHBoxLayout;
     mediaHead->setContentsMargins(0, 8, 0, 0);
     mediaHead->setSpacing(4);
-    mediaHead->addWidget(eyebrow(QStringLiteral("Media"), content));
+    m_videosTitle = eyebrow(QStringLiteral("Videos"), content);
+    m_videosTitle->setObjectName(QStringLiteral("videosTitle"));
+    mediaHead->addWidget(m_videosTitle);
     m_mediaCount = typedLabel(QString(), "dim", content);
     mediaHead->addWidget(m_mediaCount);
     mediaHead->addStretch();
+    m_openSequence = ghost(QStringLiteral("Open sequence"), Glyph::Review, content);
+    m_openSequence->setObjectName(QStringLiteral("openSequence"));
+    m_openSequence->setToolTip(QStringLiteral("Open the whole sequence in Review"));
+    connect(m_openSequence, &QPushButton::clicked, this, [this] { emit mediaReviewRequested(m_sequence, 0); });
+    mediaHead->addWidget(m_openSequence);
     auto* manageMedia = ghost(QStringLiteral("Manage"), Glyph::ListView, content);
     manageMedia->setToolTip(QStringLiteral("Open the Videos page"));
     connect(manageMedia, &QPushButton::clicked, this, &DashboardPage::manageMediaRequested);
@@ -586,36 +626,44 @@ QWidget* DashboardPage::buildOverview()
     m_media->setAccessibleName(QStringLiteral("Videos in this project"));
     m_media->setItemDelegate(new MediaCardDelegate(m_media));
     connect(m_media, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-        if (item->data(ExistsRole).toBool())
-            emit mediaReviewRequested(item->data(PathRole).toString(), 0);
-    });
-    m_media->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_media, &QListWidget::customContextMenuRequested, this, [this](const QPoint& at) {
-        QListWidgetItem* item = m_media->itemAt(at);
-        if (!item)
+        if (!item->data(ExistsRole).toBool())
             return;
-        const QString path = item->data(PathRole).toString();
-        const bool exists = item->data(ExistsRole).toBool();
-        QMenu menu(m_media);
-        QAction* review = menu.addAction(QStringLiteral("Open in Review"));
-        review->setEnabled(exists);
-        QAction* edit = nullptr;
-        if (exists && aquatrack::media::classifyMedia(path) == aquatrack::media::MediaKind::VideoSequence)
-            edit = menu.addAction(QStringLiteral("Edit sequence..."));
-        QAction* reveal = menu.addAction(QStringLiteral("Show in folder"));
-        reveal->setEnabled(exists);
-        QAction* chosen = menu.exec(m_media->viewport()->mapToGlobal(at));
-        if (chosen == review)
-            emit mediaReviewRequested(path, 0);
-        else if (edit && chosen == edit)
-            emit editSequenceRequested(path);
-        else if (chosen == reveal)
-            QDesktopServices::openUrl(QUrl::fromLocalFile(
-                QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath()));
+        const QString whole = item->data(OpenRole).toString();
+        emit mediaReviewRequested(whole.isEmpty() ? item->data(PathRole).toString() : whole,
+                                  item->data(FrameRole).toInt());
     });
+    for (CardGrid* grid : {m_sequences, m_media}) {
+        grid->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(grid, &QListWidget::customContextMenuRequested, this, [this, grid](const QPoint& at) {
+            QListWidgetItem* item = grid->itemAt(at);
+            if (!item || item->data(PathRole).toString().isEmpty())
+                return;
+            const QString whole = item->data(OpenRole).toString();
+            const int frame = item->data(FrameRole).toInt();
+            const QString path = item->data(PathRole).toString();
+            const bool exists = item->data(ExistsRole).toBool();
+            QMenu menu(grid);
+            QAction* review = menu.addAction(QStringLiteral("Open in Review"));
+            review->setEnabled(exists);
+            QAction* edit = nullptr;
+            if (exists && aquatrack::media::classifyMedia(path) == aquatrack::media::MediaKind::VideoSequence)
+                edit = menu.addAction(QStringLiteral("Edit sequence..."));
+            QAction* reveal = menu.addAction(QStringLiteral("Show in folder"));
+            reveal->setEnabled(exists);
+            QAction* chosen = menu.exec(grid->viewport()->mapToGlobal(at));
+            if (chosen && chosen == review)
+                emit mediaReviewRequested(whole.isEmpty() ? path : whole, frame);
+            else if (edit && chosen == edit)
+                emit editSequenceRequested(path);
+            else if (chosen == reveal)
+                QDesktopServices::openUrl(QUrl::fromLocalFile(
+                    QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath()));
+        });
+    }
     auto* mediaRow = new QHBoxLayout;
-    mediaRow->setContentsMargins(-8, -8, -8, 0);
+    mediaRow->addSpacing(-8);  // (a layout ignores negative margins)
     mediaRow->addWidget(m_media);
+    mediaRow->addSpacing(-8);
     body->addLayout(mediaRow);
     body->addStretch();
     return scroll;
@@ -637,6 +685,8 @@ void DashboardPage::setProject(const QString& name, const QString& path,
     if (otherProject) {
         m_browsing = false;
         m_haveSummary = false;
+        m_sequence.clear();
+        m_choseSingles = false;
         // Not the last project's figures while this one is counted.
         applySummary({});
         m_haveSummary = false;
@@ -795,78 +845,169 @@ void DashboardPage::invalidateMedia(const QString& path)
     m_overviewSignature.clear();
 }
 
+const MediaProgress* DashboardPage::progressOf(const QString& path) const
+{
+    if (m_haveSummary)
+        for (const auto& entry : m_summary.media)
+            if (samePath(entry.path, path))
+                return &entry;
+    return nullptr;
+}
+
+namespace {
+
+// How far a card's boxes are checked: its bar and the line under it.
+void showChecked(QListWidgetItem* item, int observations, int verified)
+{
+    item->setData(ProgressRole, observations > 0 ? double(verified) / observations : 0.0);
+    const QString boxes = count(observations, QStringLiteral("detection"), QStringLiteral("detections"));
+    item->setData(DetailRole, observations == 0          ? QStringLiteral("Not reviewed yet")
+                              : verified == observations ? QStringLiteral("All %1 checked").arg(boxes)
+                                                         : QStringLiteral("%1  \u00b7  %2")
+                                                               .arg(boxes, checkedPercent(verified, observations)));
+}
+
+bool isSequence(const QString& path)
+{
+    const auto kind = aquatrack::media::classifyMedia(path);
+    return kind == aquatrack::media::MediaKind::VideoSequence ||
+           kind == aquatrack::media::MediaKind::ImageSequence;
+}
+
+}  // namespace
+
+void DashboardPage::dressCard(QListWidgetItem* item, const QString& path)
+{
+    const MediaProgress* progress = progressOf(path);
+    const bool exists = QFileInfo::exists(path);
+    item->setText(progress ? progress->name : mediaName(path));
+    item->setData(PathRole, path);
+    item->setData(ExistsRole, exists);
+    item->setData(PosterRole, m_thumbnails.value(path));
+    item->setToolTip(QDir::toNativeSeparators(path));
+    item->setData(ProgressRole, 0.0);
+    if (!exists) {
+        item->setData(MetaRole, QStringLiteral("Not found at its saved location"));
+        item->setData(DetailRole, QDir::toNativeSeparators(QFileInfo(path).absolutePath()));
+        return;
+    }
+    requestThumbnail(path);
+    if (!progress || !progress->available) {
+        item->setData(MetaRole, progress ? QStringLiteral("Could not read this media")
+                                         : QStringLiteral("Reading..."));
+        return;
+    }
+    QString meta = count(progress->frames, QStringLiteral("frame"), QStringLiteral("frames"));
+    if (progress->clips > 1)
+        meta = count(progress->clips, QStringLiteral("video"), QStringLiteral("videos")) +
+               QStringLiteral("  \u00b7  ") + meta;
+    if (!progress->detector.isEmpty()) {
+        meta += QStringLiteral("  \u00b7  ") + progress->detector;
+        QString when;
+        if (progress->detectedAtMs > 0)
+            when = QStringLiteral(" on %1").arg(QLocale::system().toString(
+                QDateTime::fromMSecsSinceEpoch(progress->detectedAtMs).date(), QLocale::ShortFormat));
+        item->setToolTip(QStringLiteral("%1\nDetected with %2%3")
+                             .arg(QDir::toNativeSeparators(path), progress->detector, when));
+    }
+    item->setData(MetaRole, meta);
+    if (progress->durationMs > 0)
+        item->setData(BadgeRole, duration(progress->durationMs));
+    showChecked(item, progress->observations, progress->verified);
+}
+
 void DashboardPage::rebuildMedia()
 {
-    m_media->clear();
-    for (int i = 0; i < m_mediaPaths.size(); ++i) {
-        const QString& path = m_mediaPaths.at(i);
-        const MediaProgress* progress = nullptr;
-        if (m_haveSummary)
-            for (const auto& entry : m_summary.media)
-                if (samePath(entry.path, path))
-                    progress = &entry;
-        const bool exists = QFileInfo::exists(path);
-        auto* item = new QListWidgetItem(progress ? progress->name : mediaName(path), m_media);
-        item->setData(PathRole, path);
-        item->setData(ExistsRole, exists);
-        item->setData(PosterRole, m_thumbnails.value(path));
-        item->setToolTip(QDir::toNativeSeparators(path));
-        if (!exists) {
-            item->setData(MetaRole, QStringLiteral("Not found at its saved location"));
-            item->setData(DetailRole, QDir::toNativeSeparators(QFileInfo(path).absolutePath()));
-            item->setData(ProgressRole, 0.0);
-            continue;
+    updateContinue();
+    QStringList sequences;
+    QStringList singles;
+    for (const QString& path : m_mediaPaths)
+        (isSequence(path) ? sequences : singles) << path;
+    {
+        const QSignalBlocker blocker(m_sequences);
+        m_sequences->clear();
+        for (const QString& path : sequences) {
+            auto* item = new QListWidgetItem(m_sequences);
+            dressCard(item, path);
+            item->setData(SelectsRole, true);
         }
-        requestThumbnail(path);
-        if (!progress) {
-            item->setData(MetaRole, QStringLiteral("Reading..."));
-            item->setData(ProgressRole, 0.0);
-            continue;
+        // Videos added on their own are one more card, so that everything in
+        // the project is reached from this row.
+        if (!sequences.isEmpty() && !singles.isEmpty()) {
+            auto* item = new QListWidgetItem(QStringLiteral("Single videos"), m_sequences);
+            item->setData(PathRole, QString());
+            item->setData(ExistsRole, true);
+            item->setData(SelectsRole, true);
+            item->setData(PosterRole, m_thumbnails.value(singles.first()));
+            item->setData(MetaRole, count(int(singles.size()), QStringLiteral("video"), QStringLiteral("videos")) +
+                                        QStringLiteral(" added on their own"));
+            int observations = 0;
+            int verified = 0;
+            for (const QString& path : singles)
+                if (const auto* progress = progressOf(path)) {
+                    observations += progress->observations;
+                    verified += progress->verified;
+                }
+            showChecked(item, observations, verified);
         }
-        if (!progress->available) {
-            item->setData(MetaRole, QStringLiteral("Could not read this media"));
-            item->setData(ProgressRole, 0.0);
-            continue;
-        }
-        QString meta = count(progress->frames, QStringLiteral("frame"), QStringLiteral("frames"));
-        if (progress->clips > 1)
-            meta += QStringLiteral("  \u00b7  ") +
-                    count(progress->clips, QStringLiteral("clip"), QStringLiteral("clips"));
-        if (!progress->detector.isEmpty()) {
-            meta += QStringLiteral("  \u00b7  ") + progress->detector;
-            QString when;
-            if (progress->detectedAtMs > 0)
-                when = QStringLiteral(" on %1").arg(QLocale::system().toString(
-                    QDateTime::fromMSecsSinceEpoch(progress->detectedAtMs).date(),
-                    QLocale::ShortFormat));
-            item->setToolTip(QStringLiteral("%1\nDetected with %2%3")
-                                 .arg(QDir::toNativeSeparators(path), progress->detector, when));
-        }
-        item->setData(MetaRole, meta);
-        if (progress->durationMs > 0)
-            item->setData(BadgeRole, duration(progress->durationMs));
-        const double ratio =
-            progress->observations > 0 ? double(progress->verified) / progress->observations : 0.0;
-        item->setData(ProgressRole, ratio);
-        item->setData(DetailRole,
-                      progress->observations == 0
-                          ? QStringLiteral("Not reviewed yet")
-                          : (progress->verified == progress->observations
-                                 ? QStringLiteral("All %1 checked")
-                                       .arg(count(progress->observations, QStringLiteral("detection"),
-                                                  QStringLiteral("detections")))
-                                 : QStringLiteral("%1  \u00b7  %2")
-                                       .arg(count(progress->observations, QStringLiteral("detection"),
-                                                  QStringLiteral("detections")),
-                                            checkedPercent(progress->verified, progress->observations))));
+        // The one shown before; else the one being reviewed; else the first.
+        QListWidgetItem* chosen = m_choseSingles && !singles.isEmpty()
+                                      ? m_sequences->item(m_sequences->count() - 1)
+                                      : itemForPath(m_sequences, m_sequence);
+        if (!chosen && !m_continuePath.isEmpty())
+            chosen = itemForPath(m_sequences, m_continuePath);
+        if (!chosen)
+            chosen = m_sequences->item(0);
+        m_sequences->setCurrentItem(chosen);
+        m_sequence = chosen ? chosen->data(PathRole).toString() : QString();
     }
-    m_media->relayout();
-    m_mediaCount->setText(m_mediaPaths.isEmpty() ? QString()
-                                                 : QStringLiteral("\u00b7  %1").arg(m_mediaPaths.size()));
-    m_media->setVisible(!m_mediaPaths.isEmpty());
+    m_sequences->relayout();
+    m_sequences->setVisible(!sequences.isEmpty());
+    m_sequencesHead->setVisible(!sequences.isEmpty());
+    m_sequenceCount->setText(QStringLiteral("\u00b7  %1").arg(sequences.size()));
+    showVideos();
     m_continue->setCurrentIndex(m_mediaPaths.isEmpty() ? 1 : 0);
     updateHero();
-    updateContinue();
+}
+
+void DashboardPage::showVideos()
+{
+    m_media->clear();
+    if (m_sequence.isEmpty()) {
+        for (const QString& path : m_mediaPaths)
+            if (!isSequence(path))
+                dressCard(new QListWidgetItem(m_media), path);
+    } else if (const auto* progress = progressOf(m_sequence); progress && !progress->videos.isEmpty()) {
+        for (const auto& video : progress->videos) {
+            auto* item = new QListWidgetItem(video.name, m_media);
+            item->setData(PathRole, video.path);
+            item->setData(OpenRole, m_sequence);
+            item->setData(FrameRole, video.firstFrame);
+            const bool exists = QFileInfo::exists(video.path);
+            item->setData(ExistsRole, exists);
+            item->setData(PosterRole, m_thumbnails.value(video.path));
+            item->setToolTip(QStringLiteral("Open the sequence at this video"));
+            item->setData(MetaRole, exists ? count(video.frames, QStringLiteral("frame"), QStringLiteral("frames"))
+                                           : QStringLiteral("Not found at its saved location"));
+            if (video.durationMs > 0)
+                item->setData(BadgeRole, duration(video.durationMs));
+            showChecked(item, video.observations, video.verified);
+            if (exists)
+                requestThumbnail(video.path);
+        }
+    } else {
+        // Pictures rather than videos, or not read yet: the sequence itself.
+        dressCard(new QListWidgetItem(m_media), m_sequence);
+    }
+    m_media->relayout();
+    m_media->setVisible(m_media->count() > 0);
+    const bool sequence = !m_sequence.isEmpty();
+    const auto* chosen = m_sequences->currentItem();
+    m_videosTitle->setText(sequence && chosen ? QStringLiteral("Videos in %1").arg(chosen->text())
+                           : m_sequences->count() ? QStringLiteral("Single videos")
+                                                  : QStringLiteral("Videos"));
+    m_mediaCount->setText(m_media->count() ? QStringLiteral("\u00b7  %1").arg(m_media->count()) : QString());
+    m_openSequence->setVisible(sequence);
 }
 
 void DashboardPage::requestThumbnail(const QString& mediaPath)
@@ -894,8 +1035,17 @@ void DashboardPage::thumbnailReady(const QString& mediaPath, const QImage& image
     m_thumbnailsPending.remove(mediaPath);
     const QPixmap pixmap = image.isNull() ? QPixmap() : QPixmap::fromImage(image);
     m_thumbnails.insert(mediaPath, pixmap);
-    if (auto* item = itemForPath(m_media, mediaPath))
-        item->setData(PosterRole, pixmap);
+    for (CardGrid* grid : {m_sequences, m_media})
+        if (auto* item = itemForPath(grid, mediaPath))
+            item->setData(PosterRole, pixmap);
+    // The single videos' card wears the picture of the first of them.
+    if (auto* last = m_sequences->item(m_sequences->count() - 1); last && last->data(PathRole).toString().isEmpty())
+        for (const QString& path : m_mediaPaths)
+            if (!isSequence(path)) {
+                if (samePath(path, mediaPath))
+                    last->setData(PosterRole, pixmap);
+                break;
+            }
     updateHero();
     if (samePath(m_continuePath, mediaPath) && m_resumePixmap.isNull())
         m_continueFrame->setPixmap(pixmap);

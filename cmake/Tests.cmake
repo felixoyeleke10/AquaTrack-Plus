@@ -180,6 +180,16 @@ target_include_directories(aquatrack-sequence-edit-flow-tests PRIVATE ${PROJECT_
 target_link_libraries(aquatrack-sequence-edit-flow-tests PRIVATE aquatrack-ui)
 add_test(NAME AquaTrackSequenceEditFlow COMMAND aquatrack-sequence-edit-flow-tests)
 
+add_executable(aquatrack-project-frames-tests tests/ui/ProjectFramesTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-project-frames-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-project-frames-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackProjectFrames COMMAND aquatrack-project-frames-tests)
+
+add_executable(aquatrack-review-folding-tests tests/ui/ReviewFoldingTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-review-folding-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-review-folding-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackReviewFolding COMMAND aquatrack-review-folding-tests)
+
 add_executable(aquatrack-inspector-sections-tests tests/ui/InspectorSectionsTests.cpp tests/unit/native/TestSupport.h)
 target_include_directories(aquatrack-inspector-sections-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
 target_link_libraries(aquatrack-inspector-sections-tests PRIVATE aquatrack-ui)

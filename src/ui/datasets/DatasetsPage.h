@@ -16,19 +16,26 @@ class QPushButton;
 class QStackedWidget;
 class QTableWidget;
 class QTimer;
+class ProjectFrames;
 
 namespace aquatrack::ui {
 class Badge;
 class BarList;
 }
 
-// Dataset catalog browser: what is on disk, whether its imagery is actually
-// there, and a route from a sequence straight into review.
+// Training data: the frames checked in this project first, then a catalog of
+// datasets on disk, whether their imagery is actually there, and a route from
+// a sequence straight into review.
 class DatasetsPage final : public QWidget {
     Q_OBJECT
 
 public:
     explicit DatasetsPage(QWidget* parent = nullptr);
+
+    // The open project's own frames.
+    [[nodiscard]] ProjectFrames* projectFrames() const { return m_frames; }
+    // This project's frames, or the dataset folders.
+    void showProjectFrames(bool project);
 
     void setCatalog(const QString& root, const aquatrack::data::CatalogScanResult& result);
     // Which sequences the open project already references, so rows can say
@@ -79,6 +86,11 @@ private:
     // rows into the *old* list, so it must not be read once the list changes.
     QString m_pendingSelection;
 
+    void updateHeader();
+
+    ProjectFrames* m_frames = nullptr;
+    QStackedWidget* m_sources = nullptr;
+    QString m_rootText;
     QLabel* m_rootLabel = nullptr;
     QLabel* m_summary = nullptr;
     QLineEdit* m_search = nullptr;

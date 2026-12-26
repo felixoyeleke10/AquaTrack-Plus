@@ -27,6 +27,7 @@ namespace {
 
 constexpr int kEntryHeight = 30;
 constexpr int kFewestEntries = 4;  // shown even in a short window
+constexpr int kMostEntries = 10;   // longer lists scroll, however tall the window
 constexpr int kMargin = 16;        // one left edge for titles and what is under them
 constexpr int kTrailingRole = Qt::UserRole + 1;
 
@@ -77,10 +78,6 @@ public:
             painter->setBrush(selected ? palette::AccentTint : palette::Surface);
             painter->drawRoundedRect(row, 8, 8);
         }
-        if (selected) {
-            painter->setBrush(palette::Accent);
-            painter->drawRoundedRect(QRectF(row.left(), row.top() + 7, 2.5, row.height() - 14), 1.2, 1.2);
-        }
 
         QFont font = option.font;
         font.setPixelSize(12);
@@ -129,8 +126,8 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
     auto* sequenceCard = bare(content);
     auto* sequenceBody = new QVBoxLayout(sequenceCard);
     sequenceBody->setContentsMargins(kMargin, 0, 4, 12);
-    // No taller than its rows: spare height goes to the clips first, and
-    // what is left over to the bottom of the panel.
+    // Spare height goes to the clips first, up to their limit, and what is
+    // left over to the bottom of the panel.
     sequenceBody->setSizeConstraint(QLayout::SetMinAndMaxSize);
     sequenceBody->setSpacing(4);
     m_sequenceName = typedLabel(QStringLiteral("No sequence loaded"), "body", sequenceCard);
@@ -312,10 +309,10 @@ void SurveyPanel::setSequence(const QString& name, const QString& location, cons
     }
     std::sort(m_rowsByFrame.begin(), m_rowsByFrame.end());
     m_sequenceFiles->setUpdatesEnabled(true);
-    // As tall as its rows when there is room; longer lists scroll.
+    // As tall as its rows, up to a limit; longer lists scroll.
     const int rows = int(entries.size());
     m_sequenceFiles->setMinimumHeight(std::min(rows, kFewestEntries) * kEntryHeight + 2);
-    m_sequenceFiles->setMaximumHeight(rows * kEntryHeight + 2);
+    m_sequenceFiles->setMaximumHeight(std::min(rows, kMostEntries) * kEntryHeight + 2);
     m_sequenceFiles->setVisible(rows > 0);
 }
 

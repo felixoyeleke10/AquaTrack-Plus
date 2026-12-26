@@ -24,6 +24,7 @@
 #include "ui/export/SurveyReport.h"
 #include "ui/dashboard/DashboardPage.h"
 #include "ui/datasets/DatasetsPage.h"
+#include "ui/datasets/ProjectFrames.h"
 #include "ui/export/ExportPage.h"
 #include "ui/models/ModelImportDialog.h"
 #include "ui/models/ModelsPage.h"
@@ -447,6 +448,7 @@ MainWindow::MainWindow(QWidget *parent)
   connect(m_review, &ReviewPage::observationsChanged, this, [this] {
     refreshDashboard();
     m_dashboard->refreshProgress();  // a detection can finish while it is on screen
+    m_datasets->projectFrames()->refresh();
     m_analyticsStale = m_exportStale = true;
     refreshVisibleResults();
   });
@@ -495,6 +497,10 @@ MainWindow::MainWindow(QWidget *parent)
           for (const auto &path : project->mediaPaths)
             media << QString::fromStdString(path);
         m_datasets->setProjectMedia(project != nullptr, media);
+        m_datasets->projectFrames()->setProject(
+            media, project ? m_projectController->observationStorePath() : QString(),
+            project ? aquatrack::application::ProjectLayout(m_projectController->projectPath()).training()
+                    : QString());
         refreshDetectorChoices();
         refreshDashboard();
         statusBar()->showMessage(
@@ -539,9 +545,20 @@ MainWindow::MainWindow(QWidget *parent)
   connect(m_datasets, &DatasetsPage::scanRequested, this, [this] {
     const QString root = QFileDialog::getExistingDirectory(
         this, QStringLiteral("Select dataset root"));
-    if (!root.isEmpty())
-      m_datasetController->scan(root);
+    if (root.isEmpty())
+      return;
+    m_datasets->showProjectFrames(false);
+    m_datasetController->scan(root);
   });
+  connect(m_datasets->projectFrames(), &ProjectFrames::openRequested, this,
+          [this](const QString &path, int frame) {
+            if (reviewSequence(path))
+              m_review->goToFrame(frame);
+          });
+  connect(m_datasets->projectFrames(), &ProjectFrames::retrainRequested, this,
+          [this] { emit m_review->retrainRequested(); });
+  connect(m_review, &ReviewPage::annotationsSaved, m_datasets->projectFrames(), &ProjectFrames::refresh);
+  connect(m_datasets, &DatasetsPage::refreshRequested, m_datasets->projectFrames(), &ProjectFrames::refresh);
   connect(m_datasets, &DatasetsPage::refreshRequested, m_datasetController,
           &aquatrack::application::DatasetController::rescan);
   connect(m_datasets, &DatasetsPage::reviewRequested, this,

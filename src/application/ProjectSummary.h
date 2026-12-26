@@ -10,6 +10,17 @@
 
 namespace aquatrack::application {
 
+// One video within a sequence.
+struct ClipProgress {
+    QString path;
+    QString name;
+    int firstFrame = 1;  // in the sequence's numbering
+    int frames = 0;
+    qint64 durationMs = 0;
+    int observations = 0;
+    int verified = 0;
+};
+
 // Review progress of one media item, as Review would show it: reviewed edits
 // from the project's observation store, or, for an image sequence never
 // opened in Review, the ground truth that ships with it.
@@ -27,6 +38,7 @@ struct MediaProgress {
     int tracks = 0;
     QString detector;       // model behind its detections, if recorded
     qint64 detectedAtMs = 0;
+    QVector<ClipProgress> videos;  // of a sequence of videos, in order
 };
 
 struct SpeciesCount {

@@ -24,6 +24,9 @@ enum Role {
     DetailRole,     // QString: third line (location, or progress caption)
     ProgressRole,   // double 0..1, or -1 for no bar
     BadgeRole,      // QString drawn over the poster's corner (duration)
+    OpenRole,       // QString: media a click opens, when not the path itself
+    FrameRole,      // int: frame to open it at (0: wherever)
+    SelectsRole,    // bool: a click selects the card rather than opening it
 };
 
 // A wrapping grid of equal cards that fills its width: as many columns as

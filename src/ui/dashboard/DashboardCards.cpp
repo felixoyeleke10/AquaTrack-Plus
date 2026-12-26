@@ -271,7 +271,7 @@ void MediaCardDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
                   withAlpha(palette::Warning, 230), QColor(0x1a, 0x12, 0x00),
                   sized(option.font, 11, QFont::DemiBold), false);
     // Hovering offers what a click does: open it in Review.
-    if (hovered && exists) {
+    if (hovered && exists && !index.data(SelectsRole).toBool()) {
         const QRectF mark(poster.center().x() - 22, poster.center().y() - 22, 44, 44);
         painter->setPen(Qt::NoPen);
         painter->setBrush(palette::Plate);

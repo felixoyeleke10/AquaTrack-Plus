@@ -187,6 +187,13 @@ ProjectSummary summarizeProject(const QStringList& mediaPaths, const QString& ob
                 coverage.verifiedBySpecies[species].insert(track);
             }
         }
+        if (item.kind == media::MediaKind::VideoSequence && covered.size() == source.clips().size())
+            for (int i = 0; i < covered.size(); ++i) {
+                const auto& clip = source.clips().at(i);
+                item.videos.push_back({clip.path, QFileInfo(clip.path).completeBaseName(), clip.firstFrame,
+                                       clip.frameCount, covered[i].segment.durationMs, covered[i].observations,
+                                       covered[i].verified});
+            }
         for (int i = 0; i < covered.size(); ++i) {
             covered[i].annotatedFrames = int(framesPerSegment[i].size());
             covered[i].verifiedFrames = int(verifiedFramesPerSegment[i].size());

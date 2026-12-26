@@ -88,6 +88,9 @@ private:
     void showMode();
     void rebuildRecent();
     void rebuildMedia();
+    void showVideos();
+    void dressCard(QListWidgetItem* item, const QString& path);
+    [[nodiscard]] const aquatrack::application::MediaProgress* progressOf(const QString& path) const;
     void refreshOverview();
     void applySummary(const aquatrack::application::ProjectSummary& summary);
     void updateHero();
@@ -137,6 +140,13 @@ private:
     aquatrack::ui::dashboard::SpeciesChart* m_species = nullptr;
     QLabel* m_speciesEmpty = nullptr;
     QLabel* m_mediaCount = nullptr;
+    QWidget* m_sequencesHead = nullptr;
+    QLabel* m_sequenceCount = nullptr;
+    aquatrack::ui::dashboard::CardGrid* m_sequences = nullptr;
+    QString m_sequence;  // the one whose videos are shown; empty: single videos
+    bool m_choseSingles = false;  // empty by choice, not for want of one
+    QLabel* m_videosTitle = nullptr;
+    QPushButton* m_openSequence = nullptr;
     aquatrack::ui::dashboard::CardGrid* m_media = nullptr;
 
     // ---- State

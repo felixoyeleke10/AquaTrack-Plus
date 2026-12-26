@@ -527,8 +527,13 @@ int ReviewPanel::fitFoldedPane(int index)
     pane->setMinimumHeight(0);
     pane->setMaximumHeight(QWIDGETSIZE_MAX);
     // Settle the hidden body out of every nested layout before measuring.
-    for (QLayout* layout : pane->findChildren<QLayout*>())
+    // A widget with a layout of its own is remembered by the layout around it
+    // at its old size until updateGeometry(), which otherwise comes too late.
+    for (QLayout* layout : pane->findChildren<QLayout*>()) {
         layout->invalidate();
+        if (QWidget* owner = layout->parentWidget(); owner && owner != pane)
+            owner->updateGeometry();
+    }
     if (pane->layout()) {
         pane->layout()->invalidate();
         pane->layout()->activate();

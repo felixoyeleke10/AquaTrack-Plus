@@ -1,5 +1,7 @@
 #include "ui/datasets/DatasetsPage.h"
 
+#include "ui/datasets/ProjectFrames.h"
+
 #include "ui/AppTheme.h"
 #include "ui/common/Charts.h"
 #include "ui/common/Glyphs.h"
@@ -215,13 +217,28 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
         QStringLiteral("Training data"), m_rootLabel, this,
         segmentedSwitch({QStringLiteral("Models"), QStringLiteral("Training data")}, 1,
                                       this, [this](int) { emit modelsRequested(); })));
-    m_rootLabel->setText(QStringLiteral("No folder chosen yet"));
+
+    // ---- This project's frames, or dataset folders ----------------------
+    m_sources = new QStackedWidget(this);
+    m_frames = new ProjectFrames(m_sources);
+    connect(m_frames, &ProjectFrames::foldersRequested, this, [this] { showProjectFrames(false); });
+    connect(m_frames, &ProjectFrames::summaryChanged, this, &DatasetsPage::updateHeader);
+    m_sources->addWidget(m_frames);
+    auto* folders = new QWidget(m_sources);
+    folders->setProperty("role", "bare");
+    m_sources->addWidget(folders);
+    page->addWidget(m_sources, 1);
+    page = new QVBoxLayout(folders);
+    page->setContentsMargins(0, 0, 0, 0);
+    page->setSpacing(12);
 
     // ---- Filters -------------------------------------------------------
     auto* filters = new QHBoxLayout;
     filters->setContentsMargins(0, 0, 0, 0);
     filters->setSpacing(8);
 
+    filters->addWidget(segmentedSwitch({QStringLiteral("This project"), QStringLiteral("Dataset folders")}, 1, this,
+                                       [this](int) { showProjectFrames(true); }));
     m_search = new QLineEdit(this);
     m_search->setPlaceholderText(QStringLiteral("Search name, path or class"));
     m_search->setClearButtonEnabled(true);
@@ -306,7 +323,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     m_tableEmpty->setProperty("role", "bare");
     auto* emptyColumn = new QVBoxLayout(m_tableEmpty);
     emptyColumn->setSpacing(8);
-    auto* emptyTitle = typedLabel(QStringLiteral("No training data yet"), "title", m_tableEmpty);
+    auto* emptyTitle = typedLabel(QStringLiteral("No folder chosen yet"), "title", m_tableEmpty);
     emptyTitle->setAlignment(Qt::AlignCenter);
     auto* emptyText = typedLabel(
         QStringLiteral("Choose a folder with labelled images. AquaTrack+ looks through it for\n"
@@ -503,6 +520,18 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     page->addLayout(body, 1);
     setCatalog(QString(), {});
     setGridView(false);
+    updateHeader();
+}
+
+void DatasetsPage::showProjectFrames(bool project)
+{
+    m_sources->setCurrentIndex(project ? 0 : 1);
+    updateHeader();
+}
+
+void DatasetsPage::updateHeader()
+{
+    m_rootLabel->setText(m_sources->currentIndex() == 0 ? m_frames->summary() : m_rootText);
 }
 
 void DatasetsPage::setGridView(bool grid)
@@ -728,7 +757,8 @@ void DatasetsPage::setCatalog(const QString& root, const data::CatalogScanResult
         m_pendingSelection = current->id;
     m_visible.clear();
     m_datasets = result.datasets;
-    m_rootLabel->setText(root.isEmpty() ? QStringLiteral("No folder chosen yet") : root);
+    m_rootText = root.isEmpty() ? QStringLiteral("No folder chosen yet") : root;
+    updateHeader();
 
     m_warningList->clear();
     const QString prefix = QDir::fromNativeSeparators(root) + QLatin1Char('/');

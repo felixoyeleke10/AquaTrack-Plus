@@ -2,13 +2,16 @@
 #include "TestSupport.h"
 
 #include "data/media/MediaTools.h"
+#include "data/media/VideoSequenceManifest.h"
 #include "data/observations/JsonObservationRepository.h"
+#include "ui/dashboard/DashboardCards.h"
 #include "ui/dashboard/DashboardPage.h"
 
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QLabel>
+#include <QListWidget>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -109,5 +112,80 @@ int main(int argc, char* argv[])
     project(QStringLiteral("Two"));
     requireTest(checked->text() != QStringLiteral("50% checked"), "another project does not start with the last one's figures");
     requireTest(shows(QStringLiteral("50% checked")), "and gets its own");
+    auto* sequences = page.findChild<QListWidget*>(QStringLiteral("projectSequences"));
+    auto* videos = page.findChild<QListWidget*>(QStringLiteral("projectMedia"));
+    requireTest(sequences->isHidden() && videos->count() == 1, "no sequences: just the videos");
+
+    // Two sequences and a video of its own: pick a sequence, see its videos.
+    const auto sequence = [&](const QString& name, const QStringList& clips) {
+        media::VideoSequenceManifest manifest;
+        manifest.name = name;
+        for (const QString& clip : clips) {
+            media::VideoInfo info;
+            requireTest(media::probeVideo(clip, info), "probe a clip");
+            manifest.clips.push_back(info);
+        }
+        requireTest(manifest.save(root.filePath(name)), "save a sequence");
+        return root.filePath(name);
+    };
+    const QString b = root.filePath(QStringLiteral("b.mp4"));
+    const QString c = root.filePath(QStringLiteral("c.mp4"));
+    requireTest(makeVideo(b, 12) && makeVideo(c, 8), "generate more clips");
+    const QString north = sequence(QStringLiteral("North"), {b, c});
+    const QString south = sequence(QStringLiteral("South"), {c});
+    {
+        // North: 3 boxes in b, 1 checked; 2 in c, both checked.
+        aquatrack::data::JsonObservationRepository repository(store);
+        std::string error;
+        std::vector<aquatrack::domain::Observation> all;
+        for (const auto& [frame, done] : std::vector<std::pair<int, bool>>{{1, true}, {5, false}, {12, false}, {13, true}, {20, true}})
+            all.push_back(box("North", frame, frame, done));
+        requireTest(repository.open(error) && repository.replaceObservationsForVideo("North", all, error), "save the sequence's boxes");
+    }
+    QString opened;
+    int openedFrame = -1;
+    QObject::connect(&page, &DashboardPage::mediaReviewRequested, &page, [&](const QString& path, int frame) {
+        opened = path;
+        openedFrame = frame;
+    });
+    page.setProject(QStringLiteral("Three"), root.filePath(QStringLiteral("Three.aqp")), {north, video, south}, store, false, {});
+    const auto counted = [&] {
+        QElapsedTimer clock;
+        clock.start();
+        do
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+        while (clock.elapsed() < 10000 && !updating->isHidden());
+    };
+    counted();
+    const auto titles = [](const QListWidget* list) {
+        QStringList all;
+        for (int row = 0; row < list->count(); ++row)
+            all << list->item(row)->text();
+        return all.join(QLatin1Char(','));
+    };
+    const auto near = [](const QListWidgetItem* item, double value) {
+        const double shown = item->data(aquatrack::ui::dashboard::ProgressRole).toDouble();
+        return shown > value - 0.01 && shown < value + 0.01;
+    };
+    requireTest(sequences->isVisible(), "the sequences have a row");
+    requireTest(titles(sequences) == QStringLiteral("North,South,Single videos"), "each sequence, then the videos on their own");
+    sequences->setCurrentRow(0);
+    requireTest(videos->count() == 2, "North's videos");
+    requireTest(near(videos->item(0), 1.0 / 3) && near(videos->item(1), 1.0), "each video has its own share checked");
+    emit videos->itemClicked(videos->item(1));
+    requireTest(opened == north && openedFrame == 13, "a video opens its sequence where the video starts");
+    sequences->setCurrentRow(1);
+    requireTest(videos->count() == 1, "South's video");
+    sequences->setCurrentRow(2);
+    requireTest(videos->count() == 1, "the single video");
+    emit videos->itemClicked(videos->item(0));
+    requireTest(opened == video && openedFrame == 0, "which opens by itself");
+    page.refreshProgress();
+    counted();
+    requireTest(sequences->currentRow() == 2, "counting again keeps the card chosen");
+    sequences->setCurrentRow(1);
+    page.refreshProgress();
+    counted();
+    requireTest(sequences->currentRow() == 1, "also for a sequence");
     return 0;
 }
