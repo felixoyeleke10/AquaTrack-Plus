@@ -21,6 +21,7 @@ struct ClipProgress {
     int verified = 0;
     int tracks = 0;          // seen in this clip
     int verifiedTracks = 0;  // with at least one verified box in it
+    int watched = 0;         // frames, as in MediaProgress
 };
 
 // Review progress of one media item, as Review would show it: reviewed edits
@@ -37,6 +38,7 @@ struct MediaProgress {
     int observations = 0;
     int verified = 0;
     int annotatedFrames = 0;
+    int watched = 0;  // frames a reviewer played or stepped through with the boxes showing
     int tracks = 0;
     int verifiedTracks = 0;  // with at least one verified box
     QString detector;       // model behind its detections, if recorded
@@ -89,6 +91,7 @@ struct ProjectSummary {
     int frames = 0;
     int annotatedFrames = 0;  // frames with at least one box
     int verifiedFrames = 0;   // frames with at least one verified box
+    int watchedFrames = 0;    // in any of the items that have the footage
     int observations = 0;
     int verified = 0;
     int tracks = 0;
@@ -105,8 +108,8 @@ struct ProjectSummary {
     [[nodiscard]] qint64 msIn(FootageState state) const { return stateMs[std::size_t(state)]; }
 };
 
-// Reads each media item's metadata (ffprobe for video) and the observation
-// store. `detectorId` is the model the project runs, preferred when the same
+// Reads each media item's metadata (ffprobe for video), the observation store
+// and, beside it, what was watched. `detectorId` is the model the project runs, preferred when the same
 // footage was analysed by several. Blocking: run it off the UI thread.
 [[nodiscard]] ProjectSummary summarizeProject(const QStringList& mediaPaths,
                                               const QString& observationStore,

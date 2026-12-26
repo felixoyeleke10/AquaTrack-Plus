@@ -91,7 +91,8 @@ private:
   // Reorders, adds or removes a sequence's clips, or renames it. Stored
   // annotations move with their clips; the sequence is closed in Review
   // while it changes and reopened at the same moment of footage.
-  void editVideoSequence(const QString &folder);
+  // `without`: a clip already taken out when the editor opens.
+  void editVideoSequence(const QString &folder, const QString &without = {});
   // Why `name` cannot name a sequence in this project (empty when it can).
   // `exceptPath` is the sequence being renamed, which may keep its name.
   [[nodiscard]] QString sequenceNameProblem(const QString &name,

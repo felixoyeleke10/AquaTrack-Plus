@@ -1,12 +1,15 @@
 // The dashboard's figures follow the project's saved boxes.
 #include "TestSupport.h"
 
+#include "application/WatchedFrames.h"
+#include "application/controllers/SettingsController.h"
 #include "data/media/MediaTools.h"
 #include "data/media/VideoSequenceManifest.h"
 #include "data/observations/JsonObservationRepository.h"
 #include "ui/dashboard/DashboardCards.h"
 #include "ui/dashboard/DashboardPage.h"
 
+#include <QShortcut>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QMenu>
@@ -95,6 +98,31 @@ int main(int argc, char* argv[])
     };
     requireTest(shows(QStringLiteral("25% checked")), "the share of boxes checked, though no video is finished");
 
+    // Watching is counted apart: all of it seen does not check a box.
+    const auto* watched = page.findChild<QLabel*>(QStringLiteral("surveyWatched"));
+    const auto* left = page.findChild<QLabel*>(QStringLiteral("surveyLeft"));
+    const auto saveWatched = [&root](int frames) {
+        aquatrack::application::WatchedFrames seen;
+        seen.open(root.filePath(QStringLiteral("watched.json")));
+        seen.clear(QStringLiteral("a"));
+        for (int frame = 1; frame <= frames; ++frame)
+            seen.mark(QStringLiteral("a"), frame);
+        QString error;
+        (void)seen.save(&error);
+        requireTest(error.isEmpty(), "save what was watched");
+    };
+    requireTest(watched->text() == QStringLiteral("0% watched") && left->isHidden(), "not watched yet");
+    saveWatched(4);
+    page.refreshProgress();
+    requireTest(shows(QStringLiteral("25% checked")) && watched->text() == QStringLiteral("40% watched") && left->isHidden(),
+                "part of it watched");
+    saveWatched(10);
+    page.refreshProgress();
+    requireTest(shows(QStringLiteral("25% checked")) && watched->text() == QStringLiteral("100% watched"),
+                "all watched, no box checked by it");
+    requireTest(!left->isHidden() && left->text().contains(QStringLiteral("150 boxes")), "and why that is not the end is said");
+    saveWatched(0);
+
     // Saved while the page is on screen.
     save(200, 199);
     page.refreshProgress();
@@ -170,21 +198,24 @@ int main(int argc, char* argv[])
         return shown > value - 0.01 && shown < value + 0.01;
     };
     requireTest(sequences->isVisible(), "the sequences have a row");
-    requireTest(titles(sequences) == QStringLiteral("North,South,Single videos"), "each sequence, then the videos on their own");
+    requireTest(titles(sequences) == QStringLiteral("All videos,North,South"), "all videos first, then each sequence");
     sequences->setCurrentRow(0);
+    requireTest(titles(videos) == QStringLiteral("a,b,c"), "every video once, by name, though c is in two sequences");
+    emit videos->itemClicked(videos->item(2));
+    requireTest(opened == north && openedFrame == 13, "the copy with the most work in it");
+    sequences->setCurrentRow(1);
     requireTest(videos->count() == 2, "North's videos");
     requireTest(near(videos->item(0), 1.0 / 3) && near(videos->item(1), 1.0), "each video has its own share checked");
     emit videos->itemClicked(videos->item(1));
     requireTest(opened == north && openedFrame == 13, "a video opens its sequence where the video starts");
-    sequences->setCurrentRow(1);
-    requireTest(videos->count() == 1, "South's video");
     sequences->setCurrentRow(2);
-    requireTest(videos->count() == 1, "the single video");
+    requireTest(videos->count() == 1, "South's video");
+    sequences->setCurrentRow(0);
     emit videos->itemClicked(videos->item(0));
     requireTest(opened == video && openedFrame == 0, "which opens by itself");
     page.refreshProgress();
     counted();
-    requireTest(sequences->currentRow() == 2, "counting again keeps the card chosen");
+    requireTest(sequences->currentRow() == 0, "counting again keeps the card chosen");
     sequences->setCurrentRow(1);
     page.refreshProgress();
     counted();
@@ -206,15 +237,85 @@ int main(int argc, char* argv[])
     const auto card = [&offered](QListWidget* grid, int row) {
         return offered(grid, grid->visualItemRect(grid->item(row)).center());
     };
-    requireTest(card(sequences, 0).contains("Open in Review") && card(sequences, 0).contains("Edit sequence") &&
-                    card(sequences, 0).contains("Remove from project"),
+    requireTest(card(sequences, 1).contains("Open in Review") && card(sequences, 1).contains("Edit sequence") &&
+                    card(sequences, 1).contains("Remove from project"),
                 "a sequence");
-    requireTest(card(sequences, 2).contains("Add videos") && !card(sequences, 2).contains("Remove"), "the single videos");
-    requireTest(offered(sequences, {sequences->viewport()->width() - 4, 20}).contains("Add videos"), "beside the cards");
-    requireTest(card(videos, 0).contains("Open in Review here") && !card(videos, 0).contains("Remove"),
-                "a sequence's video is not removed from here");
-    sequences->setCurrentRow(2);
+    const QString beside = offered(sequences, {sequences->viewport()->width() - 4, 20});
+    requireTest(beside.contains("Add videos") && !beside.contains("Remove"), "beside the cards there is nothing to remove");
+    requireTest(card(sequences, 0).contains("Add videos") && card(sequences, 0).contains("Remove 1 video added on its own"),
+                "all videos: those of sequences go with their sequence");
+    sequences->setCurrentRow(1);
+    requireTest(card(videos, 0).contains("Open in Review here") && card(videos, 0).contains("Edit sequence") &&
+                    card(videos, 0).contains("Remove from sequence"),
+                "a sequence's video comes out of its sequence");
+    sequences->setCurrentRow(0);
     requireTest(card(videos, 0).contains("Detect") && card(videos, 0).contains("Remove from project"), "a video of its own");
+    requireTest(card(videos, 1).contains("Remove from sequence"), "one that is only in a sequence");
+
+    // The Delete key does what the menu's last line says.
+    QStringList removed;
+    QObject::connect(&page, &DashboardPage::removeMediaRequested, [&](const QStringList& paths) { removed = paths; });
+    QObject::connect(&page, &DashboardPage::removeFromSequenceRequested,
+                     [&](const QString& from, const QString& clip) { removed = {from, clip}; });
+    const auto pressDelete = [&](QListWidget* grid, int row) {
+        removed.clear();
+        grid->setCurrentRow(row);
+        emit grid->findChild<QShortcut*>()->activated();
+        return removed;
+    };
+    requireTest(pressDelete(videos, 0) == QStringList{video} && pressDelete(videos, 1) == QStringList({north, b}), "a video");
+    requireTest(pressDelete(sequences, 1) == QStringList{north}, "a whole sequence");
+    requireTest(pressDelete(sequences, 0) == QStringList{video}, "the videos added on their own, never a sequence");
+
+    // Added on its own as well as in a sequence: one card, and the menu says
+    // that taking the copy out leaves the video.
+    page.setProject(QStringLiteral("Three"), root.filePath(QStringLiteral("Three.aqp")), {north, b}, store, false, {});
+    counted();
+    sequences->setCurrentRow(0);
+    requireTest(titles(videos) == QStringLiteral("b,c"), "still once");
+    {
+        // Watched in the sequence, though b's own copy has more checked.
+        aquatrack::data::JsonObservationRepository repository(store);
+        std::string error;
+        std::vector<aquatrack::domain::Observation> own;
+        for (int frame = 1; frame <= 3; ++frame)
+            own.push_back(box("b", frame, frame, frame < 3));
+        requireTest(repository.open(error) && repository.replaceObservationsForVideo("b", own, error), "check b by itself");
+        aquatrack::application::WatchedFrames seen;
+        seen.open(root.filePath(QStringLiteral("watched.json")));
+        for (int frame = 1; frame <= 20; ++frame)
+            seen.mark(QStringLiteral("North"), frame);
+        requireTest(seen.save(), "watch the sequence");
+        page.refreshProgress();
+        counted();
+        const auto line = [](const QListWidgetItem* item) {
+            return item->data(aquatrack::ui::dashboard::DetailRole).toString();
+        };
+        requireTest(watched->text() == "100% watched" && line(sequences->item(0)).startsWith("100% watched"),
+                    "watched in either copy, on the card as in the survey");
+    }
+    requireTest(card(videos, 0).contains("Remove separate copy") && pressDelete(videos, 0) == QStringList{b}, "its own copy");
+    requireTest(card(sequences, 0).contains("Remove 1 separate copy"), "the same from the card for all");
+
+    // A working copy in the temporary folder is not a second project.
+    {
+        requireTest(root.mkpath("Work/Bay") && root.mkpath("Temp/x/Bay") && root.mkpath("Temp/Reef"), "folders");
+        QStringList files;
+        for (const char* name : {"Work/Bay/Bay.aqp", "Temp/x/Bay/Bay.aqp", "Temp/Reef/Reef.aqp"}) {
+            files << root.filePath(QLatin1String(name));
+            QFile file(files.last());
+            requireTest(file.open(QIODevice::WriteOnly), "a project file");
+        }
+        const QString temp = root.filePath(QStringLiteral("Temp"));
+        using namespace aquatrack::application;
+        requireTest(withoutTemporaryCopies(files, temp) == QStringList({files[0], files[2]}),
+                    "the copy is left out; a project that is only there is not");
+        requireTest(permanentCopyOf(files[1], files, temp) == files[0] && permanentCopyOf(files[2], files, temp).isEmpty() &&
+                        permanentCopyOf(files[0], files, temp).isEmpty(),
+                    "and is known for what it is");
+        requireTest(QFile::remove(files[0]), "the project itself goes missing");
+        requireTest(withoutTemporaryCopies(files, temp).contains(files[1]), "then its copy is all there is");
+    }
 
     // Copies of one project: each card says which one it is.
     const auto locations = [&page](const QStringList& paths) {

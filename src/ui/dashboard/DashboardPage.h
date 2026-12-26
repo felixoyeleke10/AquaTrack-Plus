@@ -9,6 +9,8 @@
 #include <QThreadPool>
 #include <QWidget>
 
+#include <functional>
+
 class QLabel;
 class QListWidgetItem;
 class QPushButton;
@@ -76,6 +78,8 @@ signals:
     void manageMediaRequested();
     void analyzeRequested(QString path);
     void removeMediaRequested(QStringList paths);
+    // One video out of the sequence it is in.
+    void removeFromSequenceRequested(QString sequence, QString video);
     void openProjectFolderRequested();
     void clearMissingRecentRequested();
     // Open one media item in Review, optionally at a frame (0: wherever).
@@ -91,6 +95,24 @@ private:
     void rebuildRecent();
     void rebuildMedia();
     void showVideos();
+    // What taking a card out means, for its menu and the Delete key alike;
+    // `act` is empty for the space around the cards.
+    struct Removal {
+        QString text;
+        std::function<void()> act;
+    };
+    [[nodiscard]] Removal removalFor(const QModelIndex& index);
+    // A video of the project, counted once however often the project has it.
+    struct ListedVideo {
+        QString path;
+        bool own = false;  // added on its own
+        QString sequence;  // the first it is in, if any
+        QString shown;     // the sequence whose copy `best` is; empty: its own
+        aquatrack::application::ClipProgress best;
+    };
+    [[nodiscard]] QVector<ListedVideo> allVideos() const;
+    void dressClip(QListWidgetItem* item, const aquatrack::application::ClipProgress& video, const QString& sequence);
+    void paintAllVideosCard();
     void dressCard(QListWidgetItem* item, const QString& path);
     [[nodiscard]] const aquatrack::application::MediaProgress* progressOf(const QString& path) const;
     void refreshOverview();
@@ -126,6 +148,10 @@ private:
     QPushButton* m_continueButton = nullptr;
     QLabel* m_verifiedPercent = nullptr;
     QLabel* m_verifiedCaption = nullptr;
+    QLabel* m_watchedPercent = nullptr;
+    QLabel* m_watchedCaption = nullptr;
+    aquatrack::ui::RatioBar* m_watchedBar = nullptr;
+    QLabel* m_leftNote = nullptr;
     QLabel* m_updating = nullptr;  // shown while the figures are counted
     aquatrack::ui::RatioBar* m_checkedBar = nullptr;
     // Video time by review state: checked, partly, not yet, not analysed.
@@ -145,8 +171,8 @@ private:
     QWidget* m_sequencesHead = nullptr;
     QLabel* m_sequenceCount = nullptr;
     aquatrack::ui::dashboard::CardGrid* m_sequences = nullptr;
-    QString m_sequence;  // the one whose videos are shown; empty: single videos
-    bool m_choseSingles = false;  // empty by choice, not for want of one
+    QString m_sequence;  // the one whose videos are shown; empty: all videos
+    bool m_choseAll = false;  // empty by choice, not for want of one
     QLabel* m_videosTitle = nullptr;
     QPushButton* m_openSequence = nullptr;
     aquatrack::ui::dashboard::CardGrid* m_media = nullptr;

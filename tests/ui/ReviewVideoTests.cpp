@@ -18,6 +18,8 @@
 #include "ui/review/ReviewPage.h"
 #include "ui/videos/VideosPage.h"
 
+#include <QScrollBar>
+#include <QScrollArea>
 #include <QStyleFactory>
 #include <QApplication>
 #include <QDir>
@@ -192,6 +194,18 @@ int captureDemo()
             });
             settle(1200);
             screenshot(window, QStringLiteral("page-%1-%2.png").arg(index).arg(QLatin1String(names[index])));
+            if (index == 0) {  // the cards below the fold
+                window.findChild<QListWidget*>(QStringLiteral("projectSequences"))->setCurrentRow(0);
+                settle(2500);
+                auto* grid = window.findChild<QListWidget*>(QStringLiteral("projectMedia"));
+                for (auto* up = grid->parentWidget(); up; up = up->parentWidget())
+                    if (auto* area = qobject_cast<QScrollArea*>(up)) {
+                        area->verticalScrollBar()->setValue(760);
+                        break;
+                    }
+                settle(300);
+                screenshot(window, QStringLiteral("page-0-dashboard-cards.png"));
+            }
         }
         // The menus and the Settings window are windows of their own.
         const QDir folder(qEnvironmentVariable("AQUATRACK_SCREENSHOT_DIR"));

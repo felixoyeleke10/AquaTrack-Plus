@@ -301,6 +301,10 @@ void MediaCardDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     y += 11;
     drawLine(*painter, QRectF(left, y, width, 16), index.data(DetailRole).toString(),
              sized(option.font, 12), ratio > 0 ? palette::TextSecondary : palette::TextDim);
+    if (index.data(ApartRole).toBool()) {
+        const QRectF cell(option.rect);
+        painter->fillRect(QRectF(cell.right() - 1, card.top(), 2, card.height()), palette::Line);
+    }
     painter->restore();
 }
 

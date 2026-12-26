@@ -10,29 +10,35 @@
 #include "ui/dashboard/DashboardCards.h"
 #include "ui/common/ContextMenu.h"
 
+#include <QCollator>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QGuiApplication>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
 #include <QMenu>
+#include <QPainter>
 #include <QPointer>
 #include <QSignalBlocker>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <tuple>
 
 using namespace aquatrack::ui;
 using namespace aquatrack::ui::dashboard;
 using aquatrack::application::MediaProgress;
+using aquatrack::application::ClipProgress;
 using aquatrack::application::ProjectSummary;
 
 namespace {
@@ -129,6 +135,11 @@ QString count(int value, const QString& one, const QString& many)
 QString checkedPercent(int checked, int boxes)
 {
     return QStringLiteral("%1% checked").arg(boxes > 0 ? qint64(checked) * 100 / boxes : 0);
+}
+
+QString watchedPercent(int watched, int frames)
+{
+    return QStringLiteral("%1% watched").arg(frames > 0 ? qint64(watched) * 100 / frames : 0);
 }
 
 // The last two folders identify a project; the full path is the tooltip.
@@ -533,8 +544,8 @@ QWidget* DashboardPage::buildOverview()
     continueBody->addStretch();
     row->addWidget(continueCard, 3);
 
-    // Survey progress: how many boxes are checked, how far each video is,
-    // and what has been found. Footage that
+    // Survey progress: how much was watched and, apart from that, how many
+    // boxes are checked; how far each video is, and what has been found. Footage that
     // is in several media items is counted once (see ProjectSummary).
     auto* progressCard = card(content);
     auto* progress = new QVBoxLayout(progressCard);
@@ -550,19 +561,39 @@ QWidget* DashboardPage::buildOverview()
     progressHead->addWidget(m_updating);
     progress->addLayout(progressHead);
 
-    auto* headline = new QHBoxLayout;
+    // Two figures side by side, because they are two things: having seen the
+    // footage does not say that its boxes are right.
+    auto* headline = new QGridLayout;
     headline->setContentsMargins(0, 0, 0, 0);
-    headline->setSpacing(12);
-    m_verifiedPercent = typedLabel(QStringLiteral("\u2014"), "display", progressCard);
-    m_verifiedPercent->setStyleSheet(QStringLiteral("font-size:28px"));
-    m_verifiedPercent->setObjectName(QStringLiteral("surveyChecked"));
-    headline->addWidget(m_verifiedPercent, 0, Qt::AlignBottom);
-    m_verifiedCaption = typedLabel(QString(), "small", progressCard);
-    m_verifiedCaption->setWordWrap(true);
-    headline->addWidget(m_verifiedCaption, 1, Qt::AlignBottom);
+    headline->setHorizontalSpacing(24);
+    headline->setVerticalSpacing(4);
+    const auto headlineFigure = [&](int column, const QString& name, const QString& meaning, QLabel*& value,
+                                    QLabel*& caption, aquatrack::ui::RatioBar*& bar) {
+        value = typedLabel(QStringLiteral("\u2014"), "display", progressCard);
+        value->setStyleSheet(QStringLiteral("font-size:24px"));
+        value->setObjectName(name);
+        value->setToolTip(meaning);
+        caption = typedLabel(QString(), "small", progressCard);
+        caption->setToolTip(meaning);
+        bar = new RatioBar(progressCard, 8);
+        headline->addWidget(value, 0, column);
+        headline->addWidget(bar, 1, column);
+        headline->addWidget(caption, 2, column);
+        headline->setColumnStretch(column, 1);
+    };
+    headlineFigure(0, QStringLiteral("surveyWatched"),
+                   QStringLiteral("Frames you have played or stepped through with their boxes showing. "
+                                  "The green part of the line under the video in Review."),
+                   m_watchedPercent, m_watchedCaption, m_watchedBar);
+    headlineFigure(1, QStringLiteral("surveyChecked"),
+                   QStringLiteral("Boxes you have confirmed as real fish. Watching a video never confirms its boxes."),
+                   m_verifiedPercent, m_verifiedCaption, m_checkedBar);
     progress->addLayout(headline);
-    m_checkedBar = new RatioBar(progressCard, 8);
-    progress->addWidget(m_checkedBar);
+    m_leftNote = typedLabel(QString(), "small", progressCard);
+    m_leftNote->setObjectName(QStringLiteral("surveyLeft"));
+    m_leftNote->setWordWrap(true);
+    m_leftNote->hide();
+    progress->addWidget(m_leftNote);
     auto* states = new QGridLayout;
     states->setContentsMargins(0, 2, 0, 0);
     states->setHorizontalSpacing(16);
@@ -619,26 +650,26 @@ QWidget* DashboardPage::buildOverview()
     row->addWidget(progressCard, 2);
     body->addLayout(row);
 
-    // ---- Sequences, then the videos of the one selected.
+    // ---- All videos and the sequences, then the videos of the one selected.
     m_sequencesHead = new QWidget(content);
     m_sequencesHead->setProperty("role", "bare");
     auto* sequencesHead = new QHBoxLayout(m_sequencesHead);
     sequencesHead->setContentsMargins(0, 8, 0, 0);
     sequencesHead->setSpacing(4);
-    sequencesHead->addWidget(eyebrow(QStringLiteral("Sequences"), m_sequencesHead));
+    sequencesHead->addWidget(eyebrow(QStringLiteral("Videos and sequences"), m_sequencesHead));
     m_sequenceCount = typedLabel(QString(), "dim", m_sequencesHead);
     sequencesHead->addWidget(m_sequenceCount);
     sequencesHead->addStretch();
     body->addWidget(m_sequencesHead);
     m_sequences = new CardGrid(230, MediaCardDelegate::TextHeight, content);
     m_sequences->setObjectName(QStringLiteral("projectSequences"));
-    m_sequences->setAccessibleName(QStringLiteral("Sequences in this project"));
+    m_sequences->setAccessibleName(QStringLiteral("All videos, and the sequences in this project"));
     m_sequences->setItemDelegate(new MediaCardDelegate(m_sequences));
     connect(m_sequences, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
         if (!item)
             return;
         m_sequence = item->data(PathRole).toString();
-        m_choseSingles = m_sequence.isEmpty();
+        m_choseAll = m_sequence.isEmpty();
         showVideos();
     });
     connect(m_sequences, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
@@ -686,36 +717,46 @@ QWidget* DashboardPage::buildOverview()
         setContextMenu(
             grid,
             [this](QMenu& menu, const QModelIndex& index) {
+                // The same three parts for every card: open and change it,
+                // find its file, take it out. Removing is always last.
                 const QString path = index.data(PathRole).toString();
                 if (path.isEmpty()) {
-                    // The "Single videos" card, or the space around the cards.
+                    // The "All videos" card, or the space around the cards.
                     menu.addAction(QStringLiteral("Add videos…"), this, &DashboardPage::addVideosRequested);
                     menu.addAction(QStringLiteral("New sequence…"), this, &DashboardPage::createSequenceRequested);
-                    menu.addSeparator();
                     menu.addAction(QStringLiteral("Manage videos"), this, &DashboardPage::manageMediaRequested);
-                    return;
-                }
-                const QString whole = index.data(OpenRole).toString();
-                const int frame = index.data(FrameRole).toInt();
-                const bool exists = index.data(ExistsRole).toBool();
-                menu.addAction(whole.isEmpty() ? QStringLiteral("Open in Review") : QStringLiteral("Open in Review here"), this,
-                               [this, open = whole.isEmpty() ? path : whole, frame] { emit mediaReviewRequested(open, frame); })
-                    ->setEnabled(exists);
-                if (whole.isEmpty())
-                    menu.addAction(QStringLiteral("Detect && track fish"), this, [this, path] { emit analyzeRequested(path); })
+                } else {
+                    const QString whole = index.data(OpenRole).toString();
+                    const int frame = index.data(FrameRole).toInt();
+                    const bool exists = index.data(ExistsRole).toBool();
+                    menu.addAction(whole.isEmpty() ? QStringLiteral("Open in Review") : QStringLiteral("Open in Review here"), this,
+                                   [this, open = whole.isEmpty() ? path : whole, frame] { emit mediaReviewRequested(open, frame); })
                         ->setEnabled(exists);
-                if (exists && isSequence(path))
-                    menu.addAction(QStringLiteral("Edit sequence…"), this, [this, path] { emit editSequenceRequested(path); });
-                menu.addSeparator();
-                menu.addAction(QStringLiteral("Show in folder"), this, [path] { showInFolder(path); })->setEnabled(exists);
-                menu.addAction(QStringLiteral("Copy file path"), this, [path] { copyText(QDir::toNativeSeparators(path)); });
-                if (whole.isEmpty()) {  // (a clip belongs to its sequence)
+                    if (whole.isEmpty())
+                        menu.addAction(QStringLiteral("Detect && track fish"), this, [this, path] { emit analyzeRequested(path); })
+                            ->setEnabled(exists);
+                    const QString sequence = whole.isEmpty() ? path : whole;
+                    if (QFileInfo::exists(sequence) && isSequence(sequence))
+                        menu.addAction(QStringLiteral("Edit sequence…"), this,
+                                       [this, sequence] { emit editSequenceRequested(sequence); });
                     menu.addSeparator();
-                    menu.addAction(QStringLiteral("Remove from project"), this,
-                                   [this, path] { emit removeMediaRequested({path}); });
+                    menu.addAction(QStringLiteral("Show in folder"), this, [path] { showInFolder(path); })->setEnabled(exists);
+                    menu.addAction(QStringLiteral("Copy file path"), this, [path] { copyText(QDir::toNativeSeparators(path)); });
+                }
+                if (const Removal removal = removalFor(index); removal.act) {
+                    menu.addSeparator();
+                    menu.addAction(removal.text + QStringLiteral("\tDel"), this, removal.act);
                 }
             },
             RightClick::LeavesSelection);
+    for (CardGrid* grid : {m_sequences, m_media}) {
+        auto* remove = new QShortcut(QKeySequence::Delete, grid);
+        remove->setContext(Qt::WidgetShortcut);
+        connect(remove, &QShortcut::activated, this, [this, grid] {
+            if (const Removal removal = removalFor(grid->currentIndex()); removal.act)
+                removal.act();
+        });
+    }
     auto* mediaRow = new QHBoxLayout;
     mediaRow->addSpacing(-8);  // (a layout ignores negative margins)
     mediaRow->addWidget(m_media);
@@ -742,7 +783,7 @@ void DashboardPage::setProject(const QString& name, const QString& path,
         m_browsing = false;
         m_haveSummary = false;
         m_sequence.clear();
-        m_choseSingles = false;
+        m_choseAll = false;
         // Not the last project's figures while this one is counted.
         applySummary({});
         m_haveSummary = false;
@@ -919,15 +960,19 @@ const MediaProgress* DashboardPage::progressOf(const QString& path) const
 
 namespace {
 
-// How far a card's boxes are checked: its bar and the line under it.
-void showChecked(QListWidgetItem* item, int observations, int verified)
+// How far a card is: the line under it says what was watched and what is
+// checked, and its bar follows the checked boxes.
+void showProgress(QListWidgetItem* item, int frames, int watched, int observations, int verified)
 {
     item->setData(ProgressRole, observations > 0 ? double(verified) / observations : 0.0);
-    const QString boxes = count(observations, QStringLiteral("detection"), QStringLiteral("detections"));
-    item->setData(DetailRole, observations == 0          ? QStringLiteral("Not reviewed yet")
-                              : verified == observations ? QStringLiteral("All %1 checked").arg(boxes)
-                                                         : QStringLiteral("%1  \u00b7  %2")
-                                                               .arg(boxes, checkedPercent(verified, observations)));
+    const QString seen = watchedPercent(watched, frames);
+    item->setData(DetailRole,
+                  observations == 0 ? (watched > 0 ? seen + QStringLiteral("  \u00b7  no boxes")
+                                                   : QStringLiteral("Not reviewed yet"))
+                  : verified == observations
+                      ? QStringLiteral("All %1 checked")
+                            .arg(count(observations, QStringLiteral("detection"), QStringLiteral("detections")))
+                      : QStringLiteral("%1  \u00b7  %2").arg(seen, checkedPercent(verified, observations)));
 }
 
 bool isSequence(const QString& path)
@@ -938,6 +983,147 @@ bool isSequence(const QString& path)
 }
 
 }  // namespace
+
+DashboardPage::Removal DashboardPage::removalFor(const QModelIndex& index)
+{
+    if (!index.isValid())
+        return {};
+    const QString path = index.data(PathRole).toString();
+    if (path.isEmpty()) {
+        // "All videos": those added on their own. The others are only there
+        // through a sequence, and go with it.
+        QStringList own;
+        bool staying = true;
+        for (const auto& video : allVideos())
+            if (video.own) {
+                own << video.path;
+                staying = staying && !video.sequence.isEmpty();
+            }
+        if (own.isEmpty())
+            return {};
+        const QString many = QLocale::system().toString(own.size());
+        return {staying ? (own.size() == 1 ? QStringLiteral("Remove 1 separate copy (the video stays in its sequence)")
+                                           : QStringLiteral("Remove %1 separate copies (the videos stay in their sequences)").arg(many))
+                        : (own.size() == 1 ? QStringLiteral("Remove 1 video added on its own")
+                                           : QStringLiteral("Remove %1 videos added on their own").arg(many)),
+                [this, own] { emit removeMediaRequested(own); }};
+    }
+    const QString sequence = index.data(OpenRole).toString();
+    if (sequence.isEmpty() || index.data(OwnRole).toBool()) {
+        bool stays = false;
+        for (const auto& video : allVideos())
+            stays = stays || (video.own && !video.sequence.isEmpty() && samePath(video.path, path));
+        return {stays ? QStringLiteral("Remove separate copy (the video stays in its sequence)")
+                      : QStringLiteral("Remove from project"),
+                [this, path] { emit removeMediaRequested({path}); }};
+    }
+    return {QStringLiteral("Remove from sequence…"),
+            [this, sequence, path] { emit removeFromSequenceRequested(sequence, path); }};
+}
+
+// Every video once, by name, wherever the project has it from.
+QVector<DashboardPage::ListedVideo> DashboardPage::allVideos() const
+{
+    QVector<ListedVideo> all;
+    QHash<QString, qsizetype> places;
+    const auto place = [&](const QString& path) -> ListedVideo& {
+        const QString key = QDir::cleanPath(QFileInfo(path).absoluteFilePath()).toLower();
+        const auto found = places.constFind(key);
+        if (found != places.cend())
+            return all[*found];
+        places.insert(key, all.size());
+        all.push_back({});
+        all.back().path = path;
+        return all.back();
+    };
+    // Of several copies, the one with the most work in it speaks for the
+    // video, as in the survey's totals (see ProjectSummary).
+    const auto better = [](const ClipProgress& one, const ClipProgress& other) {
+        return std::make_tuple(one.verified, one.observations > 0, one.watched) >
+               std::make_tuple(other.verified, other.observations > 0, other.watched);
+    };
+    for (const QString& path : m_mediaPaths) {
+        if (isSequence(path))
+            continue;
+        ListedVideo& video = place(path);
+        video.own = true;
+        if (const auto* progress = progressOf(path))
+            video.best = {path, progress->name, 1, progress->frames, progress->durationMs, progress->observations,
+                          progress->verified, progress->tracks, progress->verifiedTracks, progress->watched};
+    }
+    for (const QString& path : m_mediaPaths) {
+        const auto* progress = isSequence(path) ? progressOf(path) : nullptr;
+        if (!progress)
+            continue;
+        for (const auto& clip : progress->videos) {
+            ListedVideo& video = place(clip.path);
+            const bool first = !video.own && video.sequence.isEmpty();
+            // Watching any copy is watching the video.
+            const int watched = std::max(clip.watched, video.best.watched);
+            if (first || better(clip, video.best)) {
+                video.best = clip;
+                video.shown = path;
+            }
+            video.best.watched = std::min(watched, video.best.frames);
+            if (video.sequence.isEmpty())
+                video.sequence = path;
+        }
+    }
+    QCollator names;
+    names.setNumericMode(true);
+    names.setCaseSensitivity(Qt::CaseInsensitive);
+    std::stable_sort(all.begin(), all.end(), [&names](const auto& left, const auto& right) {
+        return names.compare(QFileInfo(left.path).completeBaseName(), QFileInfo(right.path).completeBaseName()) < 0;
+    });
+    return all;
+}
+
+void DashboardPage::dressClip(QListWidgetItem* item, const ClipProgress& video, const QString& sequence)
+{
+    const bool exists = QFileInfo::exists(video.path);
+    item->setText(video.name);
+    item->setData(PathRole, video.path);
+    item->setData(OpenRole, sequence);
+    item->setData(FrameRole, video.firstFrame);
+    item->setData(ExistsRole, exists);
+    item->setData(PosterRole, m_thumbnails.value(video.path));
+    item->setToolTip(QStringLiteral("Open the sequence at this video"));
+    item->setData(MetaRole, exists ? count(video.frames, QStringLiteral("frame"), QStringLiteral("frames"))
+                                   : QStringLiteral("Not found at its saved location"));
+    if (video.durationMs > 0)
+        item->setData(BadgeRole, duration(video.durationMs));
+    showProgress(item, video.frames, video.watched, video.observations, video.verified);
+    if (exists)
+        requestThumbnail(video.path);
+}
+
+// Four of the videos on the "All videos" card, so that it reads as a
+// collection beside the sequences.
+void DashboardPage::paintAllVideosCard()
+{
+    auto* card = m_sequences->item(0);
+    if (!card || !card->data(PathRole).toString().isEmpty())
+        return;
+    QVector<QPixmap> pictures;
+    for (const auto& video : allVideos()) {
+        if (const QPixmap picture = m_thumbnails.value(video.path); !picture.isNull())
+            pictures << picture;
+        if (pictures.size() == 4)
+            break;
+    }
+    if (pictures.size() < 4) {
+        card->setData(PosterRole, pictures.isEmpty() ? QPixmap() : pictures.first());
+        return;
+    }
+    QPixmap together(640, 360);
+    together.fill(palette::Surface);
+    QPainter painter(&together);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    for (int at = 0; at < 4; ++at)
+        aquatrack::ui::dashboard::drawCover(painter, pictures.at(at), QRectF(at % 2 * 322, at / 2 * 182, 318, 178));
+    painter.end();
+    card->setData(PosterRole, together);
+}
 
 void DashboardPage::dressCard(QListWidgetItem* item, const QString& path)
 {
@@ -976,47 +1162,57 @@ void DashboardPage::dressCard(QListWidgetItem* item, const QString& path)
     item->setData(MetaRole, meta);
     if (progress->durationMs > 0)
         item->setData(BadgeRole, duration(progress->durationMs));
-    showChecked(item, progress->observations, progress->verified);
+    showProgress(item, progress->frames, progress->watched, progress->observations, progress->verified);
 }
 
 void DashboardPage::rebuildMedia()
 {
     updateContinue();
     QStringList sequences;
-    QStringList singles;
     for (const QString& path : m_mediaPaths)
-        (isSequence(path) ? sequences : singles) << path;
+        if (isSequence(path))
+            sequences << path;
     {
         const QSignalBlocker blocker(m_sequences);
         m_sequences->clear();
+        // First and apart: every video of the project, whichever sequences
+        // it is in.
+        const auto videos = allVideos();
+        if (!sequences.isEmpty() && !videos.isEmpty()) {
+            auto* item = new QListWidgetItem(QStringLiteral("All videos"), m_sequences);
+            item->setData(PathRole, QString());
+            item->setData(ExistsRole, true);
+            item->setData(SelectsRole, true);
+            item->setData(ApartRole, true);
+            item->setData(MetaRole, count(int(videos.size()), QStringLiteral("video"), QStringLiteral("videos")) +
+                                        QStringLiteral("  \u00b7  each counted once"));
+            item->setToolTip(QStringLiteral("Every video in this project, on its own or in a sequence"));
+            ClipProgress all;
+            for (const auto& video : videos) {
+                all.frames += video.best.frames;
+                all.durationMs += video.best.durationMs;
+                all.watched += video.best.watched;
+                all.observations += video.best.observations;
+                all.verified += video.best.verified;
+            }
+            if (all.durationMs > 0)
+                item->setData(BadgeRole, duration(all.durationMs));
+            showProgress(item, all.frames, all.watched, all.observations, all.verified);
+            paintAllVideosCard();
+        }
         for (const QString& path : sequences) {
             auto* item = new QListWidgetItem(m_sequences);
             dressCard(item, path);
             item->setData(SelectsRole, true);
         }
-        // Videos added on their own are one more card, so that everything in
-        // the project is reached from this row.
-        if (!sequences.isEmpty() && !singles.isEmpty()) {
-            auto* item = new QListWidgetItem(QStringLiteral("Single videos"), m_sequences);
-            item->setData(PathRole, QString());
-            item->setData(ExistsRole, true);
-            item->setData(SelectsRole, true);
-            item->setData(PosterRole, m_thumbnails.value(singles.first()));
-            item->setData(MetaRole, count(int(singles.size()), QStringLiteral("video"), QStringLiteral("videos")) +
-                                        QStringLiteral(" added on their own"));
-            int observations = 0;
-            int verified = 0;
-            for (const QString& path : singles)
-                if (const auto* progress = progressOf(path)) {
-                    observations += progress->observations;
-                    verified += progress->verified;
-                }
-            showChecked(item, observations, verified);
-        }
+        m_sequenceCount->setText(
+            QStringLiteral("\u00b7  %1, %2")
+                .arg(count(int(videos.size()), QStringLiteral("video"), QStringLiteral("videos")),
+                     count(int(sequences.size()), QStringLiteral("sequence"), QStringLiteral("sequences"))));
         // The one shown before; else the one being reviewed; else the first.
-        QListWidgetItem* chosen = m_choseSingles && !singles.isEmpty()
-                                      ? m_sequences->item(m_sequences->count() - 1)
-                                      : itemForPath(m_sequences, m_sequence);
+        QListWidgetItem* chosen = m_choseAll             ? m_sequences->item(0)
+                                  : m_sequence.isEmpty() ? nullptr
+                                                         : itemForPath(m_sequences, m_sequence);
         if (!chosen && !m_continuePath.isEmpty())
             chosen = itemForPath(m_sequences, m_continuePath);
         if (!chosen)
@@ -1027,7 +1223,6 @@ void DashboardPage::rebuildMedia()
     m_sequences->relayout();
     m_sequences->setVisible(!sequences.isEmpty());
     m_sequencesHead->setVisible(!sequences.isEmpty());
-    m_sequenceCount->setText(QStringLiteral("\u00b7  %1").arg(sequences.size()));
     showVideos();
     m_continue->setCurrentIndex(m_mediaPaths.isEmpty() ? 1 : 0);
     updateHero();
@@ -1037,27 +1232,21 @@ void DashboardPage::showVideos()
 {
     m_media->clear();
     if (m_sequence.isEmpty()) {
-        for (const QString& path : m_mediaPaths)
-            if (!isSequence(path))
-                dressCard(new QListWidgetItem(m_media), path);
-    } else if (const auto* progress = progressOf(m_sequence); progress && !progress->videos.isEmpty()) {
-        for (const auto& video : progress->videos) {
-            auto* item = new QListWidgetItem(video.name, m_media);
-            item->setData(PathRole, video.path);
-            item->setData(OpenRole, m_sequence);
-            item->setData(FrameRole, video.firstFrame);
-            const bool exists = QFileInfo::exists(video.path);
-            item->setData(ExistsRole, exists);
-            item->setData(PosterRole, m_thumbnails.value(video.path));
-            item->setToolTip(QStringLiteral("Open the sequence at this video"));
-            item->setData(MetaRole, exists ? count(video.frames, QStringLiteral("frame"), QStringLiteral("frames"))
-                                           : QStringLiteral("Not found at its saved location"));
-            if (video.durationMs > 0)
-                item->setData(BadgeRole, duration(video.durationMs));
-            showChecked(item, video.observations, video.verified);
-            if (exists)
-                requestThumbnail(video.path);
+        for (const auto& video : allVideos()) {
+            auto* item = new QListWidgetItem(m_media);
+            if (video.shown.isEmpty()) {
+                dressCard(item, video.path);
+            } else {
+                dressClip(item, video.best, video.shown);
+                const auto* sequence = progressOf(video.shown);
+                item->setData(MetaRole, item->data(MetaRole).toString() + QStringLiteral("  \u00b7  in ") +
+                                            (sequence ? sequence->name : mediaName(video.shown)));
+            }
+            item->setData(OwnRole, video.own);
         }
+    } else if (const auto* progress = progressOf(m_sequence); progress && !progress->videos.isEmpty()) {
+        for (const auto& video : progress->videos)
+            dressClip(new QListWidgetItem(m_media), video, m_sequence);
     } else {
         // Pictures rather than videos, or not read yet: the sequence itself.
         dressCard(new QListWidgetItem(m_media), m_sequence);
@@ -1067,7 +1256,7 @@ void DashboardPage::showVideos()
     const bool sequence = !m_sequence.isEmpty();
     const auto* chosen = m_sequences->currentItem();
     m_videosTitle->setText(sequence && chosen ? QStringLiteral("Videos in %1").arg(chosen->text())
-                           : m_sequences->count() ? QStringLiteral("Single videos")
+                           : m_sequences->count() ? QStringLiteral("All videos")
                                                   : QStringLiteral("Videos"));
     m_mediaCount->setText(m_media->count() ? QStringLiteral("\u00b7  %1").arg(m_media->count()) : QString());
     m_openSequence->setVisible(sequence);
@@ -1101,14 +1290,7 @@ void DashboardPage::thumbnailReady(const QString& mediaPath, const QImage& image
     for (CardGrid* grid : {m_sequences, m_media})
         if (auto* item = itemForPath(grid, mediaPath))
             item->setData(PosterRole, pixmap);
-    // The single videos' card wears the picture of the first of them.
-    if (auto* last = m_sequences->item(m_sequences->count() - 1); last && last->data(PathRole).toString().isEmpty())
-        for (const QString& path : m_mediaPaths)
-            if (!isSequence(path)) {
-                if (samePath(path, mediaPath))
-                    last->setData(PosterRole, pixmap);
-                break;
-            }
+    paintAllVideosCard();
     updateHero();
     if (samePath(m_continuePath, mediaPath) && m_resumePixmap.isNull())
         m_continueFrame->setPixmap(pixmap);
@@ -1159,9 +1341,16 @@ void DashboardPage::applySummary(const ProjectSummary& summary)
     const QLocale locale = QLocale::system();
     const bool any = summary.observations > 0;
 
-    // Headline: the share of boxes checked, the figure Review shows, so it
-    // moves with every fish. (Video time only moves once a whole video is
-    // done; that is in the lines below.)
+    // The two figures Review shows. (Video time only moves once a whole
+    // video is done; that is in the lines below.)
+    m_watchedPercent->setText(summary.frames > 0 ? watchedPercent(summary.watchedFrames, summary.frames)
+                                                 : QStringLiteral("\u2014"));
+    m_watchedCaption->setText(summary.frames > 0
+                                  ? QStringLiteral("%1 of %2").arg(
+                                        locale.toString(summary.watchedFrames),
+                                        count(summary.frames, QStringLiteral("frame"), QStringLiteral("frames")))
+                                  : QStringLiteral("Nothing to watch yet"));
+    m_watchedBar->setRatio(summary.frames > 0 ? double(summary.watchedFrames) / summary.frames : 0.0, palette::Success);
     m_verifiedPercent->setText(any ? checkedPercent(summary.verified, summary.observations)
                                    : QStringLiteral("\u2014"));
     m_verifiedCaption->setText(
@@ -1169,6 +1358,12 @@ void DashboardPage::applySummary(const ProjectSummary& summary)
                                              count(summary.observations, QStringLiteral("box"), QStringLiteral("boxes")))
             : QStringLiteral("Nothing to check yet"));
     m_checkedBar->setRatio(summary.verifiedRatio(), palette::Success);
+    // Everything seen and boxes still open looks like a mistake unless said.
+    const int left = summary.observations - summary.verified;
+    m_leftNote->setText(QStringLiteral("You have watched it all, but %1 not been confirmed as fish. "
+                                       "In Review, press N to go through them.")
+                            .arg(count(left, QStringLiteral("box has"), QStringLiteral("boxes have"))));
+    m_leftNote->setVisible(left > 0 && summary.frames > 0 && summary.watchedFrames == summary.frames);
 
     struct StateLine {
         FootageState state;
@@ -1278,8 +1473,9 @@ void DashboardPage::updateContinue()
         if (progress && progress->observations > 0)
             detail += progress->verified == progress->observations
                           ? QStringLiteral("\nEvery box checked")
-                          : QStringLiteral("\n%1  \u00b7  %2 left")
-                                .arg(checkedPercent(progress->verified, progress->observations),
+                          : QStringLiteral("\n%1  \u00b7  %2  \u00b7  %3 left")
+                                .arg(watchedPercent(progress->watched, progress->frames),
+                                     checkedPercent(progress->verified, progress->observations),
                                      count(progress->observations - progress->verified, QStringLiteral("box"),
                                            QStringLiteral("boxes")));
         m_continueDetail->setText(detail);

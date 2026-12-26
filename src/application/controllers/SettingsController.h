@@ -1,6 +1,7 @@
 #pragma once
 #include "data/SettingsStore.h"
 #include <QObject>
+#include <QStringList>
 namespace aquatrack::application {
 class SettingsController final : public QObject {
 Q_OBJECT public
@@ -29,4 +30,12 @@ private:
   system::settings::AquaTrackSettings m_settings;
   QString m_path;
 };
+// The recent projects without working copies: a project in the temporary
+// folder is left out while a project file of the same name is listed, and
+// exists, somewhere permanent. One that is only there stays, or it would be lost.
+[[nodiscard]] QStringList withoutTemporaryCopies(const QStringList &projects, const QString &temporaryFolder);
+// The permanent project `project` is such a copy of; empty when it is not.
+[[nodiscard]] QString permanentCopyOf(const QString &project, const QStringList &projects,
+                                      const QString &temporaryFolder);
+
 } // namespace aquatrack::application

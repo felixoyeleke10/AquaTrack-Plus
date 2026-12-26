@@ -27,6 +27,8 @@ enum Role {
     OpenRole,       // QString: media a click opens, when not the path itself
     FrameRole,      // int: frame to open it at (0: wherever)
     SelectsRole,    // bool: a click selects the card rather than opening it
+    OwnRole,        // bool: in the project on its own, whatever OpenRole says
+    ApartRole,      // bool: a line after the card sets it apart from the rest
 };
 
 // A wrapping grid of equal cards that fills its width: as many columns as

@@ -229,8 +229,11 @@ MainWindow::MainWindow(QWidget *parent)
   connect(m_dashboard, &DashboardPage::createSequenceRequested, this,
           [this] { createVideoSequence(); });
   connect(m_dashboard, &DashboardPage::editSequenceRequested, this,
+          [this](const QString &folder) { editVideoSequence(folder); });
+  connect(m_dashboard, &DashboardPage::removeFromSequenceRequested, this,
           &MainWindow::editVideoSequence);
-  connect(m_videos, &VideosPage::editSequenceRequested, this, &MainWindow::editVideoSequence);
+  connect(m_videos, &VideosPage::editSequenceRequested, this,
+          [this](const QString &folder) { editVideoSequence(folder); });
   connect(m_dashboard, &DashboardPage::manageMediaRequested, this,
           [this] { m_appState->setCurrentPage(Page::Videos); });
   connect(m_dashboard, &DashboardPage::addVideosRequested, this, [this] {
@@ -830,8 +833,10 @@ MainWindow::MainWindow(QWidget *parent)
             }
             // Leaving Review: remember where it stopped, before the
             // dashboard reads it.
-            if (page != Page::Review)
+            if (page != Page::Review) {
               recordReviewSession();
+              m_review->saveWatched();
+            }
             m_pages->setCurrentIndex(index);
             refreshVisibleResults();
             m_dock->setCurrentPage(index);
@@ -1063,8 +1068,19 @@ bool MainWindow::openProjectFile(const QString &path) {
     aquatrack::ui::notify::warning(this, QStringLiteral("Could not open project"), error);
     return false;
   }
-  m_settingsController->rememberRecentProject(m_projectController->projectPath());
+  const QString opened = m_projectController->projectPath();
+  m_settingsController->rememberRecentProject(opened);
   refreshDashboard();
+  // Work done in a temporary copy is easily lost: say so, and where the
+  // project itself is.
+  if (const QString permanent =
+          aquatrack::application::permanentCopyOf(opened, recentProjects(), QDir::tempPath());
+      !permanent.isEmpty())
+    aquatrack::ui::notify::offer(
+        this, aquatrack::ui::NoticeKind::Warning, QStringLiteral("This is a temporary copy"),
+        QStringLiteral("Windows may delete it. The project itself is in %1.")
+            .arg(QDir::toNativeSeparators(QFileInfo(permanent).absolutePath())),
+        QStringLiteral("Open that one"), [this, permanent] { openProjectFile(permanent); });
   return true;
 }
 
@@ -1436,7 +1452,7 @@ void MainWindow::createVideoSequence(const QStringList &selectedVideos) {
     m_videos->openFolder(folder);
 }
 
-void MainWindow::editVideoSequence(const QString &folder) {
+void MainWindow::editVideoSequence(const QString &folder, const QString &without) {
   aquatrack::media::VideoSequenceManifest before;
   QString error;
   if (!before.load(folder, &error)) {
@@ -1454,15 +1470,24 @@ void MainWindow::editVideoSequence(const QString &folder) {
 
   const QString oldName = before.name;
   const auto stored = m_review->storedObservations(oldName);
-  SequenceDialog dialog(QStringLiteral("Edit sequence"), oldName, before.clips,
+  auto offered = before.clips;
+  if (!without.isEmpty())
+    offered.removeIf([&](const auto &clip) { return samePathIgnoringCase(clip.path, without); });
+  SequenceDialog dialog(QStringLiteral("Edit sequence"), oldName, offered,
                         [this, folder, oldName](const QString &name) {
                           return name == oldName ? QString() : sequenceNameProblem(name, folder);
                         },
                         this);
+  QString note;
+  if (offered.size() < before.clips.size())
+    note = QStringLiteral("%1 is taken out of the list. Save to remove it from the sequence. ")
+               .arg(QFileInfo(without).fileName());
   if (!stored.empty())
-    dialog.setNote(QStringLiteral("%1 saved annotations move with their clips. Annotations on a "
-                                  "clip you remove are deleted.")
-                       .arg(QLocale::system().toString(int(stored.size()))));
+    note += QStringLiteral("%1 saved annotations move with their clips. Annotations on a "
+                           "clip you remove are deleted.")
+                .arg(QLocale::system().toString(int(stored.size())));
+  if (!note.isEmpty())
+    dialog.setNote(note);
   if (dialog.exec() != QDialog::Accepted)
     return;
 
@@ -2360,5 +2385,5 @@ QStringList MainWindow::recentProjects() const {
   for (const auto &path :
        m_settingsController->settings().storage.recentProjects)
     paths << QString::fromStdString(path);
-  return paths;
+  return aquatrack::application::withoutTemporaryCopies(paths, QDir::tempPath());
 }

@@ -1,5 +1,6 @@
 #include "application/ProjectSummary.h"
 
+#include "application/WatchedFrames.h"
 #include "data/BrackishMotSequence.h"
 #include "data/media/MediaSource.h"
 #include "data/observations/JsonObservationRepository.h"
@@ -52,6 +53,7 @@ struct Coverage {
     int verified = 0;
     int annotatedFrames = 0;
     int verifiedFrames = 0;
+    int watched = 0;
     QSet<QString> tracks;                        // "<media>#<track>"
     QSet<QString> verifiedTracks;                // with at least one verified box
     QHash<QString, QSet<QString>> tracksBySpecies;
@@ -96,6 +98,9 @@ ProjectSummary summarizeProject(const QStringList& mediaPaths, const QString& ob
     data::JsonObservationRepository repository(observationStore);
     std::string error;
     const bool haveStore = !observationStore.isEmpty() && repository.open(error);
+    WatchedFrames watched;
+    if (!observationStore.isEmpty())
+        watched.open(QFileInfo(observationStore).dir().filePath(QStringLiteral("watched.json")));
 
     // Every (media item, piece of footage) pair, grouped by footage.
     QHash<QString, QVector<Coverage>> coverageByFootage;
@@ -173,6 +178,11 @@ ProjectSummary summarizeProject(const QStringList& mediaPaths, const QString& ob
         QVector<Coverage> covered;
         for (const Segment& segment : segments)
             covered.push_back({mediaIndex, segment, analysed, projectDetector});
+        for (Coverage& coverage : covered) {
+            for (int frame = 0; frame < coverage.segment.frameCount; ++frame)
+                coverage.watched += watched.contains(item.name, coverage.segment.firstFrame + frame);
+            item.watched += coverage.watched;
+        }
         QVector<std::set<qint64>> framesPerSegment(covered.size());
         QVector<std::set<qint64>> verifiedFramesPerSegment(covered.size());
         for (const Box& box : boxes) {
@@ -212,7 +222,7 @@ ProjectSummary summarizeProject(const QStringList& mediaPaths, const QString& ob
                 item.videos.push_back({clip.path, QFileInfo(clip.path).completeBaseName(), clip.firstFrame,
                                        clip.frameCount, covered[i].segment.durationMs, covered[i].observations,
                                        covered[i].verified, int(covered[i].tracks.size()),
-                                       int(covered[i].verifiedTracks.size())});
+                                       int(covered[i].verifiedTracks.size()), covered[i].watched});
             }
         for (int i = 0; i < covered.size(); ++i) {
             covered[i].annotatedFrames = int(framesPerSegment[i].size());
@@ -255,6 +265,11 @@ ProjectSummary summarizeProject(const QStringList& mediaPaths, const QString& ob
         summary.verified += best.verified;
         summary.annotatedFrames += best.annotatedFrames;
         summary.verifiedFrames += best.verifiedFrames;
+        // Watching either copy is watching the footage.
+        int seen = 0;
+        for (const Coverage& copy : candidates)
+            seen = std::max(seen, copy.watched);
+        summary.watchedFrames += std::min(seen, best.segment.frameCount);
         summary.stateMs[std::size_t(stateOf(best))] += best.segment.durationMs;
         tracks.unite(best.tracks);
         verifiedTracks.unite(best.verifiedTracks);
