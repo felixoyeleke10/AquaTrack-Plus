@@ -2,6 +2,7 @@
 
 #include "ui/review/left/SurveyPanel.h"
 #include "analytics/SurveyAnalytics.h"
+#include "application/SavePoint.h"
 #include "application/DuplicateTracks.h"
 #include "application/WatchedFrames.h"
 #include "application/ClipNotes.h"
@@ -88,6 +89,9 @@ public:
     // Selects a track and goes to the frame it is seen best on.
     void openTrack(qint64 track);
     void goToNextUnchecked();
+    // The next frame drawn on but not marked complete, going round.
+    void goToNextToFinish();
+    [[nodiscard]] int framesToFinish() const { return int(m_toFinish.size()); }
     // The run behind the media on screen (model, tracker, threshold); empty
     // when none was recorded.
     [[nodiscard]] aquatrack::data::DetectorRun detectionRun() const;
@@ -173,6 +177,16 @@ public:
     void copyClipNotes(const QString& from, const QString& to);
 
     [[nodiscard]] bool hasUnsavedAnnotations() const;
+    // Edits save themselves, but only count as saved once the reviewer says
+    // so: until then they can all be taken back.
+    [[nodiscard]] bool hasChangesToSave() const;
+    [[nodiscard]] QDateTime changedSince() const;
+    bool saveChanges();
+    bool revertChanges(QString* error = nullptr);
+    // Keeps edits from saving themselves while the reviewer is asked about them.
+    void holdAutosave(bool hold);
+    // Back to what was last saved.
+    void discardEdits();
     // Asks to save, discard or cancel when there are unsaved annotation
     // edits. Returns true when it is safe to continue.
     bool maybeSaveAnnotations();
@@ -248,6 +262,7 @@ private:
     void annotationsEdited(Edited what = Edited::Boxes);
     // The answers to "are these two tracks one fish?".
     void joinDuplicate(const aquatrack::application::DuplicatePair& pair);
+    void removeBothBoxes(const aquatrack::application::DuplicatePair& pair);
     void keepBothFish(const aquatrack::application::DuplicatePair& pair);
     void refreshDuplicates();
     void showDuplicate();
@@ -346,6 +361,9 @@ private:
     qint64 m_evidenceTrack = 0;  // the fish in the evidence card
     qint64 m_continueTrack = 0;  // the fish the next drawn box belongs to; 0: a new one
     std::set<std::int64_t> m_unfinished;  // frames drawn on, not yet complete
+    aquatrack::application::SavePoint m_savePoint;
+    std::set<std::int64_t> m_toFinish;  // drawn on, now or before, and not complete
+    void refreshToFinish();
 
     SurveyPanel* m_surveyPanel = nullptr;
     ReviewPanel* m_reviewPanel = nullptr;

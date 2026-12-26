@@ -740,6 +740,9 @@ QWidget* InsightPanel::buildDuplicatePage()
     m_twoFish->setToolTip(QStringLiteral("Keep both, and do not ask again (D)"));
     answers->addWidget(m_sameFish, 1);
     answers->addWidget(m_twoFish, 1);
+    m_noFish = textButton(QStringLiteral("No fish"), m_pairContent);
+    m_noFish->setObjectName(QStringLiteral("noFish"));
+    answers->addWidget(m_noFish, 1);
     body->addLayout(answers);
     m_swapPair = textButton(QStringLiteral("Keep the other box instead"), m_pairContent, "ghost");
     m_swapPair->setObjectName(QStringLiteral("swapDuplicate"));
@@ -758,8 +761,9 @@ QWidget* InsightPanel::buildDuplicatePage()
     m_loosePairs->setToolTip(QStringLiteral("Pairs whose boxes match by less than half. More of these are two fish."));
     column->addWidget(m_loosePairs);
 
-    connect(m_sameFish, &QPushButton::clicked, this, [this] { answerDuplicate(true); });
-    connect(m_twoFish, &QPushButton::clicked, this, [this] { answerDuplicate(false); });
+    connect(m_sameFish, &QPushButton::clicked, this, [this] { answerDuplicate(&InsightPanel::sameFishRequested); });
+    connect(m_twoFish, &QPushButton::clicked, this, [this] { answerDuplicate(&InsightPanel::twoFishRequested); });
+    connect(m_noFish, &QPushButton::clicked, this, [this] { answerDuplicate(&InsightPanel::noFishRequested); });
     connect(m_swapPair, &QPushButton::clicked, this, [this] {
         std::swap(m_pair.keep, m_pair.drop);
         std::swap(m_pair.keepBoxes, m_pair.dropBoxes);
@@ -783,9 +787,14 @@ QWidget* InsightPanel::buildDuplicatePage()
         };
         menu.addAction(QStringLiteral("Same fish: remove the dashed box\tS"), this, still(m_sameFish))->setEnabled(m_editingEnabled);
         menu.addAction(QStringLiteral("Two fish: keep both\tD"), this, still(m_twoFish))->setEnabled(m_editingEnabled);
+        menu.addAction(QStringLiteral("No fish: remove both boxes\tR"), this, still(m_noFish))->setEnabled(m_editingEnabled);
         menu.addAction(QStringLiteral("Keep the other box instead\tX"), this, still(m_swapPair))->setEnabled(m_editingEnabled);
         menu.addSeparator();
         menu.addAction(QStringLiteral("Go to its frame"), this, &InsightPanel::duplicateShown);
+        const QList<qint64> both{m_pair.keep, m_pair.drop};
+        menu.addAction(QStringLiteral("Delete both tracks from every frame"), this,
+                       [this, both] { emit rejectTracksRequested(both); })
+            ->setEnabled(m_editingEnabled);
         const QString ids = QStringLiteral("%1, %2").arg(m_pair.keep).arg(m_pair.drop);
         menu.addAction(QStringLiteral("Copy track IDs"), this, [ids] { aquatrack::ui::copyText(ids); });
     };
@@ -903,18 +912,21 @@ void InsightPanel::refreshDuplicate()
     m_sameFish->setToolTip(QStringLiteral("Remove the double boxes; any others of track %1 join track %2 (S)")
                                .arg(m_pair.drop)
                                .arg(m_pair.keep));
+    m_noFish->setToolTip((m_pair.overlapFrames == 1
+                              ? QStringLiteral("There is no fish here: remove both boxes from this frame (R).")
+                              : QStringLiteral("There is no fish here: remove both boxes from the %1 frames where they "
+                                               "overlap (R).")
+                                    .arg(m_pair.overlapFrames)) +
+                         QStringLiteral("\nAnything these tracks have in other frames stays."));
 }
 
-void InsightPanel::answerDuplicate(bool sameFish)
+void InsightPanel::answerDuplicate(DuplicateAnswer answer)
 {
     // Not before the picture is there to judge by.
     if (!m_editingEnabled || !shownDuplicate() || !m_pairPicture->hasImage())
         return;
     const auto pair = m_pair;
-    if (sameFish)
-        emit sameFishRequested(pair);
-    else
-        emit twoFishRequested(pair);
+    emit (this->*answer)(pair);
     m_pairList->setFocus();
 }
 
@@ -1167,6 +1179,7 @@ bool InsightPanel::eventFilter(QObject* watched, QEvent* event)
         auto* button = press->modifiers() != Qt::NoModifier ? nullptr
                        : press->key() == Qt::Key_S          ? m_sameFish
                        : press->key() == Qt::Key_D          ? m_twoFish
+                       : press->key() == Qt::Key_R          ? m_noFish
                        : press->key() == Qt::Key_X          ? m_swapPair
                                                             : nullptr;
         if (button) {
@@ -1496,6 +1509,7 @@ void InsightPanel::setEditingEnabled(bool enabled)
                                 : QStringLiteral("Create or open a project to edit tracks"));
     m_sameFish->setEnabled(enabled);
     m_twoFish->setEnabled(enabled);
+    m_noFish->setEnabled(enabled);
     m_observations->setEnabled(enabled);
     m_editHint->setVisible(!enabled);
 }

@@ -64,6 +64,12 @@ bool AnnotationController::eraseTracks(const std::vector<domain::LocalTrackId> &
   changed();
   return true;
 }
+bool AnnotationController::eraseBoxes(const std::set<domain::ObservationId> &ids) {
+  if (!m_session || !m_session->eraseBoxes(ids))
+    return false;
+  changed();
+  return true;
+}
 bool AnnotationController::joinDuplicate(domain::LocalTrackId keep, domain::LocalTrackId drop,
                                          const std::set<domain::ObservationId> &duplicates) {
   if (!m_session || !m_session->joinDuplicate(m_videoId, keep, drop, duplicates))

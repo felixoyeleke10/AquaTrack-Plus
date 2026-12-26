@@ -35,11 +35,15 @@ public:
     void setAnalysisProgress(int done, int total, const QString& text);
     // The Retrain button: complete frames so far, and how far a retraining is.
     void setTrainingReady(int frames);
+    // Frames drawn on but not marked complete, which Retrain cannot use yet:
+    // a line above the buttons leads to them. 0 hides it.
+    void setFramesToFinish(int frames);
     void setRetraining(std::optional<int> percent);
 
 signals:
     void analyzeRequested();
     void retrainRequested();
+    void finishFramesRequested();
     void analysisCancelRequested();
     void detectorChosen(QString modelId);
     void manageModelsRequested();
@@ -51,6 +55,8 @@ private:
     class ElidedText;
     void updateRetrainButton();
 
+    QWidget* m_finishRow = nullptr;
+    ElidedText* m_finishText = nullptr;
     QWidget* m_buttons = nullptr;
     QPushButton* m_retrain = nullptr;
     QWidget* m_split = nullptr;  // Detect & track and its detector, one capsule

@@ -81,6 +81,7 @@ int main(int argc, char* argv[])
     }
     add(15, 7, 400, 0.9F);
     add(15, 8, 440, 0.5F);
+    add(16, 7, 400, 0.9F);  // on its own here
     for (const int frame : {17, 18, 19}) {  // a tail boxed inside its fish
         add(frame, 9, 500, 0.9F);
         add(frame, 10, 505, 0.5F);
@@ -159,6 +160,18 @@ int main(int argc, char* argv[])
                     "the tail is gone and the fish stays");
         loose->setChecked(true);
         requireTest(list->count() == 1, "looser matches on request");
+        auto* none = page.findChild<QPushButton*>(QStringLiteral("noFish"));
+        requireTest(none && waitFor([&] { return page.currentFrame() == 15; }), "it is on frame 15");
+        const std::size_t both = page.observations().size();
+        press(Qt::Key_R);
+        requireTest(page.observations().size() == both - 2 && tracks(page).contains(7) && !tracks(page).contains(8) &&
+                        list->count() == 0,
+                    "no fish: both boxes go, and track 7 stays where it was alone");
+        page.undoEdit();
+        requireTest(page.observations().size() == both && list->count() == 1, "one undo brings both back");
+        requireTest(waitFor([&] { return page.currentFrame() == 15; }), "shown again");
+        none->click();
+        requireTest(page.observations().size() == both - 2 && list->count() == 0, "the button does the same");
         requireTest(page.maybeSaveAnnotations(), "save");
     }
     ReviewPage again;

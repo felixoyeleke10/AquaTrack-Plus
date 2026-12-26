@@ -119,6 +119,7 @@ signals:
     // The reviewer's answer; `pair.keep` is the track whose boxes stay.
     void sameFishRequested(aquatrack::application::DuplicatePair pair);
     void twoFishRequested(aquatrack::application::DuplicatePair pair);
+    void noFishRequested(aquatrack::application::DuplicatePair pair);
     // A moment in the sequence, as a timestamp in milliseconds.
     void frameRequested(int timestampMs);
 
@@ -137,7 +138,8 @@ private:
     void fillDuplicates();
     void showDuplicate(int row);
     void refreshDuplicate();
-    void answerDuplicate(bool sameFish);
+    using DuplicateAnswer = void (InsightPanel::*)(aquatrack::application::DuplicatePair);
+    void answerDuplicate(DuplicateAnswer answer);
     QWidget* buildEvidenceCard();
     void rebuildQueue();
     void showQueueEmptyState();
@@ -220,6 +222,7 @@ private:
     QLabel* m_pairFacts = nullptr;
     QPushButton* m_sameFish = nullptr;
     QPushButton* m_twoFish = nullptr;
+    QPushButton* m_noFish = nullptr;
     QPushButton* m_swapPair = nullptr;
     QListWidget* m_pairList = nullptr;
     QCheckBox* m_loosePairs = nullptr;

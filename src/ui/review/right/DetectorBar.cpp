@@ -9,6 +9,7 @@
 #include <QActionGroup>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLocale>
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
@@ -102,6 +103,8 @@ protected:
     }
 };
 
+constexpr int kHeight = 58;
+
 }  // namespace
 
 DetectorBar::DetectorBar(QWidget* parent) : QWidget(parent)
@@ -111,6 +114,25 @@ DetectorBar::DetectorBar(QWidget* parent) : QWidget(parent)
     auto* column = new QVBoxLayout(this);
     column->setContentsMargins(12, 11, 12, 11);
     column->setSpacing(0);
+    // Said here because the count on Retrain is where it is missed.
+    m_finishRow = new QWidget(this);
+    m_finishRow->setObjectName(QStringLiteral("framesToFinish"));
+    m_finishRow->setProperty("role", "bare");
+    auto* finish = new QHBoxLayout(m_finishRow);
+    finish->setContentsMargins(0, 0, 0, 8);
+    finish->setSpacing(8);
+    m_finishText = new ElidedText(m_finishRow);
+    m_finishText->setObjectName(QStringLiteral("framesToFinishText"));
+    finish->addWidget(m_finishText, 1);
+    auto* next = textButton(QStringLiteral("Finish them"), m_finishRow);
+    next->setObjectName(QStringLiteral("finishFrames"));
+    next->setToolTip(QStringLiteral("Go to the next frame you drew on (Shift+F).\nBox any fish still missing, then press F: "
+                                    "only then does the frame count for Retrain, because a fish left without a box "
+                                    "teaches the detector to miss it."));
+    connect(next, &QPushButton::clicked, this, &DetectorBar::finishFramesRequested);
+    finish->addWidget(next);
+    m_finishRow->hide();
+    column->addWidget(m_finishRow);
     m_buttons = new QWidget(this);
     m_buttons->setProperty("role", "bare");
     auto* row = new QHBoxLayout(m_buttons);
@@ -186,7 +208,7 @@ DetectorBar::DetectorBar(QWidget* parent) : QWidget(parent)
     m_progressRow->hide();
     column->addWidget(m_progressRow);
     // Swapping the two rows must not move the sections above.
-    setFixedHeight(58);
+    setFixedHeight(kHeight);
 }
 
 void DetectorBar::paintEvent(QPaintEvent*)
@@ -244,6 +266,15 @@ void DetectorBar::setTrainingReady(int frames)
 {
     m_trainingFrames = frames;
     updateRetrainButton();
+}
+
+void DetectorBar::setFramesToFinish(int frames)
+{
+    m_finishText->setFull(frames == 1 ? QStringLiteral("1 frame you drew on isn't counted yet")
+                                      : QStringLiteral("%1 frames you drew on aren't counted yet")
+                                            .arg(QLocale::system().toString(frames)));
+    m_finishRow->setVisible(frames > 0);
+    setFixedHeight(kHeight + (frames > 0 ? m_finishRow->sizeHint().height() : 0));
 }
 
 void DetectorBar::setRetraining(std::optional<int> percent)

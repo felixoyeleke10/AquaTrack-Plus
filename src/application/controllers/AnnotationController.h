@@ -33,6 +33,7 @@ public:
   [[nodiscard]] bool verifyTrack(domain::LocalTrackId track);
   [[nodiscard]] bool eraseTracks(const std::vector<domain::LocalTrackId> &tracks);
   // Two tracks that are one fish boxed twice (see AnnotationSession).
+  [[nodiscard]] bool eraseBoxes(const std::set<domain::ObservationId> &ids);
   [[nodiscard]] bool joinDuplicate(domain::LocalTrackId keep, domain::LocalTrackId drop,
                                    const std::set<domain::ObservationId> &duplicates);
   [[nodiscard]] bool verifyFrame(std::int64_t frame);

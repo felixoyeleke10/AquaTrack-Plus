@@ -41,6 +41,8 @@ public:
   [[nodiscard]] bool verifyFrames(const VideoId &videoId, std::int64_t first, std::int64_t last);
   [[nodiscard]] bool eraseTracks(const VideoId &videoId,
                                  const std::vector<LocalTrackId> &tracks);
+  // Removes these boxes and no others, as one edit.
+  [[nodiscard]] bool eraseBoxes(const std::set<ObservationId> &ids);
   // `drop` is the same fish as `keep`, boxed twice: removes its boxes named in
   // `duplicates` and moves the rest to `keep`, except on frames where `keep`
   // has a box already (a track has one box a frame): those stay as they are.
