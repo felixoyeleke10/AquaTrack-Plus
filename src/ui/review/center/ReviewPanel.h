@@ -4,6 +4,7 @@
 #include "data/BrackishMotSequence.h"
 #include "ui/review/center/ActivityPanel.h"
 #include "ui/review/center/Timeline.h"
+#include "ui/review/center/ReviewLine.h"
 
 #include <QWidget>
 
@@ -65,6 +66,8 @@ public:
     void setPlaybackResolution(const QString& id);
     void setEventsTable(const std::vector<aquatrack::analytics::SurveyEvent>& events);
     void clearAnalytics();
+    // What is checked and what is not, one per frame, along both timelines.
+    void setReviewLine(const QVector<aquatrack::ui::FrameReview>& frames);
     // Heights of the panels under the picture (0 = collapsed). Applied once
     // the panel has been laid out, so they are absolute, not shares.
     struct PanelHeights {

@@ -1,6 +1,7 @@
 #include "ui/common/SectionSorter.h"
 
 #include "ui/common/SectionHeader.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QMenu>
 #include <QVBoxLayout>
@@ -81,6 +82,7 @@ void SectionSorter::showMenu(SectionHeader* header, const QPoint& globalPosition
 {
     const int at = indexOf(header);
     QMenu menu(header);
+    roundMenu(&menu);
     auto* up = menu.addAction(QStringLiteral("Move up\tAlt+Up"));
     up->setEnabled(at > 0);
     auto* down = menu.addAction(QStringLiteral("Move down\tAlt+Down"));

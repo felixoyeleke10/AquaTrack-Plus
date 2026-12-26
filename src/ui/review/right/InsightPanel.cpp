@@ -6,6 +6,7 @@
 #include "ui/common/Glyphs.h"
 #include "ui/common/InspectorSections.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QCheckBox>
 #include <QLocale>
@@ -521,9 +522,9 @@ QWidget* InsightPanel::buildFramePage()
     m_observations->setItemDelegate(new ObservationDelegate(m_observations));
     // Shift / Ctrl pick several fish; right-click acts on them.
     m_observations->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_observations->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_observations, &QListWidget::customContextMenuRequested, this,
-            [this](const QPoint& position) { showListMenu(m_observations, position); });
+    aquatrack::ui::setContextMenu(m_observations, [this](QMenu& menu, const QModelIndex& index) {
+        fillTrackMenu(menu, m_observations, index);
+    });
     connect(m_observations, &QListWidget::itemSelectionChanged, this,
             [this] { emit frameSelectionChanged(tracksIn(m_observations)); });
     m_observations->setMinimumHeight(kRow * 3 + 2);
@@ -632,6 +633,20 @@ QWidget* InsightPanel::buildSwitchPage()
     connect(m_switchList, &QListWidget::itemDoubleClicked, this, [this] {
         if (m_selectedSwitch >= 0 && m_selectedSwitch < int(m_candidates.size()))
             emit frameRequested(int(m_candidates[std::size_t(m_selectedSwitch)].atMs));
+    });
+    aquatrack::ui::setContextMenu(m_switchList, [this](QMenu& menu, const QModelIndex& index) {
+        if (!index.isValid() || index.row() >= int(m_candidates.size()))
+            return;
+        const auto& candidate = m_candidates[std::size_t(index.row())];
+        const qint64 ending = candidate.endingTrack;
+        const qint64 starting = candidate.startingTrack;
+        menu.addAction(QStringLiteral("Go to frame"), this, [this, at = int(candidate.atMs)] { emit frameRequested(at); });
+        menu.addAction(QStringLiteral("Merge tracks %1 and %2").arg(ending).arg(starting), this,
+                       [this, ending, starting] { emit mergeTracksRequested(ending, starting); })
+            ->setEnabled(m_editingEnabled);
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Copy track IDs"), this,
+                       [ending, starting] { aquatrack::ui::copyText(QStringLiteral("%1, %2").arg(ending).arg(starting)); });
     });
     listBody->addWidget(m_switchList);
     switchColumn->addWidget(listCard);
@@ -756,6 +771,34 @@ QWidget* InsightPanel::buildDuplicatePage()
     // Clicking the pair on show goes back to its frame.
     connect(m_pairList, &QListWidget::itemClicked, this, [this] { emit duplicateShown(); });
     connect(m_loosePairs, &QCheckBox::toggled, this, [this] { fillDuplicates(); });
+    const auto pairMenu = [this](QMenu& menu) {
+        if (!m_pairShown)
+            return;
+        // The answers are for the pair on show when the menu was opened.
+        const auto still = [this, keep = m_pair.keep, drop = m_pair.drop](QPushButton* button) {
+            return [this, keep, drop, button] {
+                if (m_pairShown && m_pair.keep == keep && m_pair.drop == drop)
+                    button->click();
+            };
+        };
+        menu.addAction(QStringLiteral("Same fish: remove the dashed box\tS"), this, still(m_sameFish))->setEnabled(m_editingEnabled);
+        menu.addAction(QStringLiteral("Two fish: keep both\tD"), this, still(m_twoFish))->setEnabled(m_editingEnabled);
+        menu.addAction(QStringLiteral("Keep the other box instead\tX"), this, still(m_swapPair))->setEnabled(m_editingEnabled);
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Go to its frame"), this, &InsightPanel::duplicateShown);
+        const QString ids = QStringLiteral("%1, %2").arg(m_pair.keep).arg(m_pair.drop);
+        menu.addAction(QStringLiteral("Copy track IDs"), this, [ids] { aquatrack::ui::copyText(ids); });
+    };
+    aquatrack::ui::setContextMenu(m_pairList, [pairMenu](QMenu& menu, const QModelIndex& index) {
+        if (index.isValid())
+            pairMenu(menu);
+    });
+    m_pairPicture->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_pairPicture, &QWidget::customContextMenuRequested, this, [this, pairMenu](const QPoint& at) {
+        QMenu* menu = aquatrack::ui::contextMenu(m_pairPicture);
+        pairMenu(*menu);
+        aquatrack::ui::popUp(menu, m_pairPicture->mapToGlobal(at));
+    });
     return page;
 }
 
@@ -949,9 +992,8 @@ QWidget* InsightPanel::buildQueuePage()
     followScrollBar(m_queueHead, m_queue);
     m_queue->setItemDelegate(new ObservationDelegate(m_queue));
     m_queue->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_queue->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_queue, &QListWidget::customContextMenuRequested, this,
-            [this](const QPoint& position) { showListMenu(m_queue, position); });
+    aquatrack::ui::setContextMenu(
+        m_queue, [this](QMenu& menu, const QModelIndex& index) { fillTrackMenu(menu, m_queue, index); });
     layout->addWidget(m_queue, 1);
     m_queueEmptyPage = bare(body);
     auto* emptyBody = new QVBoxLayout(m_queueEmptyPage);
@@ -1104,12 +1146,17 @@ void InsightPanel::decide(QListWidget* list, bool accept)
         int first = list->count();
         for (const auto* item : list->selectedItems())
             first = std::min(first, list->row(item));
-        m_advanceQueue = true;
-        m_queueRow = first < list->count() ? first : list->currentRow();
-        emit accept ? acceptTracksRequested(tracks) : rejectTracksRequested(tracks);
+        decideQueue(tracks, first < list->count() ? first : list->currentRow(), accept);
         return;
     }
     emitVerdict(tracks, accept);
+}
+
+void InsightPanel::decideQueue(const QList<qint64>& tracks, int row, bool accept)
+{
+    m_advanceQueue = true;
+    m_queueRow = row;
+    emit accept ? acceptTracksRequested(tracks) : rejectTracksRequested(tracks);
 }
 
 bool InsightPanel::eventFilter(QObject* watched, QEvent* event)
@@ -1143,57 +1190,50 @@ bool InsightPanel::eventFilter(QObject* watched, QEvent* event)
     return QFrame::eventFilter(watched, event);
 }
 
-void InsightPanel::showListMenu(QListWidget* list, const QPoint& position)
+void InsightPanel::fillTrackMenu(QMenu& menu, QListWidget* list, const QModelIndex& index)
 {
-    // Right-click on an unselected row picks just that row, as file
-    // managers do; on a selected row the whole selection is acted on.
-    if (auto* item = list->itemAt(position); item && !item->isSelected()) {
-        list->clearSelection();
-        list->setCurrentItem(item);
-    }
+    if (!index.isValid())
+        return;
+    // Kept in the actions: playing on refills the list while the menu is open.
     const auto tracks = tracksIn(list);
     if (tracks.isEmpty())
         return;
     const bool single = tracks.size() == 1;
     const QString what = single ? QStringLiteral("track %1").arg(tracks.first())
                                 : QStringLiteral("%1 tracks").arg(tracks.size());
-    QMenu menu(this);
-    auto* accept = menu.addAction(QStringLiteral("Accept %1\tA").arg(what));
-    auto* reject = menu.addAction(QStringLiteral("Reject %1\tR").arg(what));
-    accept->setEnabled(m_editingEnabled);
-    reject->setEnabled(m_editingEnabled);
-    QAction* best = nullptr;
-    QAction* relabel = nullptr;
-    QAction* removeBox = nullptr;
+    int row = list->count();
+    for (const auto* item : list->selectedItems())
+        row = std::min(row, list->row(item));
+    const auto verdict = [this, list, tracks, row](bool accept) {
+        if (list == m_queue)
+            decideQueue(tracks, row, accept);
+        else
+            emitVerdict(tracks, accept);
+    };
+    menu.addAction(QStringLiteral("Accept %1\tA").arg(what), this, [verdict] { verdict(true); })
+        ->setEnabled(m_editingEnabled);
+    menu.addAction(QStringLiteral("Delete %1 from every frame\tDel").arg(what), this, [verdict] { verdict(false); })
+        ->setEnabled(m_editingEnabled);
     if (single) {
         menu.addSeparator();
-        best = menu.addAction(QStringLiteral("Go to its best frame"));
-        if (list == m_observations && list->currentItem()) {
-            relabel = menu.addAction(QStringLiteral("Relabel species…"));
-            removeBox = menu.addAction(QStringLiteral("Delete this box only"));
-            relabel->setEnabled(m_editingEnabled);
-            removeBox->setEnabled(m_editingEnabled);
+        menu.addAction(QStringLiteral("Go to its best frame"), this,
+                       [this, track = tracks.first()] { emit trackRequested(track); });
+        if (list == m_observations) {
+            const QString box = index.data(Qt::UserRole).toString();
+            menu.addAction(QStringLiteral("Relabel species…"), this, [this, box] { emit relabelRequested(box); })
+                ->setEnabled(m_editingEnabled);
+            menu.addAction(QStringLiteral("Delete the box in this frame only\tShift+Del"), this, [this, box] { emit deleteRequested(box); })
+                ->setEnabled(m_editingEnabled);
         }
     }
     menu.addSeparator();
-    auto* copy = menu.addAction(single ? QStringLiteral("Copy track ID") : QStringLiteral("Copy track IDs"));
-
-    QAction* chosen = menu.exec(list->viewport()->mapToGlobal(position));
-    if (!chosen)
-        return;
-    if (chosen == accept || chosen == reject) {
-        decide(list, chosen == accept);
-    } else if (chosen == best) {
-        emit trackRequested(tracks.first());
-    } else if (chosen == relabel || chosen == removeBox) {
-        const QString id = list->currentItem()->data(Qt::UserRole).toString();
-        emit chosen == relabel ? relabelRequested(id) : deleteRequested(id);
-    } else if (chosen == copy) {
-        QStringList ids;
-        for (const qint64 track : tracks)
-            ids << QString::number(track);
-        QGuiApplication::clipboard()->setText(ids.join(QStringLiteral(", ")));
-    }
+    if (list == m_observations && list->count() > 1)
+        menu.addAction(QStringLiteral("Select all fish in frame\tCtrl+A"), this, &InsightPanel::selectAllInFrame);
+    QStringList ids;
+    for (const qint64 track : tracks)
+        ids << QString::number(track);
+    menu.addAction(single ? QStringLiteral("Copy track ID") : QStringLiteral("Copy track IDs"), this,
+                   [ids] { aquatrack::ui::copyText(ids.join(QStringLiteral(", "))); });
 }
 
 void InsightPanel::decideSelection(bool accept)

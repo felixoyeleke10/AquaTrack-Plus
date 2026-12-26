@@ -4,6 +4,7 @@
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QActionGroup>
 #include <QHBoxLayout>
@@ -149,6 +150,7 @@ DetectorBar::DetectorBar(QWidget* parent) : QWidget(parent)
     m_detector->setCursor(Qt::PointingHandCursor);
     m_detector->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
     auto* menu = new QMenu(m_detector);
+    aquatrack::ui::roundMenu(menu);
     connect(menu, &QMenu::aboutToShow, m_detector, qOverload<>(&QWidget::update));
     connect(menu, &QMenu::aboutToHide, m_detector, qOverload<>(&QWidget::update));
     m_detector->setMenu(menu);

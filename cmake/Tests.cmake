@@ -243,6 +243,11 @@ target_include_directories(aquatrack-duplicate-review-tests PRIVATE tests/unit/n
 target_link_libraries(aquatrack-duplicate-review-tests PRIVATE aquatrack-ui)
 add_test(NAME AquaTrackDuplicateReview COMMAND aquatrack-duplicate-review-tests)
 
+add_executable(aquatrack-context-menu-tests tests/ui/ContextMenuTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-context-menu-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
+target_link_libraries(aquatrack-context-menu-tests PRIVATE aquatrack-ui)
+add_test(NAME AquaTrackContextMenus COMMAND aquatrack-context-menu-tests)
+
 add_executable(aquatrack-frame-complete-tests tests/ui/FrameCompleteTests.cpp tests/unit/native/TestSupport.h)
 target_include_directories(aquatrack-frame-complete-tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/native)
 target_link_libraries(aquatrack-frame-complete-tests PRIVATE aquatrack-ui)

@@ -12,6 +12,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QMenu;
 class QPushButton;
 class QStackedWidget;
 class QTableWidget;
@@ -70,7 +71,7 @@ private:
     void syncTableFromGrid();
     void queueThumbnails();
     void loadSomeThumbnails();
-    void showContextMenu(const QPoint& globalPosition);
+    void fillDatasetMenu(QMenu& menu, bool onDataset);
     void activateCurrent();
     // Dataset index shown by a table row (rows are sortable, so this is
     // stored on the row rather than derived from its position).

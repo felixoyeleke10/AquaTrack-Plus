@@ -8,6 +8,7 @@
 #include "ui/common/TableKit.h"
 #include "ui/common/Widgets.h"
 #include "ui/datasets/DatasetInspector.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QComboBox>
 #include <QDesktopServices>
@@ -341,11 +342,6 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     auto* viewportLayout = new QVBoxLayout(m_table->viewport());
     viewportLayout->addWidget(m_tableEmpty, 0, Qt::AlignCenter);
 
-    m_table->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_table, &QTableWidget::customContextMenuRequested, this, [this](const QPoint& at) {
-        if (m_table->itemAt(at))
-            showContextMenu(m_table->viewport()->mapToGlobal(at));
-    });
     connect(m_table, &QTableWidget::itemDoubleClicked, this, &DatasetsPage::activateCurrent);
 
     m_grid = new QListWidget(this);
@@ -366,11 +362,8 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     m_grid->setItemDelegate(new DatasetCardDelegate(&m_thumbnails, m_grid));
     connect(m_grid, &QListWidget::itemSelectionChanged, this, &DatasetsPage::syncTableFromGrid);
     connect(m_grid, &QListWidget::itemDoubleClicked, this, &DatasetsPage::activateCurrent);
-    m_grid->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_grid, &QListWidget::customContextMenuRequested, this, [this](const QPoint& at) {
-        if (m_grid->itemAt(at))
-            showContextMenu(m_grid->viewport()->mapToGlobal(at));
-    });
+    for (QAbstractItemView* view : {static_cast<QAbstractItemView*>(m_table), static_cast<QAbstractItemView*>(m_grid)})
+        setContextMenu(view, [this](QMenu& menu, const QModelIndex& index) { fillDatasetMenu(menu, index.isValid()); });
     connect(m_grid->verticalScrollBar(), &QScrollBar::valueChanged, this,
             &DatasetsPage::queueThumbnails);
 
@@ -400,6 +393,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     m_warningList->setMaximumHeight(96);
     m_warningList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_warningList->setWordWrap(true);
+    offerCopy(m_warningList);
     warningBody->addWidget(m_warningList);
     m_warningCard->hide();
     listColumn->addWidget(m_warningCard);
@@ -728,27 +722,23 @@ void DatasetsPage::inspectCurrent()
     inspector->raise();
 }
 
-void DatasetsPage::showContextMenu(const QPoint& globalPosition)
+void DatasetsPage::fillDatasetMenu(QMenu& menu, bool onDataset)
 {
-    const auto* current = selectedDataset();
-    QMenu menu(this);
-    QAction* review = menu.addAction(QStringLiteral("Open in review"));
-    review->setEnabled(current && current->isReviewable());
-    QAction* inspect = menu.addAction(QStringLiteral("Inspect images"));
-    inspect->setEnabled(current && current->mediaPresent);
-    QAction* add = menu.addAction(m_addToProject->text());
-    add->setEnabled(m_addToProject->isEnabled());
+    const auto* current = onDataset ? selectedDataset() : nullptr;
+    if (!current) {
+        menu.addAction(QStringLiteral("Scan for datasets…"), this, &DatasetsPage::scanRequested);
+        menu.addAction(QStringLiteral("Refresh datasets"), this, &DatasetsPage::refreshRequested);
+        return;
+    }
+    // (A copy: a scan can replace the list while the menu is open.)
+    const QString root = current->rootPath;
+    menu.addAction(QStringLiteral("Open in Review"), this, [this, root] { emit reviewRequested(root); })
+        ->setEnabled(current->isReviewable());
+    menu.addAction(QStringLiteral("Inspect images"), this, &DatasetsPage::inspectCurrent)->setEnabled(current->mediaPresent);
+    menu.addAction(m_addToProject->text(), this, &DatasetsPage::requestAddSelected)->setEnabled(m_addToProject->isEnabled());
     menu.addSeparator();
-    QAction* reveal = menu.addAction(QStringLiteral("Show in folder"));
-    QAction* chosen = menu.exec(globalPosition);
-    if (chosen == review && current)
-        emit reviewRequested(current->rootPath);
-    else if (chosen == inspect)
-        inspectCurrent();
-    else if (chosen == add)
-        requestAddSelected();
-    else if (chosen == reveal && current)
-        QDesktopServices::openUrl(QUrl::fromLocalFile(current->rootPath));
+    menu.addAction(QStringLiteral("Show in folder"), this, [root] { showInFolder(root); });
+    menu.addAction(QStringLiteral("Copy folder path"), this, [root] { copyText(QDir::toNativeSeparators(root)); });
 }
 
 void DatasetsPage::setCatalog(const QString& root, const data::CatalogScanResult& result)

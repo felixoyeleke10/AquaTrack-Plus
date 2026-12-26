@@ -8,6 +8,7 @@
 #include "ui/common/Glyphs.h"
 #include "ui/common/Widgets.h"
 #include "ui/dashboard/DashboardCards.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QDateTime>
 #include <QDesktopServices>
@@ -63,6 +64,8 @@ QScrollArea* scrollPage(QWidget* parent, QVBoxLayout*& body, QWidget*& content)
     body->setSpacing(24);
     return scroll;
 }
+
+bool isSequence(const QString& path);
 
 QLabel* eyebrow(const QString& text, QWidget* parent, bool accent = false)
 {
@@ -254,28 +257,20 @@ QWidget* DashboardPage::buildBrowser()
         if (QGuiApplication::mouseButtons() == Qt::NoButton)
             openRecentItem(item);
     });
-    m_recent->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_recent, &QListWidget::customContextMenuRequested, this, [this](const QPoint& at) {
-        QListWidgetItem* item = m_recent->itemAt(at);
-        if (!item)
-            return;
-        const QString path = item->data(PathRole).toString();
-        const bool exists = QFileInfo::exists(path);
-        QMenu menu(m_recent);
-        QAction* open = menu.addAction(exists ? QStringLiteral("Open")
-                                              : QStringLiteral("Locate..."));
-        QAction* reveal = menu.addAction(QStringLiteral("Show in folder"));
-        reveal->setEnabled(exists);
-        menu.addSeparator();
-        QAction* remove = menu.addAction(QStringLiteral("Remove from list"));
-        QAction* chosen = menu.exec(m_recent->viewport()->mapToGlobal(at));
-        if (chosen == open)
-            emit recentProjectActivated(path);
-        else if (chosen == reveal)
-            QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
-        else if (chosen == remove)
-            emit recentProjectRemoveRequested(path);
-    });
+    setContextMenu(
+        m_recent,
+        [this](QMenu& menu, const QModelIndex& index) {
+            if (!index.isValid())
+                return;
+            const QString path = index.data(PathRole).toString();
+            const bool exists = QFileInfo::exists(path);
+            menu.addAction(exists ? QStringLiteral("Open") : QStringLiteral("Locate…"), this,
+                           [this, path] { emit recentProjectActivated(path); });
+            menu.addAction(QStringLiteral("Show in folder"), this, [path] { showInFolder(path); })->setEnabled(exists);
+            menu.addSeparator();
+            menu.addAction(QStringLiteral("Remove from list"), this, [this, path] { emit recentProjectRemoveRequested(path); });
+        },
+        RightClick::LeavesSelection);
     // The grid's cards carry their own inset; line its edges up with the
     // header above.
     auto* gridRow = new QHBoxLayout;
@@ -632,34 +627,26 @@ QWidget* DashboardPage::buildOverview()
         emit mediaReviewRequested(whole.isEmpty() ? item->data(PathRole).toString() : whole,
                                   item->data(FrameRole).toInt());
     });
-    for (CardGrid* grid : {m_sequences, m_media}) {
-        grid->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(grid, &QListWidget::customContextMenuRequested, this, [this, grid](const QPoint& at) {
-            QListWidgetItem* item = grid->itemAt(at);
-            if (!item || item->data(PathRole).toString().isEmpty())
-                return;
-            const QString whole = item->data(OpenRole).toString();
-            const int frame = item->data(FrameRole).toInt();
-            const QString path = item->data(PathRole).toString();
-            const bool exists = item->data(ExistsRole).toBool();
-            QMenu menu(grid);
-            QAction* review = menu.addAction(QStringLiteral("Open in Review"));
-            review->setEnabled(exists);
-            QAction* edit = nullptr;
-            if (exists && aquatrack::media::classifyMedia(path) == aquatrack::media::MediaKind::VideoSequence)
-                edit = menu.addAction(QStringLiteral("Edit sequence..."));
-            QAction* reveal = menu.addAction(QStringLiteral("Show in folder"));
-            reveal->setEnabled(exists);
-            QAction* chosen = menu.exec(grid->viewport()->mapToGlobal(at));
-            if (chosen && chosen == review)
-                emit mediaReviewRequested(whole.isEmpty() ? path : whole, frame);
-            else if (edit && chosen == edit)
-                emit editSequenceRequested(path);
-            else if (chosen == reveal)
-                QDesktopServices::openUrl(QUrl::fromLocalFile(
-                    QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath()));
-        });
-    }
+    for (CardGrid* grid : {m_sequences, m_media})
+        setContextMenu(
+            grid,
+            [this](QMenu& menu, const QModelIndex& index) {
+                const QString path = index.data(PathRole).toString();
+                if (path.isEmpty())
+                    return;
+                const QString whole = index.data(OpenRole).toString();
+                const int frame = index.data(FrameRole).toInt();
+                const bool exists = index.data(ExistsRole).toBool();
+                menu.addAction(whole.isEmpty() ? QStringLiteral("Open in Review") : QStringLiteral("Open in Review here"), this,
+                               [this, open = whole.isEmpty() ? path : whole, frame] { emit mediaReviewRequested(open, frame); })
+                    ->setEnabled(exists);
+                if (exists && isSequence(path))
+                    menu.addAction(QStringLiteral("Edit sequence…"), this, [this, path] { emit editSequenceRequested(path); });
+                menu.addSeparator();
+                menu.addAction(QStringLiteral("Show in folder"), this, [path] { showInFolder(path); })->setEnabled(exists);
+                menu.addAction(QStringLiteral("Copy file path"), this, [path] { copyText(QDir::toNativeSeparators(path)); });
+            },
+            RightClick::LeavesSelection);
     auto* mediaRow = new QHBoxLayout;
     mediaRow->addSpacing(-8);  // (a layout ignores negative margins)
     mediaRow->addWidget(m_media);

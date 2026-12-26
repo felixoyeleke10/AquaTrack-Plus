@@ -16,6 +16,8 @@ class DetectorBar;
 class QCheckBox;
 class QLabel;
 class QListWidget;
+class QMenu;
+class QModelIndex;
 class QPushButton;
 
 namespace aquatrack::ui {
@@ -151,7 +153,8 @@ private:
     // Accept / reject these tracks; the review queue moves on if its current
     // track is among them.
     void emitVerdict(const QList<qint64>& tracks, bool accept);
-    void showListMenu(QListWidget* list, const QPoint& position);
+    void fillTrackMenu(QMenu& menu, QListWidget* list, const QModelIndex& index);
+    void decideQueue(const QList<qint64>& tracks, int row, bool accept);
 
     QHash<qint64, aquatrack::application::TrackQuality> m_trackQuality;
     double m_threshold = 0.0;

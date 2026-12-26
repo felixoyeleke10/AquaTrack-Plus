@@ -2,6 +2,7 @@
 
 #include "ui/common/TableKit.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QHeaderView>
 #include <QLabel>
@@ -60,6 +61,7 @@ HistoryDialog::HistoryDialog(const QVector<application::HistoryEntry>& entries,
         table->setColumnWidth(at, at == 0 ? 150 : at == 1 ? 140 : 200);
     table->horizontalHeader()->setStretchLastSection(true);
     setUpTable(table, QStringLiteral("history"), {});
+    offerCopy(table);
     column->addWidget(table, 1);
     connect(search, &QLineEdit::textChanged, table, [table](const QString& text) {
         for (int row = 0; row < table->rowCount(); ++row) {

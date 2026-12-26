@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/review/center/Timeline.h"
+#include "ui/review/center/ReviewLine.h"
 
 #include <QImage>
 #include <QVector>
@@ -29,6 +30,8 @@ public:
     // Per-second series over the whole sequence (index = second).
     void setActivity(const QVector<int>& tracksPerSecond, const QVector<int>& detectionsPerSecond,
                      int totalTracks);
+    // One per frame: drawn as a line under the strip.
+    void setReview(QVector<aquatrack::ui::FrameReview> frames);
     void setDuration(qint64 milliseconds);
     void setPlayhead(qint64 milliseconds);
     void clear();

@@ -5,7 +5,9 @@
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
+#include <QMenu>
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -215,6 +217,22 @@ ProjectFrames::ProjectFrames(QWidget* parent) : QWidget(parent), m_sources(std::
     m_grid->setItemDelegate(new FrameCard(&m_pictures, m_grid));
     connect(m_grid, &QListWidget::currentRowChanged, this, &ProjectFrames::showDetail);
     connect(m_grid, &QListWidget::itemActivated, this, &ProjectFrames::openCurrent);
+    setContextMenu(m_grid, [this](QMenu& menu, const QModelIndex& index) {
+        const int at = index.isValid() ? index.data(kIndexRole).toInt() : -1;
+        if (at >= 0 && at < int(m_found.frames.size())) {
+            const auto& frame = m_found.frames[at];
+            const QString video = frame.clip.isEmpty() ? frame.media : frame.clip;
+            menu.addAction(QStringLiteral("Open in Review"), this,
+                           [this, path = frame.mediaPath, number = frame.frame] { emit openRequested(path, number); });
+            menu.addSeparator();
+            if (m_video->currentIndex() == 0)
+                menu.addAction(QStringLiteral("Show only %1").arg(video), this,
+                               [this, video] { m_video->setCurrentIndex(std::max(0, m_video->findData(video))); });
+        }
+        if (m_video->currentIndex() > 0)
+            menu.addAction(QStringLiteral("Show all videos"), this, [this] { m_video->setCurrentIndex(0); });
+        menu.addAction(QStringLiteral("Retrain model…"), this, &ProjectFrames::retrainRequested);
+    });
     m_views->addWidget(m_grid);
 
     auto* empty = new QWidget(m_views);

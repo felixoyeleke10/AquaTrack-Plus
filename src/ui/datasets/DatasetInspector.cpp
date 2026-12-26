@@ -4,7 +4,9 @@
 #include "ui/common/Glyphs.h"
 #include "ui/common/Widgets.h"
 #include "ui/common/WindowChrome.h"
+#include "ui/common/ContextMenu.h"
 
+#include <QMenu>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
@@ -206,6 +208,14 @@ DatasetInspector::DatasetInspector(data::DatasetDescriptor dataset, QWidget* par
     m_list = new QListWidget(listCard);
     m_list->setObjectName(QStringLiteral("inspectorImages"));
     m_list->setUniformItemSizes(true);
+    setContextMenu(m_list, [this](QMenu& menu, const QModelIndex& index) {
+        const int item = index.data(Qt::UserRole).toInt();
+        if (!index.isValid() || item >= m_items.size())
+            return;
+        const QString path = m_items.at(item).image;
+        menu.addAction(QStringLiteral("Show in folder"), this, [path] { showInFolder(path); });
+        menu.addAction(QStringLiteral("Copy file path"), this, [path] { copyText(QDir::toNativeSeparators(path)); });
+    });
     listColumn->addWidget(m_list, 1);
     body->addWidget(listCard);
 

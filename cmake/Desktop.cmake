@@ -27,6 +27,8 @@ add_library(aquatrack-ui
     src/ui/common/Widgets.h
     src/ui/common/Notices.cpp
     src/ui/common/Notices.h
+    src/ui/common/ContextMenu.cpp
+    src/ui/common/ContextMenu.h
     src/ui/common/TableKit.cpp
     src/ui/common/TableKit.h
     src/ui/common/CommandPalette.cpp
@@ -65,6 +67,8 @@ add_library(aquatrack-ui
     src/ui/review/center/Timeline.h
     src/ui/review/left/SurveyPanel.cpp
     src/ui/review/left/SurveyPanel.h
+    src/ui/review/center/ReviewLine.cpp
+    src/ui/review/center/ReviewLine.h
     src/ui/review/center/ActivityPanel.cpp
     src/ui/review/center/LogView.cpp
     src/ui/review/center/LogView.h

@@ -40,6 +40,7 @@ public:
         QString label;
         QString trailing;  // right-aligned, e.g. the clip's duration
         int frame = 0;
+        QString path;      // the file it is
     };
 
     // What the left rail's summary shows.

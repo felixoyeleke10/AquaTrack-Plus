@@ -18,6 +18,7 @@
 #include "ui/review/center/video/SequenceView.h"
 #include "ui/review/left/SurveyPanel.h"
 #include "ui/review/right/InsightPanel.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QDateTime>
 #include <QDesktopServices>
@@ -172,6 +173,8 @@ ReviewPage::ReviewPage(QWidget* parent)
     shortcut(QKeySequence::Redo, [this] { redoEdit(); });
     shortcut(QKeySequence(Qt::Key_A), [this] { acceptSelection(); });
     shortcut(QKeySequence(Qt::Key_R), [this] { rejectSelection(); });
+    shortcut(QKeySequence(Qt::Key_Delete), [this] { rejectSelection(); });
+    shortcut(QKeySequence(Qt::SHIFT | Qt::Key_Delete), [this] { deleteSelectedBox(); });
     shortcut(QKeySequence(Qt::Key_N), [this] { stepDoubtful(1); });
     shortcut(QKeySequence(Qt::Key_F), [this] { toggleFrameComplete(); });
     shortcut(QKeySequence(Qt::SHIFT | Qt::Key_N), [this] { stepDoubtful(-1); });
@@ -245,12 +248,21 @@ ReviewPage::ReviewPage(QWidget* parent)
         }
     });
     connect(m_insightPanel, &InsightPanel::deleteRequested, this, [this](const QString& id) {
+        qint64 track = 0;
+        for (const auto& observation : m_currentObservations)
+            if (observation.id == id.toStdString())
+                track = observation.localTrackId;
+        const int others = track > 0 ? m_trackQuality.value(track).boxes - 1 : 0;
         if (m_annotationController && m_annotationController->erase(id.toStdString())) {
             const QString where = QStringLiteral("frame %1").arg(m_currentFrame);
             remember(QStringLiteral("Box deleted"), where);
             reopenFrame();
             annotationsEdited();
-            offerUndo(QStringLiteral("Box deleted"), QStringLiteral("One box on %1.").arg(where));
+            offerUndo(QStringLiteral("Box deleted from %1").arg(where),
+                      others > 0 ? QStringLiteral("Track %1 is still in %2. Press Delete to remove it from every frame.")
+                                       .arg(track)
+                                       .arg(others == 1 ? QStringLiteral("1 other frame") : QStringLiteral("%1 other frames").arg(others))
+                                 : QString());
         }
     });
     connect(m_insightPanel, &InsightPanel::undoRequested, this, [this] {
@@ -761,7 +773,7 @@ void ReviewPage::updateSequenceNavigator()
         entries.push_back({QStringLiteral("gt/gt.txt"), QString(), 0});
         for (int frame = 1; frame <= source.frameCount(); ++frame)
             entries.push_back({root.relativeFilePath(source.imagePath(frame)),
-                               locale.toString(frame), frame});
+                               locale.toString(frame), frame, source.imagePath(frame)});
         detail = QStringLiteral("Image frames  \u00b7  %1").arg(frameCount);
         break;
     }
@@ -773,7 +785,7 @@ void ReviewPage::updateSequenceNavigator()
             const QString name = QFileInfo(clip.path).fileName();
             entries.push_back({clips.size() > 1 ? QStringLiteral("%1.  %2").arg(index + 1).arg(name)
                                                 : name,
-                               media::formatDuration(clip.durationMs), clip.firstFrame});
+                               media::formatDuration(clip.durationMs), clip.firstFrame, clip.path});
         }
         detail = clips.size() > 1
                      ? QStringLiteral("%1 clips  \u00b7  %2  \u00b7  %3")
@@ -1788,21 +1800,25 @@ void ReviewPage::decideTracks(const QList<qint64>& tracks, bool accept)
                                              : QStringLiteral("%1 tracks").arg(tracks.size());
     m_reviewPanel->activityLog()->append(
         accept ? QStringLiteral("Accepted %1: %2 boxes verified").arg(which).arg(boxes)
-               : QStringLiteral("Rejected %1: %2 boxes deleted").arg(which).arg(boxes),
+               : QStringLiteral("Deleted %1 from every frame: %2 boxes").arg(which).arg(boxes),
         accept ? LogView::Kind::Success : LogView::Kind::Info);
     const QString detail = QStringLiteral("%1, %2 boxes").arg(which).arg(boxes);
     remember(accept ? QStringLiteral("Accepted") : QStringLiteral("Rejected"), detail);
     annotationsEdited(accept ? Edited::VerdictsOnly : Edited::Boxes);
     // Accepting is quick, frequent and visible; deleting deserves a way back.
     if (!accept)
-        offerUndo(QStringLiteral("Rejected %1").arg(which), QStringLiteral("%1 boxes deleted.").arg(boxes));
+        offerUndo(QStringLiteral("Deleted %1").arg(which),
+                  boxes == 1 ? QStringLiteral("It had 1 box.") : QStringLiteral("%1 boxes, from every frame.").arg(boxes));
 }
 
 void ReviewPage::showCanvasMenu(const QPoint& globalPosition, int track)
 {
     auto* view = m_reviewPanel->sequenceView();
     const bool editable = m_annotationController && m_annotationController->hasSession();
-    QMenu menu(this);
+    // The menu is about the frame on screen, so it has to stay there.
+    m_controller->stopPlayback();
+    QMenu* opened = aquatrack::ui::contextMenu(this);
+    QMenu& menu = *opened;
     if (track > 0) {
         // Right-click on a fish outside the selection picks just that fish.
         QList<qint64> tracks = m_insightPanel->selectedFrameTracks();
@@ -1814,7 +1830,7 @@ void ReviewPage::showCanvasMenu(const QPoint& globalPosition, int track)
         const QString what = single ? QStringLiteral("track %1").arg(track)
                                     : QStringLiteral("%1 selected tracks").arg(tracks.size());
         auto* accept = menu.addAction(QStringLiteral("Accept %1\tA").arg(what));
-        auto* reject = menu.addAction(QStringLiteral("Reject %1\tR").arg(what));
+        auto* reject = menu.addAction(QStringLiteral("Delete %1 from every frame\tDel").arg(what));
         accept->setEnabled(editable);
         reject->setEnabled(editable);
         connect(accept, &QAction::triggered, this, [this, tracks] { decideTracks(tracks, true); });
@@ -1827,7 +1843,7 @@ void ReviewPage::showCanvasMenu(const QPoint& globalPosition, int track)
                     boxId = QString::fromStdString(observation.id);
             menu.addSeparator();
             auto* relabel = menu.addAction(QStringLiteral("Relabel species…"));
-            auto* removeBox = menu.addAction(QStringLiteral("Delete this box only"));
+            auto* removeBox = menu.addAction(QStringLiteral("Delete the box in this frame only\tShift+Del"));
             auto* split = menu.addAction(QStringLiteral("Split track here (a different fish from this frame on)"));
             relabel->setEnabled(editable && !boxId.isEmpty());
             removeBox->setEnabled(editable && !boxId.isEmpty());
@@ -1853,29 +1869,29 @@ void ReviewPage::showCanvasMenu(const QPoint& globalPosition, int track)
         }
         menu.addSeparator();
     } else {
-        auto* draw = menu.addAction(QStringLiteral("Draw a box here\tB"));
-        draw->setEnabled(editable);
-        connect(draw, &QAction::triggered, this,
-                [view] { view->setTool(SequenceView::Tool::Draw); });
-        auto* clearSelection = menu.addAction(QStringLiteral("Clear selection"));
-        clearSelection->setEnabled(!m_insightPanel->selectedFrameTracks().isEmpty());
-        connect(clearSelection, &QAction::triggered, this, [this] { selectFish(0); });
+        const auto state = commandState();
+        auto* complete = menu.addAction(QStringLiteral("Frame complete\tF"), this, &ReviewPage::toggleFrameComplete);
+        complete->setCheckable(true);
+        complete->setChecked(state.frameComplete);
+        complete->setEnabled(editable);
+        menu.addAction(QStringLiteral("Select all fish in frame\tCtrl+A"), this, &ReviewPage::selectAllInFrame)
+            ->setEnabled(!m_currentObservations.empty());
+        menu.addAction(QStringLiteral("Clear selection"), this, [this] { selectFish(0); })
+            ->setEnabled(!m_insightPanel->selectedFrameTracks().isEmpty());
         menu.addSeparator();
-        auto* detect = menu.addAction(QStringLiteral("Detect && track…"));
-        connect(detect, &QAction::triggered, this, &ReviewPage::analyzeRequested);
-        auto* snapshot = menu.addAction(QStringLiteral("Save a snapshot of this frame"));
-        connect(snapshot, &QAction::triggered, m_reviewPanel, &ReviewPanel::snapshotRequested);
+        menu.addAction(QStringLiteral("Undo\tCtrl+Z"), this, &ReviewPage::undoEdit)->setEnabled(state.canUndo);
+        menu.addAction(QStringLiteral("Redo\tCtrl+Y"), this, &ReviewPage::redoEdit)->setEnabled(state.canRedo);
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Detect && track…"), this, &ReviewPage::analyzeRequested);
+        menu.addAction(QStringLiteral("Save a snapshot of this frame"), m_reviewPanel, &ReviewPanel::snapshotRequested);
         menu.addSeparator();
     }
-    auto* selectTool = menu.addAction(QStringLiteral("Select tool\tV"));
-    auto* drawTool = menu.addAction(QStringLiteral("Draw box tool\tB"));
-    selectTool->setCheckable(true);
-    drawTool->setCheckable(true);
-    selectTool->setChecked(view->tool() == SequenceView::Tool::Select);
-    drawTool->setChecked(view->tool() == SequenceView::Tool::Draw);
-    connect(selectTool, &QAction::triggered, this, [view] { view->setTool(SequenceView::Tool::Select); });
-    connect(drawTool, &QAction::triggered, this, [view] { view->setTool(SequenceView::Tool::Draw); });
-    menu.exec(globalPosition);
+    if (view->tool() == SequenceView::Tool::Draw)
+        menu.addAction(QStringLiteral("Stop drawing boxes\tV"), this, [view] { view->setTool(SequenceView::Tool::Select); });
+    else
+        menu.addAction(QStringLiteral("Draw a box\tB"), this, [view] { view->setTool(SequenceView::Tool::Draw); })
+            ->setEnabled(editable);
+    aquatrack::ui::popUp(opened, globalPosition);
 }
 
 void ReviewPage::selectFish(qint64 track)
@@ -2072,6 +2088,18 @@ void ReviewPage::refreshTrackQuality()
 void ReviewPage::refreshProgress()
 {
     const auto& all = allObservations();
+    QVector<aquatrack::ui::FrameReview> frames(std::max(0, m_sequenceFrames));
+    for (const auto& item : all)
+        if (item.frameIndex >= 1 && item.frameIndex <= frames.size()) {
+            auto& frame = frames[item.frameIndex - 1];
+            ++frame.boxes;
+            frame.left += !item.humanVerified;
+        }
+    if (m_repository && !m_videoId.empty())
+        for (const auto number : m_repository->completeFrames(m_videoId))
+            if (number >= 1 && number <= frames.size())
+                frames[number - 1].complete = true;
+    m_reviewPanel->setReviewLine(frames);
     if (all.empty())
         return;
     const auto verified = std::count_if(all.begin(), all.end(), [](const auto& item) { return item.humanVerified; });
@@ -2098,6 +2126,7 @@ void ReviewPage::rebuildAnalytics()
         m_insightPanel->setTrackEvidence(0, {});
         m_surveyPanel->setSpecies({});
         m_surveyPanel->setTotals({});
+        refreshProgress();  // the line along the timelines
         return;
     }
 

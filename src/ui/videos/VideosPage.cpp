@@ -9,6 +9,7 @@
 #include "ui/common/Glyphs.h"
 #include "ui/common/TableKit.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QComboBox>
 #include <QDesktopServices>
@@ -286,7 +287,6 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->setContextMenuPolicy(Qt::CustomContextMenu);
     m_table->horizontalHeader()->setHighlightSections(false);
     m_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_table->horizontalHeader()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
@@ -297,8 +297,6 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     connect(m_table, &QTableWidget::currentCellChanged, this,
             [this](int, int, int, int) { showDetail(); });
     connect(m_table, &QTableWidget::itemSelectionChanged, this, &VideosPage::updateSelectionActions);
-    connect(m_table, &QTableWidget::customContextMenuRequested, this,
-            [this](const QPoint& position) { showContextMenu(position, m_table); });
 
     m_grid = new MediaGrid(this);
     m_grid->setObjectName(QStringLiteral("mediaGrid"));
@@ -312,7 +310,6 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
     m_grid->setWordWrap(true);
     m_grid->setUniformItemSizes(true);
     m_grid->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_grid->setContextMenuPolicy(Qt::CustomContextMenu);
     // The grid mirrors the table's selection, so actions read one place.
     connect(m_grid, &QListWidget::itemSelectionChanged, this, [this] {
         const QSignalBlocker blocker(m_table);
@@ -332,8 +329,8 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
         showDetail();
         updateSelectionActions();
     });
-    connect(m_grid, &QListWidget::customContextMenuRequested, this,
-            [this](const QPoint& position) { showContextMenu(position, m_grid); });
+    for (QAbstractItemView* view : {static_cast<QAbstractItemView*>(m_table), static_cast<QAbstractItemView*>(m_grid)})
+        setContextMenu(view, [this](QMenu& menu, const QModelIndex& index) { fillMediaMenu(menu, index.row()); });
 
     const auto activate = [this] {
         const auto* entry = selectedEntry();
@@ -390,6 +387,23 @@ VideosPage::VideosPage(QWidget* parent) : QWidget(parent)
         const int frame = m_contents->item(item->row(), 0)->data(Qt::UserRole).toInt();
         if (frame > 0)
             emit reviewAtFrameRequested(m_folderPath, frame);
+    });
+    setContextMenu(m_contents, [this](QMenu& menu, const QModelIndex& index) {
+        const QString sequence = m_folderPath;
+        const QModelIndex first = index.siblingAtColumn(0);
+        const int frame = first.data(Qt::UserRole).toInt();
+        const QString file = first.data(Qt::UserRole + 1).toString();
+        if (frame > 0)
+            menu.addAction(QStringLiteral("Open in Review here"), this,
+                           [this, sequence, frame] { emit reviewAtFrameRequested(sequence, frame); });
+        if (!file.isEmpty()) {
+            menu.addAction(QStringLiteral("Show in folder"), this, [file] { showInFolder(file); });
+            menu.addAction(QStringLiteral("Copy file path"), this, [file] { copyText(QDir::toNativeSeparators(file)); });
+        }
+        menu.addSeparator();
+        if (media::classifyMedia(sequence) == media::MediaKind::VideoSequence)
+            menu.addAction(QStringLiteral("Edit sequence…"), this, [this, sequence] { emit editSequenceRequested(sequence); });
+        menu.addAction(QStringLiteral("Back to all videos"), this, &VideosPage::closeFolder);
     });
     folderColumn->addWidget(m_contents, 1);
 
@@ -900,6 +914,7 @@ QStringList VideosPage::selectedPaths() const
 void VideosPage::showSavedFilters()
 {
     QMenu menu(this);
+    roundMenu(&menu);
     auto preferences = viewPreferences();
     preferences->beginGroup(QStringLiteral("filters"));
     const QStringList names = preferences->childKeys();
@@ -954,41 +969,54 @@ void VideosPage::updateSelectionActions()
     emit selectionChanged(int(selectedVideoPaths().size()));
 }
 
-void VideosPage::showContextMenu(const QPoint& position, QWidget* view)
+void VideosPage::fillMediaMenu(QMenu& menu, int row)
 {
-    const auto* entry = selectedEntry();
-    if (!entry)
+    if (row < 0 || row >= m_visible.size()) {
+        menu.addAction(QStringLiteral("Add videos…"), this, &VideosPage::addMediaRequested);
+        menu.addAction(QStringLiteral("Add video folder…"), this, &VideosPage::addVideoFolderRequested);
+        menu.addAction(QStringLiteral("Add sequence folder…"), this, &VideosPage::addSequenceRequested);
+        menu.addSeparator();
+        auto* view = static_cast<QAbstractItemView*>(m_gridView->isChecked() ? static_cast<QWidget*>(m_grid) : m_table);
+        menu.addAction(QStringLiteral("Select all\tCtrl+A"), view, &QAbstractItemView::selectAll)
+            ->setEnabled(!m_visible.isEmpty());
         return;
-    QMenu menu(this);
-    const bool reviewable = media::isReviewable(entry->kind) && entry->metadata.error.isEmpty();
-    const QString path = entry->path;
-    menu.addAction(QStringLiteral("Open in review"), this, [this, path] { emit reviewRequested(path); })
-        ->setEnabled(reviewable);
-    menu.addAction(QStringLiteral("Detect && track fish"), this, [this, path] { emit analyzeRequested(path); })
-        ->setEnabled(reviewable);
-    if (isSequence(entry->kind))
-        menu.addAction(QStringLiteral("Browse contents"), this, [this, path] { openFolder(path); });
-    if (entry->kind == media::MediaKind::VideoSequence)
-        menu.addAction(QStringLiteral("Edit sequence..."), this,
-                       [this, path] { emit editSequenceRequested(path); });
+    }
+    // The row that was clicked; with several selected, only what applies to
+    // all of them.
+    const auto& entry = m_entries.at(m_visible.at(row));
+    const QString path = entry.path;
+    const bool missing = entry.kind == media::MediaKind::Missing;
+    QStringList chosen = selectedPaths();
+    if (!chosen.contains(path))
+        chosen = {path};
     const QStringList videos = selectedVideoPaths();
+    if (chosen.size() == 1) {
+        const bool reviewable = media::isReviewable(entry.kind) && entry.metadata.error.isEmpty();
+        menu.addAction(QStringLiteral("Open in Review"), this, [this, path] { emit reviewRequested(path); })
+            ->setEnabled(reviewable);
+        menu.addAction(QStringLiteral("Detect && track fish"), this, [this, path] { emit analyzeRequested(path); })
+            ->setEnabled(reviewable);
+        if (isSequence(entry.kind))
+            menu.addAction(QStringLiteral("Show its videos"), this, [this, path] { openFolder(path); });
+        if (entry.kind == media::MediaKind::VideoSequence)
+            menu.addAction(QStringLiteral("Edit sequence…"), this, [this, path] { emit editSequenceRequested(path); });
+    }
     if (!videos.isEmpty())
-        menu.addAction(QStringLiteral("New sequence from %1 video(s)...").arg(videos.size()),
+        menu.addAction(videos.size() == 1 ? QStringLiteral("New sequence from this video…")
+                                          : QStringLiteral("New sequence from %1 videos…").arg(videos.size()),
                        this, [this, videos] { emit createSequenceRequested(videos); });
     menu.addSeparator();
-    menu.addAction(QStringLiteral("Show in folder"), m_reveal, &QPushButton::click)
-        ->setEnabled(entry->kind != media::MediaKind::Missing);
-    if (!entry->insideProject && entry->kind != media::MediaKind::Missing)
-        menu.addAction(QStringLiteral("Copy into project folder"), this,
-                       [this, path] { emit copyIntoProjectRequested(path); });
-    QStringList removing = selectedPaths();
-    if (!removing.contains(path))
-        removing = {path};
-    menu.addAction(removing.size() > 1 ? QStringLiteral("Remove %1 items from project").arg(removing.size())
-                                       : QStringLiteral("Remove from project"),
-                   this, [this, removing] { emit removeMediaRequested(removing); });
-    QAbstractScrollArea* area = qobject_cast<QAbstractScrollArea*>(view);
-    menu.exec((area ? area->viewport() : view)->mapToGlobal(position));
+    if (chosen.size() == 1) {
+        menu.addAction(QStringLiteral("Show in folder"), this, [path] { showInFolder(path); })->setEnabled(!missing);
+        menu.addAction(QStringLiteral("Copy file path"), this, [path] { copyText(QDir::toNativeSeparators(path)); });
+        if (!entry.insideProject && !missing)
+            menu.addAction(QStringLiteral("Copy into project folder"), this,
+                           [this, path] { emit copyIntoProjectRequested(path); });
+        menu.addSeparator();
+    }
+    menu.addAction(chosen.size() > 1 ? QStringLiteral("Remove %1 items from project").arg(chosen.size())
+                                     : QStringLiteral("Remove from project"),
+                   this, [this, chosen] { emit removeMediaRequested(chosen); });
 }
 
 void VideosPage::openFolder(const QString& sequencePath)
@@ -1019,11 +1047,12 @@ void VideosPage::populateFolder()
     const QLocale locale = QLocale::system();
     m_contents->setRowCount(0);
     const auto addRow = [this](const QString& file, const QString& frames, const QString& duration,
-                               const QString& start, int frame, const QColor& colour) {
+                               const QString& start, int frame, const QColor& colour, const QString& path = {}) {
         const int row = m_contents->rowCount();
         m_contents->insertRow(row);
         auto* name = new QTableWidgetItem(file);
         name->setData(Qt::UserRole, frame);
+        name->setData(Qt::UserRole + 1, path);
         name->setToolTip(frame > 0 ? QStringLiteral("Double-click to open in Review at frame %1").arg(frame)
                                    : file);
         name->setForeground(colour);
@@ -1056,7 +1085,8 @@ void VideosPage::populateFolder()
                        clip.durationMs > 0 ? media::formatDuration(clip.durationMs) : QStringLiteral("—"),
                        QStringLiteral("frame %1  ·  %2")
                            .arg(locale.toString(first), media::formatDuration(start)),
-                       exists ? first : 0, exists ? palette::TextPrimary : palette::Danger);
+                       exists ? first : 0, exists ? palette::TextPrimary : palette::Danger,
+                       exists ? clip.path : QString());
                 first += std::max(0, clip.frameCount);
                 start += std::max<qint64>(0, clip.durationMs);
             }
@@ -1079,7 +1109,7 @@ void VideosPage::populateFolder()
                 addRow(root.relativeFilePath(sequence.imagePath(frame)), QStringLiteral("1"), QString(),
                        QStringLiteral("frame %1  ·  %2")
                            .arg(locale.toString(frame), media::formatDuration(milliseconds)),
-                       frame, palette::TextPrimary);
+                       frame, palette::TextPrimary, sequence.imagePath(frame));
             }
         }
     }

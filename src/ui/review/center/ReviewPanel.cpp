@@ -7,7 +7,12 @@
 #include "ui/common/Widgets.h"
 #include "ui/review/center/LogView.h"
 #include "ui/review/center/video/SequenceView.h"
+#include "ui/common/ContextMenu.h"
+#include "ui/review/center/ReviewLine.h"
 
+#include <QContextMenuEvent>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -176,7 +181,72 @@ class Scrubber final : public QSlider {
 public:
     using QSlider::QSlider;
 
+    void setReview(QVector<aquatrack::ui::FrameReview> frames)
+    {
+        m_review = std::move(frames);
+        update();
+    }
+
+    // The next frame after this one with a box to check, going round to the
+    // start; 0 when there is none.
+    [[nodiscard]] int nextToCheck() const
+    {
+        const auto count = m_review.size();
+        for (qsizetype step = 1; step <= count; ++step) {
+            const auto at = (value() - 1 + step) % count;
+            if (m_review[at].left > 0)
+                return int(at) + 1;
+        }
+        return 0;
+    }
+
 protected:
+    // What is left to check, with a knob where the video is.
+    void paintEvent(QPaintEvent* event) override
+    {
+        const bool known = std::any_of(m_review.cbegin(), m_review.cend(),
+                                       [](const auto& frame) { return frame.boxes > 0 || frame.complete; });
+        if (!isEnabled() || !known) {
+            QSlider::paintEvent(event);
+            return;
+        }
+        QPainter painter(this);
+        aquatrack::ui::paintReviewLine(painter, QRectF(kHandle / 2, height() / 2.0 - 5, width() - kHandle, 10), m_review);
+        const double x = kHandle / 2.0 + double(value() - minimum()) / std::max(1, maximum() - minimum()) * (width() - kHandle);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(palette::Accent, 3));
+        painter.setBrush(Qt::white);
+        painter.drawEllipse(QPointF(x, height() / 2.0), 6, 6);
+    }
+
+    bool event(QEvent* event) override
+    {
+        if (event->type() == QEvent::ToolTip && !m_review.isEmpty()) {
+            const auto* help = static_cast<QHelpEvent*>(event);
+            const int frame = std::clamp(frameAt(help->pos().x()), 1, int(m_review.size()));
+            QToolTip::showText(help->globalPos(),
+                               QStringLiteral("Frame %1: %2\nRed: to check   Amber: partly checked   Green: checked   Grey: no boxes")
+                                   .arg(QLocale::system().toString(frame), aquatrack::ui::reviewText(m_review[frame - 1])),
+                               this);
+            return true;
+        }
+        return QSlider::event(event);
+    }
+
+    void contextMenuEvent(QContextMenuEvent* event) override
+    {
+        if (!isEnabled())
+            return;
+        QMenu* menu = aquatrack::ui::contextMenu(this);
+        const int here = frameAt(event->pos().x());
+        menu->addAction(QStringLiteral("Go to frame %1").arg(QLocale::system().toString(here)), this,
+                        [this, here] { setValue(here); });
+        const int next = nextToCheck();
+        menu->addAction(QStringLiteral("Go to the next frame to check"), this, [this, next] { setValue(next); })
+            ->setEnabled(next > 0);
+        aquatrack::ui::popUp(menu, event->globalPos());
+    }
+
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() != Qt::LeftButton)
@@ -196,12 +266,15 @@ protected:
     }
 
 private:
-    void follow(const QMouseEvent* event)
+    static constexpr int kHandle = 12;  // its width in the style sheet
+
+    [[nodiscard]] int frameAt(int x) const
     {
-        constexpr int handle = 12;  // its width in the style sheet
-        setValue(QStyle::sliderValueFromPosition(minimum(), maximum(),
-                                                 int(event->position().x()) - handle / 2, width() - handle));
+        return QStyle::sliderValueFromPosition(minimum(), maximum(), x - kHandle / 2, width() - kHandle);
     }
+    void follow(const QMouseEvent* event) { setValue(frameAt(int(event->position().x()))); }
+
+    QVector<aquatrack::ui::FrameReview> m_review;
 };
 
 // The handle between the picture and the log: a short grip in the middle
@@ -435,6 +508,25 @@ ReviewPanel::ReviewPanel(QWidget* parent) : QWidget(parent)
     connect(m_eventTable, &QTableWidget::cellClicked, this, [this](int row, int) {
         if (auto* item = m_eventTable->item(row, 0))
             emit timestampRequested(item->data(Qt::UserRole).toLongLong());
+    });
+    aquatrack::ui::setContextMenu(m_eventTable, [this](QMenu& menu, const QModelIndex& index) {
+        const auto textOf = [this](int row) {
+            QStringList cells;
+            for (int column = 0; column < m_eventTable->columnCount(); ++column)
+                cells << (m_eventTable->item(row, column) ? m_eventTable->item(row, column)->text() : QString());
+            return cells.join(QLatin1Char('\t'));
+        };
+        if (index.isValid()) {
+            const qint64 at = index.siblingAtColumn(0).data(Qt::UserRole).toLongLong();
+            menu.addAction(QStringLiteral("Go to this event"), this, [this, at] { emit timestampRequested(at); });
+            menu.addSeparator();
+            menu.addAction(QStringLiteral("Copy event"), this, [text = textOf(index.row())] { aquatrack::ui::copyText(text); });
+        }
+        QStringList all;
+        for (int row = 0; row < m_eventTable->rowCount(); ++row)
+            all << textOf(row);
+        if (all.size() > 1)
+            menu.addAction(QStringLiteral("Copy all events"), this, [all] { aquatrack::ui::copyText(all.join(QLatin1Char('\n'))); });
     });
     m_tabs->addTab(QStringLiteral("Events"));
     m_tabPages->addWidget(m_eventTable);
@@ -905,6 +997,7 @@ QWidget* ReviewPanel::buildTransport()
     m_resolution->setObjectName(QStringLiteral("playbackResolution"));
     m_resolution->setFocusPolicy(Qt::TabFocus);
     auto* sizes = new QMenu(m_resolution);
+    aquatrack::ui::roundMenu(sizes);
     // Filled when opened: the sizes depend on the video.
     connect(sizes, &QMenu::aboutToShow, this, [this, sizes] {
         sizes->clear();
@@ -1034,6 +1127,12 @@ void ReviewPanel::setEventsTable(const std::vector<analytics::SurveyEvent>& even
     }
     m_tabs->setTabText(1, events.empty() ? QStringLiteral("Events")
                                          : QStringLiteral("Events (%1)").arg(events.size()));
+}
+
+void ReviewPanel::setReviewLine(const QVector<aquatrack::ui::FrameReview>& frames)
+{
+    static_cast<Scrubber*>(m_frameSlider)->setReview(frames);
+    m_activity->setReview(frames);
 }
 
 void ReviewPanel::clearAnalytics()

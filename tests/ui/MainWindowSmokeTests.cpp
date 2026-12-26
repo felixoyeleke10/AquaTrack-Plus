@@ -147,6 +147,20 @@ int main(int argc, char *argv[]) {
     auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name));
     requireTest(button != nullptr && button->isVisible(), "first run offers a project button");
   }
+  // Every list and table answers a right click, on every page.
+  for (auto *view : window.findChildren<QAbstractItemView *>()) {
+    if (qobject_cast<QHeaderView *>(view) || view->window() != &window)
+      continue;  // (drop-down lists are windows of their own)
+    // Only a legend: nothing in it can be picked.
+    if (view->selectionMode() == QAbstractItemView::NoSelection)
+      continue;
+    if (view->contextMenuPolicy() != Qt::CustomContextMenu)
+      std::cerr << "no right-click menu: " << view->objectName().toStdString() << " / "
+                << view->accessibleName().toStdString() << " in "
+                << view->parentWidget()->metaObject()->className() << "\n";
+    requireTest(view->contextMenuPolicy() == Qt::CustomContextMenu, "a list without a right-click menu");
+  }
+
   // Review: icon buttons that say their name on hover, with nothing running
   // off a small window.
   emit dock->pageRequested(2);

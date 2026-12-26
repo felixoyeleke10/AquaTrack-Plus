@@ -2,6 +2,7 @@
 
 #include "ui/common/Glyphs.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QHeaderView>
 #include <QMenu>
@@ -123,6 +124,7 @@ void setUpTable(QTableWidget* table, const QString& id, const QList<int>& number
     header->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(header, &QWidget::customContextMenuRequested, table, [table, header](const QPoint& at) {
         QMenu menu(table);
+        roundMenu(&menu);
         fillMenu(&menu, table);
         menu.exec(header->mapToGlobal(at));
     });
@@ -136,6 +138,7 @@ QPushButton* tableOptionsButton(QTableWidget* table, QWidget* parent)
     button->setFixedSize(36, 32);
     QObject::connect(button, &QPushButton::clicked, table, [table, button] {
         QMenu menu(button);
+        roundMenu(&menu);
         fillMenu(&menu, table);
         menu.exec(button->mapToGlobal(QPoint(0, button->height() + 4)));
     });

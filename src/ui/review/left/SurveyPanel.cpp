@@ -4,7 +4,10 @@
 #include "ui/common/SectionHeader.h"
 #include "ui/common/SectionSorter.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
+#include <QDir>
+#include <QMenu>
 #include <QComboBox>
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -30,6 +33,7 @@ constexpr int kFewestEntries = 4;  // shown even in a short window
 constexpr int kMostEntries = 10;   // longer lists scroll, however tall the window
 constexpr int kMargin = 16;        // one left edge for titles and what is under them
 constexpr int kTrailingRole = Qt::UserRole + 1;
+constexpr int kPathRole = Qt::UserRole + 20;
 
 // A layout-only container; plain QWidgets otherwise take the canvas colour.
 QWidget* bare(QWidget* parent)
@@ -155,6 +159,24 @@ SurveyPanel::SurveyPanel(QWidget* parent) : QFrame(parent)
         if (frame > 0)
             emit sequenceFileRequested(frame);
     });
+    // The row in blue is the clip on screen, so a right click leaves it be.
+    aquatrack::ui::setContextMenu(
+        m_sequenceFiles,
+        [this](QMenu& menu, const QModelIndex& index) {
+            if (!index.isValid())
+                return;
+            const int frame = index.data(Qt::UserRole).toInt();
+            const QString path = index.data(kPathRole).toString();
+            if (frame > 0)
+                menu.addAction(QStringLiteral("Go to this clip"), this, [this, frame] { emit sequenceFileRequested(frame); });
+            if (path.isEmpty())
+                return;
+            menu.addAction(QStringLiteral("Show in folder"), this, [path] { aquatrack::ui::showInFolder(path); });
+            menu.addSeparator();
+            menu.addAction(QStringLiteral("Copy file path"), this,
+                           [path] { aquatrack::ui::copyText(QDir::toNativeSeparators(path)); });
+        },
+        aquatrack::ui::RightClick::LeavesSelection);
     sequenceBody->addWidget(m_sequenceFiles);
     addSection(QStringLiteral("sequence"), QStringLiteral("Sequence"), sequenceCard, column, content);
 
@@ -300,6 +322,7 @@ void SurveyPanel::setSequence(const QString& name, const QString& location, cons
         auto* item = new QListWidgetItem(entry.label, m_sequenceFiles);
         item->setData(Qt::UserRole, entry.frame);
         item->setData(kTrailingRole, entry.trailing);
+        item->setData(kPathRole, entry.path);
         item->setToolTip(entry.frame > 0
                              ? QStringLiteral("%1\nClick to jump to frame %2")
                                    .arg(entry.label, QLocale::system().toString(entry.frame))

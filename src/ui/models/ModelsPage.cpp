@@ -5,6 +5,7 @@
 #include "ui/common/Glyphs.h"
 #include "ui/common/TableKit.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QHash>
 #include <QComboBox>
@@ -209,6 +210,24 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
     filters->addWidget(tableOptionsButton(m_table, this));
     connect(m_table, &QTableWidget::currentCellChanged, this,
             [this](int row, int, int, int) { showDetail(row); });
+    setContextMenu(m_table, [this](QMenu& menu, const QModelIndex& index) {
+        const auto* entry = index.isValid() ? selectedEntry() : nullptr;
+        if (!entry) {
+            menu.addAction(QStringLiteral("Import training runs…"), this, &ModelsPage::importRunsRequested);
+            menu.addAction(QStringLiteral("Import model weights…"), this, &ModelsPage::importWeightsRequested);
+            menu.addSeparator();
+            menu.addAction(QStringLiteral("Refresh models"), this, &ModelsPage::refreshRequested);
+            return;
+        }
+        const QString id = QString::fromStdString(entry->manifest.id);
+        const QString manifest = entry->manifestPath;
+        // (The button in the details says why when it cannot be done.)
+        menu.addAction(m_activate->text(), this, [this, id] { emit activeDetectorRequested(id); })
+            ->setEnabled(m_activate->isEnabled());
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Show in folder"), this, [manifest] { showInFolder(manifest); });
+        menu.addAction(QStringLiteral("Copy model ID"), this, [id] { copyText(id); });
+    });
     listColumn->addWidget(m_table, 1);
 
     // Warnings live in their own card rather than being appended to the list
@@ -230,6 +249,7 @@ ModelsPage::ModelsPage(QWidget* parent) : QWidget(parent)
     m_warningList->setMaximumHeight(96);
     m_warningList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_warningList->setWordWrap(true);
+    offerCopy(m_warningList);
     warningBody->addWidget(m_warningList);
     m_warningCard->hide();
     listColumn->addWidget(m_warningCard);

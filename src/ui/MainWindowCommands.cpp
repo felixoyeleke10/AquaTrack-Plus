@@ -19,6 +19,7 @@
 #include "ui/navigation/NavigationDock.h"
 #include "ui/review/ReviewPage.h"
 #include "ui/videos/VideosPage.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QAction>
 #include <QMenu>
@@ -128,7 +129,12 @@ void MainWindow::buildCommands() {
                         [this] { m_review->splitSelectedTrackHere(); });
   auto *relabel = command(QStringLiteral("relabel"), QStringLiteral("Relabel species…"), Glyph::Relabel,
                           {}, [this] { m_review->relabelSelectedBox(); });
-  auto *deleteBox = command(QStringLiteral("deleteBox"), QStringLiteral("Delete box"), Glyph::Trash, {},
+  reject->setToolTip(QStringLiteral("Reject track (R): it is not a fish, so delete it from every frame"));
+  auto *deleteTrack = command(QStringLiteral("deleteTrack"), QStringLiteral("Delete track"), Glyph::Trash,
+                              QStringLiteral("Del"), [this] { m_review->rejectSelection(); });
+  deleteTrack->setToolTip(QStringLiteral("Delete track (Del): remove this ID from every frame"));
+  auto *deleteBox = command(QStringLiteral("deleteBox"), QStringLiteral("Delete box in this frame only"),
+                            Glyph::Trash, QStringLiteral("Shift+Del"),
                             [this] { m_review->deleteSelectedBox(); });
   auto *saveEdits = command(QStringLiteral("saveEdits"), QStringLiteral("Save edits now"), Glyph::Save,
                             QStringLiteral("Ctrl+S"), [this] { m_review->saveEdits(); });
@@ -276,7 +282,7 @@ void MainWindow::buildCommands() {
   edit->addSeparator();
   edit->addActions({accept, reject, split, frameComplete});
   edit->addSeparator();
-  edit->addActions({relabel, deleteBox});
+  edit->addActions({relabel, deleteTrack, deleteBox});
   edit->addSeparator();
   edit->addActions({saveEdits, settings});
   auto *selection = bar->addMenu(QStringLiteral("Selection"));
@@ -295,11 +301,8 @@ void MainWindow::buildCommands() {
   view->addAction(fullScreen);
   auto *helpMenu = bar->addMenu(QStringLiteral("Help"));
   helpMenu->addActions({help, shortcuts});
-  // Rounded menus: without this the square window shows at the corners.
-  for (auto *menu : bar->findChildren<QMenu *>(Qt::FindDirectChildrenOnly)) {
-    menu->setWindowFlags(menu->windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
-    menu->setAttribute(Qt::WA_TranslucentBackground);
-  }
+  for (auto *menu : bar->findChildren<QMenu *>(Qt::FindDirectChildrenOnly))
+    aquatrack::ui::roundMenu(menu);
   m_header->setMenuBar(bar);
 
   // ---- Each page's command bar ----------------------------------------------
@@ -316,7 +319,7 @@ void MainWindow::buildCommands() {
   // & track keeps its split button in the Review header, which also picks
   // the model; the snapshot camera sits with the video's transport.)
   m_pageCommands[int(Page::Review)] = {selectTool,       drawTool,     nullptr, accept,  reject,
-                                       split,            deleteBox,    relabel, nullptr, frameComplete,
+                                       split,            deleteTrack,  relabel, nullptr, frameComplete,
                                        exportTraining,   nullptr,      undo,    redo,    nullptr,
                                        previousDoubtful, nextDoubtful, nullptr, importAnnotations};
   m_pageCommands[int(Page::Analytics)] = {exportSummary};
@@ -356,7 +359,7 @@ void MainWindow::refreshCommandState() {
   const bool editing = onReview && state.editable;
   enable("undo", editing && state.canUndo);
   enable("redo", editing && state.canRedo);
-  for (const char *id : {"accept", "reject"})
+  for (const char *id : {"accept", "reject", "deleteTrack"})
     enable(id, editing && state.selected > 0);
   enable("split", editing && state.selected == 1);
   enable("relabel", editing && state.boxSelected);
@@ -392,6 +395,7 @@ void MainWindow::refreshCommandState() {
   };
   rename("accept", QStringLiteral("Accept %1\tA").arg(what));
   rename("reject", QStringLiteral("Reject %1\tR").arg(what));
+  rename("deleteTrack", QStringLiteral("Delete %1\tDel").arg(what));
 }
 
 void MainWindow::showShortcuts() {
@@ -409,7 +413,8 @@ void MainWindow::showShortcuts() {
           "<b>Review: fish</b><br>"
           "V select tool &nbsp;·&nbsp; B draw box tool (each box is a new fish) &nbsp;·&nbsp; Esc cancel a drag<br>"
           "Click a fish to select it; Shift or Ctrl+click to add or remove one<br>"
-          "A accept &nbsp;·&nbsp; R reject (the selection) &nbsp;·&nbsp; Delete rejects in the queue<br>"
+          "A accept &nbsp;·&nbsp; R or Delete removes the selected IDs from every frame<br>"
+          "Shift+Delete removes only the box in this frame<br>"
           "N / Shift+N next / previous doubtful track &nbsp;·&nbsp; Ctrl+A select every fish in frame<br>"
           "F frame complete (every fish boxed and checked: its picture is saved for training)<br>"
           "Ctrl+Z undo &nbsp;·&nbsp; Ctrl+Y redo &nbsp;·&nbsp; Ctrl+S save now (edits also save "
