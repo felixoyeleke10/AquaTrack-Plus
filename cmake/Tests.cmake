@@ -237,6 +237,12 @@ target_include_directories(aquatrack-duplicate-tracks-tests PRIVATE tests/unit/n
 target_link_libraries(aquatrack-duplicate-tracks-tests PRIVATE aquatrack-application)
 add_test(NAME AquaTrackDuplicateTracks COMMAND aquatrack-duplicate-tracks-tests)
 
+add_executable(aquatrack-watched-frames-tests
+    tests/unit/native/WatchedFramesTests.cpp tests/unit/native/TestSupport.h)
+target_include_directories(aquatrack-watched-frames-tests PRIVATE tests/unit/native)
+target_link_libraries(aquatrack-watched-frames-tests PRIVATE aquatrack-application)
+add_test(NAME AquaTrackWatchedFrames COMMAND aquatrack-watched-frames-tests)
+
 add_executable(aquatrack-duplicate-review-tests
     tests/ui/DuplicateReviewTests.cpp tests/unit/native/TestSupport.h)
 target_include_directories(aquatrack-duplicate-review-tests PRIVATE tests/unit/native)

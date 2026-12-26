@@ -1029,6 +1029,7 @@ void MainWindow::importModelCandidates(
 void MainWindow::openDatasets(const QString &directory) {
   m_datasetController->scan(directory);
   m_appState->setCurrentPage(Page::Datasets);
+  m_datasets->showProjectFrames(false);
 }
 
 void MainWindow::openProject(const QString &path) { openProjectFile(path); }
@@ -1491,6 +1492,9 @@ void MainWindow::editVideoSequence(const QString &folder) {
                          QStringLiteral("The sequence was saved, but its annotations could not be "
                                         "updated: %1")
                              .arg(error));
+  m_review->moveWatched(oldName, name, [&](int frame) {
+    return aquatrack::application::remapSequenceFrame(frame, before.clips, after);
+  });
 
   // Where review last stopped follows its clip too.
   const QString projectFile = m_projectController->projectPath();

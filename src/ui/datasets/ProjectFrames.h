@@ -35,6 +35,7 @@ public:
     void refresh();
     // One line for the page's header.
     [[nodiscard]] QString summary() const { return m_summary; }
+    [[nodiscard]] int count() const { return int(m_found.frames.size()); }
 
 signals:
     void summaryChanged();

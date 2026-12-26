@@ -176,7 +176,7 @@ ProjectFrames::ProjectFrames(QWidget* parent) : QWidget(parent), m_sources(std::
     // ---- Which frames
     auto* filters = new QHBoxLayout;
     filters->setSpacing(8);
-    filters->addWidget(segmentedSwitch({QStringLiteral("This project"), QStringLiteral("Dataset folders")}, 0, this,
+    filters->addWidget(segmentedSwitch({QStringLiteral("Annotated frames"), QStringLiteral("Other datasets")}, 0, this,
                                        [this](int) { emit foldersRequested(); }));
     m_state = new QComboBox(this);
     m_state->setObjectName(QStringLiteral("frameState"));

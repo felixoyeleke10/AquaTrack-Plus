@@ -5,6 +5,7 @@
 #include "data/observations/JsonObservationRepository.h"
 #include "ui/AppTheme.h"
 #include "ui/datasets/ProjectFrames.h"
+#include "ui/datasets/DatasetsPage.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -110,5 +111,16 @@ int main(int argc, char* argv[])
     requireTest(waitFor([&] { return view.summary().startsWith("2 of the 20"); }), "the page follows the marks");
     state->setCurrentIndex(state->findData(int(FrameState::Ready)));
     requireTest(grid->count() == 2, "both are ready");
+
+    // The other tab points here.
+    DatasetsPage page;
+    page.resize(1200, 700);
+    page.show();
+    page.projectFrames()->setProject({video}, storePath, root.filePath("training"));
+    page.showProjectFrames(false);
+    auto* mine = page.findChild<QPushButton*>("showAnnotatedFrames");
+    requireTest(waitFor([&] { return mine->isVisible(); }), "offers the frames that were annotated");
+    mine->click();
+    requireTest(page.projectFrames()->isVisible(), "and shows them");
     return 0;
 }

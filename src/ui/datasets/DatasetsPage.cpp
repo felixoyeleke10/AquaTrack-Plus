@@ -223,7 +223,10 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     m_sources = new QStackedWidget(this);
     m_frames = new ProjectFrames(m_sources);
     connect(m_frames, &ProjectFrames::foldersRequested, this, [this] { showProjectFrames(false); });
-    connect(m_frames, &ProjectFrames::summaryChanged, this, &DatasetsPage::updateHeader);
+    connect(m_frames, &ProjectFrames::summaryChanged, this, [this] {
+        updateHeader();
+        updateEmpty();
+    });
     m_sources->addWidget(m_frames);
     auto* folders = new QWidget(m_sources);
     folders->setProperty("role", "bare");
@@ -238,7 +241,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     filters->setContentsMargins(0, 0, 0, 0);
     filters->setSpacing(8);
 
-    filters->addWidget(segmentedSwitch({QStringLiteral("This project"), QStringLiteral("Dataset folders")}, 1, this,
+    filters->addWidget(segmentedSwitch({QStringLiteral("Annotated frames"), QStringLiteral("Other datasets")}, 1, this,
                                        [this](int) { showProjectFrames(true); }));
     m_search = new QLineEdit(this);
     m_search->setPlaceholderText(QStringLiteral("Search name, path or class"));
@@ -324,21 +327,27 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
     m_tableEmpty->setProperty("role", "bare");
     auto* emptyColumn = new QVBoxLayout(m_tableEmpty);
     emptyColumn->setSpacing(8);
-    auto* emptyTitle = typedLabel(QStringLiteral("No folder chosen yet"), "title", m_tableEmpty);
-    emptyTitle->setAlignment(Qt::AlignCenter);
-    auto* emptyText = typedLabel(
-        QStringLiteral("Choose a folder with labelled images. AquaTrack+ looks through it for\n"
-                       "BrackishMOT sequences (seqinfo.ini) and YOLO datasets (data.yaml)."),
-        "small", m_tableEmpty);
-    emptyText->setAlignment(Qt::AlignCenter);
-    auto* choose = textButton(QStringLiteral("Choose folder"), m_tableEmpty, "primary");
-    choose->setObjectName(QStringLiteral("chooseDatasetFolder"));
-    setLabelIcon(choose, Glyph::Files, 15, palette::OnAccent, palette::OnAccent);
-    connect(choose, &QPushButton::clicked, this, &DatasetsPage::scanRequested);
-    emptyColumn->addWidget(emptyTitle);
-    emptyColumn->addWidget(emptyText);
+    m_emptyTitle = typedLabel(QString(), "title", m_tableEmpty);
+    m_emptyTitle->setObjectName(QStringLiteral("datasetsEmptyTitle"));
+    m_emptyTitle->setAlignment(Qt::AlignCenter);
+    m_emptyText = typedLabel(QString(), "small", m_tableEmpty);
+    m_emptyText->setAlignment(Qt::AlignCenter);
+    m_showFrames = textButton(QStringLiteral("Show my annotated frames"), m_tableEmpty, "primary");
+    m_showFrames->setObjectName(QStringLiteral("showAnnotatedFrames"));
+    connect(m_showFrames, &QPushButton::clicked, this, [this] { showProjectFrames(true); });
+    m_chooseFolder = textButton(QStringLiteral("Choose folder…"), m_tableEmpty);
+    m_chooseFolder->setObjectName(QStringLiteral("chooseDatasetFolder"));
+    connect(m_chooseFolder, &QPushButton::clicked, this, &DatasetsPage::scanRequested);
+    emptyColumn->addWidget(m_emptyTitle);
+    emptyColumn->addWidget(m_emptyText);
     emptyColumn->addSpacing(8);
-    emptyColumn->addWidget(choose, 0, Qt::AlignHCenter);
+    auto* emptyActions = new QHBoxLayout;
+    emptyActions->setSpacing(8);
+    emptyActions->addStretch();
+    emptyActions->addWidget(m_showFrames);
+    emptyActions->addWidget(m_chooseFolder);
+    emptyActions->addStretch();
+    emptyColumn->addLayout(emptyActions);
     auto* viewportLayout = new QVBoxLayout(m_table->viewport());
     viewportLayout->addWidget(m_tableEmpty, 0, Qt::AlignCenter);
 
@@ -401,6 +410,7 @@ DatasetsPage::DatasetsPage(QWidget* parent) : QWidget(parent)
 
     // ---- Detail panel ---------------------------------------------------
     auto* detailCard = card(this);
+    m_detailCard = detailCard;
     detailCard->setFixedWidth(340);
     auto* detailOuter = new QVBoxLayout(detailCard);
     detailOuter->setContentsMargins(0, 0, 0, 0);
@@ -525,14 +535,49 @@ void DatasetsPage::showProjectFrames(bool project)
 
 void DatasetsPage::updateHeader()
 {
-    m_rootLabel->setText(m_sources->currentIndex() == 0 ? m_frames->summary() : m_rootText);
+    m_rootLabel->setText(m_sources->currentIndex() == 0 ? m_frames->summary()
+                         : m_rootText.isEmpty()         ? QStringLiteral("Labelled images made outside this project")
+                                                        : m_rootText);
+}
+
+void DatasetsPage::updateEmpty()
+{
+    if (!m_detailCard)
+        return;  // still being built
+    const bool empty = m_datasets.isEmpty();
+    m_tableEmpty->setVisible(empty);
+    for (QWidget* part : std::initializer_list<QWidget*>{m_search, m_formatFilter, m_listViewButton, m_gridViewButton,
+                                                        m_detailCard, m_table->horizontalHeader()})
+        part->setVisible(!empty);
+    m_views->setCurrentWidget(!empty && m_gridViewButton->isChecked() ? static_cast<QWidget*>(m_grid) : m_table);
+    if (!empty)
+        return;
+    const int frames = m_frames->count();
+    m_showFrames->setVisible(frames > 0);
+    m_emptyTitle->setText(m_rootText.isEmpty() ? QStringLiteral("No other datasets yet")
+                                               : QStringLiteral("No datasets found in that folder"));
+    QString text = QStringLiteral("This tab is for labelled images made outside this project:\n"
+                                  "BrackishMOT sequences (seqinfo.ini) and YOLO datasets (data.yaml).");
+    if (frames > 0)
+        text += QStringLiteral("\n\nThe %1 you annotated in this project %2 under Annotated frames.")
+                    .arg(frames == 1 ? QStringLiteral("frame") : QStringLiteral("%1 frames").arg(grouped(frames)),
+                         frames == 1 ? QStringLiteral("is") : QStringLiteral("are"));
+    m_emptyText->setText(text);
+}
+
+void DatasetsPage::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    if (m_datasets.isEmpty())
+        showProjectFrames(true);  // where there is something to see
 }
 
 void DatasetsPage::setGridView(bool grid)
 {
-    m_views->setCurrentWidget(grid ? static_cast<QWidget*>(m_grid) : m_table);
     m_listViewButton->setChecked(!grid);
     m_gridViewButton->setChecked(grid);
+    m_views->setCurrentWidget(grid ? static_cast<QWidget*>(m_grid) : m_table);
+    updateEmpty();
     for (auto* button : {m_listViewButton, m_gridViewButton}) {
         const bool active = button->isChecked();
         button->setProperty("role", active ? "toolActive" : "tool");
@@ -747,7 +792,7 @@ void DatasetsPage::setCatalog(const QString& root, const data::CatalogScanResult
         m_pendingSelection = current->id;
     m_visible.clear();
     m_datasets = result.datasets;
-    m_rootText = root.isEmpty() ? QStringLiteral("No folder chosen yet") : root;
+    m_rootText = root;
     updateHeader();
 
     m_warningList->clear();
@@ -835,7 +880,7 @@ void DatasetsPage::applyFilter()
     }
     m_table->setSortingEnabled(true);
 
-    m_tableEmpty->setVisible(m_datasets.isEmpty());
+    updateEmpty();
     if (m_datasets.isEmpty()) {
         m_summary->setText(QString());
     } else {

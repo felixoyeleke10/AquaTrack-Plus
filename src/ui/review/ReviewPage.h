@@ -3,6 +3,7 @@
 #include "ui/review/left/SurveyPanel.h"
 #include "analytics/SurveyAnalytics.h"
 #include "application/DuplicateTracks.h"
+#include "application/WatchedFrames.h"
 #include "application/ProjectHistory.h"
 #include "application/AnalysisRunner.h"
 #include "application/FootageReuse.h"
@@ -22,6 +23,7 @@
 #include <atomic>
 #include <memory>
 #include <optional>
+#include <functional>
 #include <set>
 #include <vector>
 
@@ -159,6 +161,9 @@ public:
                                    std::vector<aquatrack::domain::Observation> observations,
                                    const std::set<std::int64_t>& completeFrames,
                                    QString* error = nullptr);
+    // What was watched follows the sequence's clips too: `place` gives each
+    // frame's new number, 0 when it is gone.
+    void moveWatched(const QString& fromId, const QString& toId, const std::function<int(int)>& place);
 
     [[nodiscard]] bool hasUnsavedAnnotations() const;
     // Asks to save, discard or cancel when there are unsaved annotation
@@ -243,6 +248,8 @@ private:
     void remember(const QString& action, const QString& detail) const;
     // The reviewer has looked at every box from `first` to `last`.
     void markPartReviewed(int first, int last, const QString& name);
+    void forgetWatched(int first, int last);
+    void saveWatched();
     // Says what was done and offers to take it back, until the next edit.
     void offerUndo(const QString& title, const QString& text);
     // Every box of the fish shown in the evidence card, to the right rail.
@@ -327,6 +334,8 @@ private:
     std::vector<aquatrack::domain::Observation> m_currentObservations;
     std::vector<aquatrack::analytics::IdSwitchCandidate> m_idSwitches;
     aquatrack::application::DuplicateAnswers m_duplicateAnswers;
+    aquatrack::application::WatchedFrames m_watched;
+    QTimer* m_watchedSave = nullptr;
     QTimer* m_analyticsLater = nullptr;
     // frame -> indices into allObservations(); rebuilt whenever it changes.
     QHash<int, QVector<int>> m_frameIndex;

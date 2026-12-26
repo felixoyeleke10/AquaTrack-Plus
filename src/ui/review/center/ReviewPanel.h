@@ -70,6 +70,8 @@ public:
     // slider; `parts` are the clips, for the words under it.
     void setReviewLine(const QVector<aquatrack::ui::FrameReview>& frames,
                        const QVector<aquatrack::ui::ReviewPart>& parts);
+    // This frame has now been seen: its place on the line turns green.
+    void setFrameWatched(int frame);
     // Heights of the panels under the picture (0 = collapsed). Applied once
     // the panel has been laid out, so they are absolute, not shares.
     struct PanelHeights {
@@ -98,6 +100,8 @@ signals:
     void frameCompleteRequested();
     // Every box from `first` to `last` was looked at and is right.
     void partReviewed(int first, int last, QString name);
+    // Red again: the reviewer wants to watch it once more.
+    void partForgotten(int first, int last);
     // The reviewer dragged a panel's edge.
     void panelHeightsChanged();
     // The reviewer folded or unfolded a panel.

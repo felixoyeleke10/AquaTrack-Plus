@@ -374,6 +374,11 @@ ReviewPage::ReviewPage(QWidget* parent)
         offerUndo(QStringLiteral("Tracks accepted"), batch + QLatin1Char('.'));
     });
     connect(m_reviewPanel, &ReviewPanel::partReviewed, this, &ReviewPage::markPartReviewed);
+    connect(m_reviewPanel, &ReviewPanel::partForgotten, this, &ReviewPage::forgetWatched);
+    m_watchedSave = new QTimer(this);
+    m_watchedSave->setSingleShot(true);
+    m_watchedSave->setInterval(5000);
+    connect(m_watchedSave, &QTimer::timeout, this, &ReviewPage::saveWatched);
     connect(m_reviewPanel, &ReviewPanel::timestampRequested, this, [this](qint64 milliseconds) {
         if (m_controller->isLoaded())
             m_controller->setFrame(frameForTimestamp(milliseconds));
@@ -448,6 +453,7 @@ ReviewPage::ReviewPage(QWidget* parent)
 
 ReviewPage::~ReviewPage()
 {
+    (void)m_watched.save();
     m_filmstripGeneration->fetch_add(1);
     m_thumbnailPool.clear();
     m_thumbnailPool.waitForDone();
@@ -602,6 +608,7 @@ bool ReviewPage::migrateAnnotations(const QString& fromId, const QString& toId, 
             *error = QString::fromStdString(message);
         return false;
     }
+    moveWatched(fromId, toId, [](int frame) { return frame; });
     return true;
 }
 
@@ -1073,6 +1080,8 @@ bool ReviewPage::setObservationStore(const QString& path, QString* error)
     }
     m_annotationController.reset();
     m_repository = std::move(repository);
+    saveWatched();  // the project before this one
+    m_watched.open(QFileInfo(path).dir().filePath(QStringLiteral("watched.json")));
     m_duplicateAnswers.open(QFileInfo(path).dir().filePath(QStringLiteral("not_duplicates.json")));
     m_annotationController =
         std::make_unique<aquatrack::application::AnnotationController>(*m_repository);
@@ -1150,6 +1159,18 @@ QHash<int, QVector<QPointF>> ReviewPage::trailsFor(int frame) const
 void ReviewPage::displayFrame(const QImage& image, QVector<aquatrack::GroundTruth> annotations,
                               int frame, int total)
 {
+    // Played or stepped through, with the boxes showing: looked at. Jumping
+    // about the slider is not.
+    const bool followed = m_currentFrame > 0 && std::abs(frame - m_currentFrame) == 1;
+    if ((m_controller->isPlaying() || followed) && m_surveyPanel->filters().showDetections) {
+        // The frame it started from was on screen all along.
+        for (const int seen : {followed ? m_currentFrame : frame, frame})
+            if (m_watched.mark(QString::fromStdString(m_videoId), seen)) {
+                m_reviewPanel->setFrameWatched(seen);
+                if (!m_watchedSave->isActive())
+                    m_watchedSave->start();
+            }
+    }
     m_currentFrame = frame;
     m_currentImage = image;
     m_annotations = std::move(annotations);
@@ -1328,6 +1349,7 @@ void ReviewPage::applyReuse()
     std::string message;
     syncTraining(m_repository->completeFrames(m_videoId));
     (void)m_repository->clearCompleteFrames(m_videoId, message);
+    m_watched.clear(QString::fromStdString(m_videoId));
     if (!m_repository->replaceObservationsForVideo(m_videoId, plan.observations, message)) {
         aquatrack::ui::notify::warning(this, QStringLiteral("Could not reuse the analysis"),
                              QString::fromStdString(message));
@@ -2086,6 +2108,28 @@ void ReviewPage::refreshTrackQuality()
     sendTrackEvidence();   // the shown fish may have been edited (or deleted)
 }
 
+void ReviewPage::forgetWatched(int first, int last)
+{
+    m_watched.clear(QString::fromStdString(m_videoId), first, last);
+    saveWatched();
+    refreshProgress();
+}
+
+void ReviewPage::saveWatched()
+{
+    if (!m_watched.isDirty())
+        return;
+    QString error;
+    if (!m_watched.save(&error) && !error.isEmpty())
+        aquatrack::ui::notify::warning(this, QStringLiteral("Could not save what you have watched"), error);
+}
+
+void ReviewPage::moveWatched(const QString& fromId, const QString& toId, const std::function<int(int)>& place)
+{
+    m_watched.move(fromId, toId, place);
+    saveWatched();
+}
+
 void ReviewPage::markPartReviewed(int first, int last, const QString& name)
 {
     if (!m_annotationController || !m_annotationController->hasSession())
@@ -2135,6 +2179,8 @@ void ReviewPage::refreshProgress()
         for (const auto number : m_repository->completeFrames(m_videoId))
             if (number >= 1 && number <= frames.size())
                 frames[number - 1].complete = true;
+    for (qsizetype at = 0; at < frames.size(); ++at)
+        frames[at].watched = m_watched.contains(QString::fromStdString(m_videoId), int(at) + 1);
     QVector<aquatrack::ui::ReviewPart> parts;
     for (const auto& clip : m_controller->source().clips())
         parts.push_back({QFileInfo(clip.path).completeBaseName(), clip.firstFrame, m_sequenceFrames});
@@ -2403,6 +2449,7 @@ bool ReviewPage::replaceObservations(const media::MediaSource& media,
         if (onScreen)
             syncTraining(m_repository->completeFrames(videoId));
         (void)m_repository->clearCompleteFrames(videoId, message);
+        m_watched.clear(QString::fromStdString(videoId));
     }
     if (videoId == m_reuseVideoId) {  // it has its own analysis now
         m_reuseOffer.reset();
@@ -2513,7 +2560,17 @@ bool ReviewPage::applyDetections(const media::MediaSource& media,
         if (merge.continuedTracks > 0)
             note += QStringLiteral(" (%1 tracks continue a checked fish)")
                         .arg(locale.toString(merge.continuedTracks));
-        return replaceObservations(media, std::move(merge.observations), what, false, true);
+        if (!replaceObservations(media, std::move(merge.observations), what, false, true))
+            return false;
+        // Nobody has seen the new boxes yet.
+        if (scope.lastFrame > 0)
+            m_watched.clear(media.name(), int(scope.firstFrame), int(scope.lastFrame));
+        else
+            m_watched.clear(media.name());
+        saveWatched();
+        if (onScreen)
+            refreshProgress();
+        return true;
     };
     if (oneClip) {
         // The question before the run said what is kept.

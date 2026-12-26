@@ -7,14 +7,18 @@ class QPainter;
 class QRectF;
 
 // Along the position slider: red where something is still to be reviewed,
-// green once every box there is checked. Two colours and one thickness, so
-// there is nothing to learn. Plain where there are no boxes.
+// green once it has been watched or every box there is checked. Two colours
+// and one thickness, so there is nothing to learn. Plain where there are no
+// boxes and nobody has looked.
 namespace aquatrack::ui {
 
 struct FrameReview {
     int boxes = 0;
     int left = 0;           // not checked by anybody yet
     bool complete = false;  // marked complete, perhaps with no fish in it
+    bool watched = false;   // seen by a reviewer, its boxes showing
+
+    [[nodiscard]] bool toReview() const { return left > 0 && !watched; }
 };
 
 // One clip of a sequence, or the whole of a single video.

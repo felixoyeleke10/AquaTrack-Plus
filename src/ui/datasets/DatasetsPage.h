@@ -61,6 +61,9 @@ signals:
     // The Models page, its sibling in "Models & data".
     void modelsRequested();
 
+protected:
+    void showEvent(QShowEvent* event) override;
+
 private:
     void applyFilter();
     void showDetail();
@@ -88,6 +91,8 @@ private:
     QString m_pendingSelection;
 
     void updateHeader();
+    // With no datasets there is nothing to filter or detail: just the way on.
+    void updateEmpty();
 
     ProjectFrames* m_frames = nullptr;
     QStackedWidget* m_sources = nullptr;
@@ -98,6 +103,11 @@ private:
     QComboBox* m_formatFilter = nullptr;
     QTableWidget* m_table = nullptr;
     QWidget* m_tableEmpty = nullptr;  // shown while there are no datasets
+    QLabel* m_emptyTitle = nullptr;
+    QLabel* m_emptyText = nullptr;
+    QPushButton* m_showFrames = nullptr;
+    QPushButton* m_chooseFolder = nullptr;
+    QWidget* m_detailCard = nullptr;
     QListWidget* m_grid = nullptr;
     QStackedWidget* m_views = nullptr;
     QPushButton* m_listViewButton = nullptr;

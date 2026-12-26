@@ -20,6 +20,7 @@
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QKeyEvent>
 #include <QListWidget>
 #include <QMenu>
@@ -256,17 +257,17 @@ int main(int argc, char* argv[])
     // once 2 and 3 are accepted there is none.
     scrubber->setValue(5);
     menu = rightClick(scrubber, {scrubber->width() / 2, 9});
-    choose(menu, "Go to the next frame to check");
+    choose(menu, "Go to the next part to review");
     requireTest(scrubber->value() == 6, "the next frame to check");
     scrubber->setValue(15);
     menu = rightClick(scrubber, {scrubber->width() / 2, 9});
-    choose(menu, "Go to the next frame to check");
+    choose(menu, "Go to the next part to review");
     requireTest(scrubber->value() == 1, "round to the start");
     requireTest(waitFor([&] { return page.currentFrame() == 1 && fish->count() == 3; }), "there");
     fish->selectAll();
     page.acceptSelection();
     menu = rightClick(scrubber, {scrubber->width() / 2, 9});
-    requireTest(menu && !entry(menu, "Go to the next frame to check")->isEnabled(), "all checked: nowhere to go");
+    requireTest(menu && !entry(menu, "Go to the next part to review")->isEnabled(), "all checked: nowhere to go");
     menu->close();
 
     // In words under the line, and turned green from there.
@@ -276,17 +277,57 @@ int main(int argc, char* argv[])
         const auto& all = page.observations();
         return std::count_if(all.begin(), all.end(), [](const auto& item) { return !item.humanVerified; });
     };
-    requireTest(partText->text() == "This video is checked" && partDone->isHidden(), "nothing left, nothing to press");
+    requireTest(partText->text() == "All checked" && partDone->isHidden(), "nothing left, nothing to press");
     page.undoEdit();
-    requireTest(uncheckedBoxes() == 20 && partText->text() == "20 to check in this video" && partDone->isVisible(), "undone");
+    requireTest(uncheckedBoxes() == 20 && partText->text().endsWith("20 to check") && partDone->isVisible(), "undone");
     partDone->click();
-    requireTest(uncheckedBoxes() == 0 && partText->text() == "This video is checked", "marked as checked");
+    requireTest(uncheckedBoxes() == 0 && partText->text() == "All checked", "marked as checked");
     page.undoEdit();
     requireTest(uncheckedBoxes() == 20, "one undo takes it back");
     auto* least = page.findChild<QSlider*>("confidenceThreshold");
     least->setValue(95);
     partDone->click();
     requireTest(uncheckedBoxes() == 20 && least->value() == 0, "hidden boxes are shown first, not checked unseen");
+
+    // Playing it is reviewing it: the line turns green, the boxes stay for
+    // the reviewer to count.
+    {
+        const auto colourAt = [&](int frame) {
+            const QImage line = scrubber->grab().toImage();
+            const double x = 6 + (frame - 0.5) / 20 * (scrubber->width() - 12);
+            return line.pixelColor(int(x * line.devicePixelRatio()), line.height() / 2);
+        };
+        const auto isRed = [](const QColor& colour) { return colour.red() > colour.green() + 40; };
+        const auto isGreen = [](const QColor& colour) { return colour.green() > colour.red() + 40; };
+        page.goToFrame(12);
+        requireTest(waitFor([&] { return page.currentFrame() == 12; }) && isRed(colourAt(4)) && isRed(colourAt(9)),
+                    "red before anyone has looked");
+        page.goToFrame(1);
+        requireTest(waitFor([&] { return page.currentFrame() == 1; }) && isRed(colourAt(9)), "jumping there is not watching");
+        auto* play = page.findChild<QPushButton*>("transportPlay");
+        play->click();
+        requireTest(waitFor([&] { return page.currentFrame() >= 8; }), "playing");
+        requireTest(isGreen(colourAt(4)) && isRed(colourAt(10)), "green behind the video, red ahead of it");
+        requireTest(waitFor([&] { return page.currentFrame() == 20; }), "to the end");
+        requireTest(isGreen(colourAt(4)) && isGreen(colourAt(9)) && isGreen(colourAt(14)), "all of it green");
+        requireTest(uncheckedBoxes() == 20 && partText->text().endsWith("20 to check"), "no box was counted as a fish by playing");
+
+        ReviewPage later;
+        later.resize(1500, 950);
+        QTemporaryDir other;
+        requireTest(later.setObservationStore(other.filePath("observations.json")), "another project");
+        requireTest(!QFile::exists(other.filePath("watched.json")), "with nothing watched");
+        // Kept: written once the reviewer has been at it for a few seconds.
+        requireTest(waitFor([&] { return QFile::exists(root.filePath("watched.json")); }), "saved by itself");
+        requireTest(later.setObservationStore(store) && later.loadSequence(video), "opened again");
+        later.show();
+        auto* text = later.findChild<QLabel*>("reviewPartText");
+        requireTest(waitFor([&] { return text->text().startsWith("100%"); }), "remembered, all of it");
+
+        menu = rightClick(scrubber, {scrubber->width() / 2, 9});
+        choose(menu, "Mark as not watched");
+        requireTest(isRed(colourAt(4)) && isRed(colourAt(9)), "red again when asked");
+    }
 
     // The picture and the other lists answer too.
     auto* view = page.findChild<SequenceView*>();
@@ -340,19 +381,19 @@ int main(int argc, char* argv[])
         requireTest(second.setObservationStore(store) && second.loadSequence(folder), "open the sequence");
         auto* slider = second.findChild<QSlider*>("frameScrubber");
         auto* words = second.findChild<QLabel*>("reviewPartText");
-        requireTest(waitFor([&] { return words->text() == "2 to check in this clip"; }), "the first clip");
+        requireTest(waitFor([&] { return words->text().endsWith(" 2 to check"); }), "the first clip");
         second.findChild<QPushButton*>("reviewPartDone")->click();
-        requireTest(words->text() == "This clip is checked", "done");
+        requireTest(words->text() == "All checked", "done");
         second.goToFrame(22);
-        requireTest(waitFor([&] { return second.currentFrame() == 22; }) && words->text() == "1 to check in this clip",
+        requireTest(waitFor([&] { return second.currentFrame() == 22; }) && words->text().endsWith(" 1 to check"),
                     "the words follow the video: the second is not");
         second.goToFrame(5);
-        requireTest(waitFor([&] { return second.currentFrame() == 5; }) && words->text() == "This clip is checked", "and back");
+        requireTest(waitFor([&] { return second.currentFrame() == 5; }) && words->text() == "All checked", "and back");
         second.goToFrame(22);
         requireTest(waitFor([&] { return second.currentFrame() == 22; }), "there again");
         menu = rightClick(slider, {slider->width() * 3 / 4, 9});
         choose(menu, "Mark dive as checked");
-        requireTest(words->text() == "This clip is checked", "from the menu too");
+        requireTest(words->text() == "All checked", "from the menu too");
     }
     return 0;
 }

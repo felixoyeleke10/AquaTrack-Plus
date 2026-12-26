@@ -15,7 +15,7 @@ void paintReviewLine(QPainter& painter, const QRectF& area, const QVector<FrameR
                      const QVector<ReviewPart>& parts)
 {
     // Short blocks, not single pixels: those flicker between colours.
-    constexpr int kBlock = 6;
+    constexpr int kBlock = 2;
     constexpr int kNarrowestPart = 10;
     const int width = int(area.width());
     if (width < 1 || frames.isEmpty())
@@ -35,8 +35,8 @@ void paintReviewLine(QPainter& painter, const QRectF& area, const QVector<FrameR
         bool left = false;
         bool done = false;
         for (auto at = first; at < last && at < frames.size(); ++at) {
-            left = left || frames[at].left > 0;
-            done = done || frames[at].boxes > 0 || frames[at].complete;
+            left = left || frames[at].toReview();
+            done = done || frames[at].boxes > 0 || frames[at].complete || frames[at].watched;
         }
         if (left || done)
             painter.fillRect(QRectF(area.left() + x, area.top(), std::min(kBlock, width - x), area.height()),

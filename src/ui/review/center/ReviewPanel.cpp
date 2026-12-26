@@ -191,15 +191,38 @@ public:
         // Added up once: asked for on every frame that plays.
         m_sums.clear();
         for (const auto& part : std::as_const(m_parts)) {
-            aquatrack::ui::FrameReview all;
+            Sum all;
             for (int frame = std::max(1, part.first); frame <= part.last && frame <= m_review.size(); ++frame) {
                 all.boxes += m_review[frame - 1].boxes;
                 all.left += m_review[frame - 1].left;
+                all.watched += m_review[frame - 1].watched;
+                ++all.frames;
             }
             m_sums.push_back(all);
         }
         update();
     }
+
+    void setWatched(int frame)
+    {
+        if (frame < 1 || frame > m_review.size() || m_review[frame - 1].watched)
+            return;
+        m_review[frame - 1].watched = true;
+        if (const auto* part = partAt(frame))
+            ++m_sums[part - m_parts.constData()].watched;
+        update();
+    }
+
+    // What there is in a part, and how much of it is done.
+    struct Sum {
+        int boxes = 0;
+        int left = 0;
+        int frames = 0;
+        int watched = 0;
+
+        // Rounded down: 100 means all of it.
+        [[nodiscard]] int percentWatched() const { return frames > 0 ? int(qint64(watched) * 100 / frames) : 0; }
+    };
 
     [[nodiscard]] bool isKnown() const { return m_known; }
     [[nodiscard]] bool hasClips() const { return m_parts.size() > 1; }
@@ -210,22 +233,31 @@ public:
         });
         return found == m_parts.cend() ? nullptr : &*found;
     }
-    // All the boxes of a part, and how many are left.
-    [[nodiscard]] aquatrack::ui::FrameReview sum(const aquatrack::ui::ReviewPart& part) const
+    [[nodiscard]] Sum sum(const aquatrack::ui::ReviewPart& part) const
     {
-        return m_sums.at(&part - m_parts.constData());
+        return m_sums.value(&part - m_parts.constData());
+    }
+    [[nodiscard]] static QString text(const Sum& all)
+    {
+        if (all.left == 0 && all.boxes > 0)
+            return QStringLiteral("All checked");
+        return QStringLiteral("%1% watched  ·  %2")
+            .arg(all.percentWatched())
+            .arg(all.boxes > 0 ? QStringLiteral("%1 to check").arg(QLocale::system().toString(all.left))
+                               : QStringLiteral("no boxes"));
     }
 
     std::function<void(const aquatrack::ui::ReviewPart&)> markReviewed;
+    std::function<void(const aquatrack::ui::ReviewPart&)> forget;
 
-    // The next frame after this one with a box to check, going round to the
+    // The next frame after this one still red, going round to the
     // start; 0 when there is none.
     [[nodiscard]] int nextToCheck() const
     {
         const auto count = m_review.size();
         for (qsizetype step = 1; step <= count; ++step) {
             const auto at = (value() - 1 + step) % count;
-            if (m_review[at].left > 0)
+            if (m_review[at].toReview())
                 return int(at) + 1;
         }
         return 0;
@@ -256,9 +288,9 @@ protected:
             QString text = QStringLiteral("Frame %1: %2")
                                .arg(QLocale::system().toString(frame), aquatrack::ui::reviewText(m_review[frame - 1]));
             if (const auto* part = partAt(frame); part && hasClips())
-                text.prepend(QStringLiteral("%1: %2\n").arg(part->name, aquatrack::ui::reviewText(sum(*part))));
+                text.prepend(QStringLiteral("%1: %2\n").arg(part->name, Scrubber::text(sum(*part))));
             if (m_known)
-                text += QStringLiteral("\n\nRed: not reviewed yet. Green: reviewed.\nPlaying the video does not review it.");
+                text += QStringLiteral("\n\nRed: not reviewed yet. Play it and it turns green.");
             QToolTip::showText(help->globalPos(), text, this);
             return true;
         }
@@ -274,7 +306,7 @@ protected:
         menu->addAction(QStringLiteral("Go to frame %1").arg(QLocale::system().toString(here)), this,
                         [this, here] { setValue(here); });
         const int next = nextToCheck();
-        menu->addAction(QStringLiteral("Go to the next frame to check"), this, [this, next] { setValue(next); })
+        menu->addAction(QStringLiteral("Go to the next part to review"), this, [this, next] { setValue(next); })
             ->setEnabled(next > 0);
         if (const auto* part = partAt(here); part && markReviewed && sum(*part).left > 0) {
             menu->addSeparator();
@@ -282,6 +314,8 @@ protected:
                                        : QStringLiteral("Mark this video as checked"),
                             this, [this, chosen = *part] { markReviewed(chosen); });
         }
+        if (const auto* part = partAt(here); part && forget && sum(*part).watched > 0)
+            menu->addAction(QStringLiteral("Mark as not watched"), this, [this, chosen = *part] { forget(chosen); });
         aquatrack::ui::popUp(menu, event->globalPos());
     }
 
@@ -314,7 +348,7 @@ private:
 
     QVector<aquatrack::ui::FrameReview> m_review;
     QVector<aquatrack::ui::ReviewPart> m_parts;
-    QVector<aquatrack::ui::FrameReview> m_sums;  // one per part
+    QVector<Sum> m_sums;  // one per part
     bool m_known = false;
 };
 
@@ -998,6 +1032,9 @@ QWidget* ReviewPanel::buildTransport()
                           static_cast<Scrubber*>(m_frameSlider)->hasClips() ? part.name : QString());
     };
     static_cast<Scrubber*>(m_frameSlider)->markReviewed = markReviewed;
+    static_cast<Scrubber*>(m_frameSlider)->forget = [this](const aquatrack::ui::ReviewPart& part) {
+        emit partForgotten(part.first, part.last);
+    };
     connect(m_partDone, &QPushButton::clicked, this, [this, markReviewed] {
         if (const auto* part = static_cast<Scrubber*>(m_frameSlider)->partAt(m_frameSlider->value()))
             markReviewed(aquatrack::ui::ReviewPart(*part));  // (the line is redrawn on the way)
@@ -1209,6 +1246,8 @@ void ReviewPanel::setReviewLine(const QVector<aquatrack::ui::FrameReview>& frame
     refreshPart();
 }
 
+void ReviewPanel::setFrameWatched(int frame) { static_cast<Scrubber*>(m_frameSlider)->setWatched(frame); }
+
 void ReviewPanel::refreshPart()
 {
     const auto* line = static_cast<Scrubber*>(m_frameSlider);
@@ -1219,18 +1258,19 @@ void ReviewPanel::refreshPart()
         return;
     const auto all = line->sum(*part);
     const QString where = line->hasClips() ? QStringLiteral("this clip") : QStringLiteral("this video");
-    m_partText->setText(all.left > 0    ? QStringLiteral("%1 to check in %2").arg(QLocale::system().toString(all.left), where)
-                        : all.boxes > 0 ? QStringLiteral("%1 is checked").arg(where.left(1).toUpper() + where.mid(1))
-                                        : QStringLiteral("No boxes in %1").arg(where));
-    m_partText->setToolTip(line->hasClips() ? part->name : QString());
+    m_partText->setText(Scrubber::text(all));
+    m_partText->setToolTip((line->hasClips() ? part->name + QLatin1Char('\n') : QString()) +
+                           QStringLiteral("Playing %1 turns the line above green.\n"
+                                          "Its boxes count as real fish once they are checked.")
+                               .arg(where));
     m_partDot->setStyleSheet(QStringLiteral("background:%1;border-radius:4px")
-                                 .arg((all.left > 0    ? palette::Danger
-                                       : all.boxes > 0 ? palette::Success
-                                                       : palette::LineStrong)
-                                          .name()));
+                                 .arg((all.left == 0 && all.boxes > 0) || all.watched == all.frames
+                                          ? palette::Success.name()
+                                      : all.boxes > 0 ? palette::Danger.name()
+                                                      : palette::LineStrong.name()));
     m_partDone->setVisible(all.left > 0);
     m_partDone->setToolTip(QStringLiteral("You have watched %1 and its boxes are right:\n"
-                                          "this checks the ones left, and the line turns green.")
+                                          "count the ones left as real fish.")
                                .arg(where));
 }
 
