@@ -7,6 +7,14 @@ add_library(aquatrack-application
     src/application/AppState.h
     src/application/DetectionMerge.cpp
     src/application/DetectionMerge.h
+    src/application/DuplicateTracks.cpp
+    src/application/DuplicateTracks.h
+    src/application/WatchedFrames.cpp
+    src/application/WatchedFrames.h
+    src/application/ClipNotes.cpp
+    src/application/ClipNotes.h
+    src/application/ProjectReport.cpp
+    src/application/ProjectReport.h
     src/application/MediaImporter.cpp
     src/application/MediaImporter.h
     src/application/ModelImporter.cpp
@@ -15,6 +23,10 @@ add_library(aquatrack-application
     src/application/ProjectLayout.h
     src/application/FootageReuse.cpp
     src/application/FootageReuse.h
+    src/application/AnnotatedFrames.cpp
+    src/application/AnnotatedFrames.h
+    src/application/BlindReview.cpp
+    src/application/BlindReview.h
     src/application/ProjectSummary.cpp
     src/application/ProjectSummary.h
     src/application/ProjectHistory.cpp
@@ -49,7 +61,7 @@ add_library(aquatrack-application
     src/application/controllers/ExportController.h
 )
 target_include_directories(aquatrack-application PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(aquatrack-application PUBLIC aquatrack-data aquatrack-export Qt6::Core Qt6::Gui)
+target_link_libraries(aquatrack-application PUBLIC aquatrack-data aquatrack-export aquatrack-analytics Qt6::Core Qt6::Gui)
 # Lets the app find the checkout's .venv and Python package when it runs
 # from a build folder outside it.
 target_compile_definitions(aquatrack-application PRIVATE AQUATRACK_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

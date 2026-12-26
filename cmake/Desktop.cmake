@@ -13,10 +13,12 @@ add_library(aquatrack-ui
     src/ui/common/GlyphArtwork.h
     src/ui/common/HoverHint.cpp
     src/ui/common/HoverHint.h
-    src/ui/common/InspectorTabs.cpp
+    src/ui/common/InspectorSections.cpp
     src/ui/common/SectionHeader.cpp
     src/ui/common/SectionHeader.h
-    src/ui/common/InspectorTabs.h
+    src/ui/common/SectionSorter.cpp
+    src/ui/common/SectionSorter.h
+    src/ui/common/InspectorSections.h
     src/ui/common/WindowChrome.cpp
     src/ui/common/WindowChrome.h
     src/ui/common/Glyphs.cpp
@@ -25,6 +27,8 @@ add_library(aquatrack-ui
     src/ui/common/Widgets.h
     src/ui/common/Notices.cpp
     src/ui/common/Notices.h
+    src/ui/common/ContextMenu.cpp
+    src/ui/common/ContextMenu.h
     src/ui/common/TableKit.cpp
     src/ui/common/TableKit.h
     src/ui/common/CommandPalette.cpp
@@ -41,14 +45,26 @@ add_library(aquatrack-ui
     src/ui/videos/SequenceDialog.h
     src/ui/analytics/AnalyticsPage.cpp
     src/ui/analytics/AnalyticsPage.h
+    src/ui/datasets/ProjectFrames.cpp
+    src/ui/datasets/ProjectFrames.h
     src/ui/datasets/DatasetsPage.cpp
     src/ui/datasets/DatasetsPage.h
     src/ui/datasets/DatasetInspector.cpp
     src/ui/datasets/DatasetInspector.h
     src/ui/export/ExportPage.cpp
     src/ui/export/ExportPage.h
-    src/ui/export/SurveyReport.cpp
-    src/ui/export/SurveyReport.h
+    src/ui/export/PdfReport.cpp
+    src/ui/export/ProjectReportWriter.cpp
+    src/ui/export/ProjectReportWriter.h
+    src/ui/export/ReportDialog.cpp
+    src/ui/export/ReportDialog.h
+    src/ui/export/ReportDocument.h
+    src/ui/export/ReportPages.h
+    src/ui/export/ReportPreview.cpp
+    src/ui/export/ReportPreview.h
+    src/ui/export/WordReport.cpp
+    src/ui/export/ZipWriter.cpp
+    src/ui/export/ZipWriter.h
     src/ui/navigation/AppHeader.cpp
     src/ui/navigation/AppHeader.h
     src/ui/navigation/CommandBar.cpp
@@ -61,6 +77,8 @@ add_library(aquatrack-ui
     src/ui/review/center/Timeline.h
     src/ui/review/left/SurveyPanel.cpp
     src/ui/review/left/SurveyPanel.h
+    src/ui/review/center/ReviewLine.cpp
+    src/ui/review/center/ReviewLine.h
     src/ui/review/center/ActivityPanel.cpp
     src/ui/review/center/LogView.cpp
     src/ui/review/center/LogView.h
@@ -69,6 +87,8 @@ add_library(aquatrack-ui
     src/ui/review/center/ReviewPanel.h
     src/ui/review/center/video/SequenceView.cpp
     src/ui/review/center/video/SequenceView.h
+    src/ui/review/right/DetectorBar.cpp
+    src/ui/review/right/DetectorBar.h
     src/ui/review/right/InsightPanel.cpp
     src/ui/review/right/InsightPanel.h
     src/ui/videos/VideosPage.cpp
@@ -85,10 +105,11 @@ if(WIN32)
     # Rounded corners and border colour for the frameless main window.
     target_link_libraries(aquatrack-ui PRIVATE dwmapi)
 endif()
-target_link_libraries(aquatrack-ui PUBLIC aquatrack-application aquatrack-domain aquatrack-data aquatrack-inference aquatrack-analytics Qt6::Svg Qt6::Widgets)
+target_link_libraries(aquatrack-ui PUBLIC aquatrack-application aquatrack-domain aquatrack-data aquatrack-inference aquatrack-analytics Qt6::PrintSupport Qt6::Svg Qt6::Widgets)
 
 qt_add_executable(AquaTrack apps/desktop/main.cpp)
-target_link_libraries(AquaTrack PRIVATE aquatrack-ui)
+target_link_libraries(AquaTrack PRIVATE aquatrack-ui aquatrack-system)
+target_compile_definitions(AquaTrack PRIVATE AQUATRACK_VERSION="${PROJECT_VERSION}")
 set_target_properties(AquaTrack PROPERTIES WIN32_EXECUTABLE TRUE)
 
 # Video review decodes with FFmpeg. When ffmpeg and ffprobe can be found at

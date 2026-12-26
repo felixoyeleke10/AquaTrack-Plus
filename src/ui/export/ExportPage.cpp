@@ -93,7 +93,16 @@ ExportPage::ExportPage(QWidget* parent) : QWidget(parent)
     auto* toReview = textButton(QStringLiteral("Go to review"), m_emptyState, "primary");
     setLabelIcon(toReview, Glyph::Review, 15, palette::OnAccent, palette::OnAccent);
     connect(toReview, &QPushButton::clicked, this, &ExportPage::reviewRequested);
-    empty->addWidget(toReview, 0, Qt::AlignLeft);
+    auto* emptyButtons = new QHBoxLayout;
+    emptyButtons->setSpacing(8);
+    emptyButtons->addWidget(toReview);
+    // A report covers the project, so it does not need anything open.
+    auto* projectReport = textButton(QStringLiteral("Generate report…"), m_emptyState);
+    setLabelIcon(projectReport, Glyph::Report, 15, palette::TextSecondary, palette::TextPrimary);
+    connect(projectReport, &QPushButton::clicked, this, &ExportPage::reportRequested);
+    emptyButtons->addWidget(projectReport);
+    emptyButtons->addStretch();
+    empty->addLayout(emptyButtons);
     page->addWidget(m_emptyState);
 
     // ---- What will be written -------------------------------------------
@@ -146,15 +155,16 @@ ExportPage::ExportPage(QWidget* parent) : QWidget(parent)
     formats->setContentsMargins(0, 0, 0, 0);
     formats->setSpacing(12);
 
-    m_report = textButton(QStringLiteral("Export PDF report..."), m_content, "primary");
+    m_report = textButton(QStringLiteral("Generate report…"), m_content, "primary");
     m_report->setObjectName(QStringLiteral("exportReport"));
     setLabelIcon(m_report, Glyph::Report, 15, palette::OnAccent, palette::OnAccent);
-    connect(m_report, &QPushButton::clicked, this, [this] { exportAs(Format::Report); });
+    connect(m_report, &QPushButton::clicked, this, &ExportPage::reportRequested);
     formats->addWidget(formatCard(
-        Glyph::Report, QStringLiteral("Survey report"),
-        QStringLiteral("A PDF to share: counts per species, fish over time, the model and settings "
-                       "used, and who checked what."),
-        QStringLiteral("Follows the option above. Your name and organisation come from Settings."),
+        Glyph::Report, QStringLiteral("Report"),
+        QStringLiteral("A PDF, Word document or CSV tables to share: counts, videos, comments, who "
+                       "checked what, and everything that was done."),
+        QStringLiteral("For the whole project or one sequence, with checked and unchecked results "
+                       "told apart. Your name and organisation come from Settings."),
         m_report, m_content), 1);
 
     m_csv = textButton(QStringLiteral("Export CSV..."), m_content);
@@ -213,10 +223,8 @@ void ExportPage::setObservations(std::vector<domain::Observation> observations,
     refresh();
 }
 
-void ExportPage::setReportDetails(ReportData details)
+void ExportPage::setMethod(const QString& method)
 {
-    m_details = std::move(details);
-    const QString method = methodLine(m_details.run);
     m_method->setText(method.isEmpty() ? QStringLiteral("No detection run is recorded for these observations.")
                                        : QStringLiteral("Detected with %1").arg(method));
 }
@@ -273,7 +281,6 @@ void ExportPage::refresh()
     m_frames->setValue(grouped(frames.size()));
     m_csv->setEnabled(!rows.empty());
     m_mot->setEnabled(!rows.empty());
-    m_report->setEnabled(!rows.empty());
 }
 
 void ExportPage::exportAs(Format format)
@@ -291,11 +298,8 @@ void ExportPage::exportAs(Format format)
         format == Format::Csv
             ? Kind{m_exportsFolder, QStringLiteral("%1_observations.csv"), QStringLiteral("Export observations CSV"),
                    QStringLiteral("CSV files (*.csv)"), QStringLiteral("CSV")}
-        : format == Format::MotChallenge
-            ? Kind{m_annotationsFolder, QStringLiteral("%1_gt.txt"), QStringLiteral("Export MOTChallenge"),
-                   QStringLiteral("Text files (*.txt)"), QStringLiteral("MOTChallenge file")}
-            : Kind{m_exportsFolder, QStringLiteral("%1_report.pdf"), QStringLiteral("Export survey report"),
-                   QStringLiteral("PDF files (*.pdf)"), QStringLiteral("Survey report")};
+            : Kind{m_annotationsFolder, QStringLiteral("%1_gt.txt"), QStringLiteral("Export MOTChallenge"),
+                   QStringLiteral("Text files (*.txt)"), QStringLiteral("MOTChallenge file")};
     // Inside a project, start in the folder that format belongs in.
     if (!kind.folder.isEmpty())
         QDir().mkpath(kind.folder);
@@ -307,15 +311,8 @@ void ExportPage::exportAs(Format format)
 
     aquatrack::application::ExportController exporter;
     QString error;
-    bool written = false;
-    if (format == Format::Report) {
-        ReportData report = m_details;
-        report.observations = rows;
-        written = writeSurveyReport(path, report, &error);
-    } else {
-        written = format == Format::Csv ? exporter.exportCsv(path, rows, &error)
-                                        : exporter.exportMot(path, rows, &error);
-    }
+    const bool written = format == Format::Csv ? exporter.exportCsv(path, rows, &error)
+                                               : exporter.exportMot(path, rows, &error);
     if (!written) {
         notify::warning(this, QStringLiteral("Export failed"), error);
         return;

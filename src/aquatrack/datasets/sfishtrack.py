@@ -6,6 +6,8 @@ import random
 import shutil
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from importlib.resources import files
+from itertools import pairwise
 from pathlib import Path
 
 import yaml
@@ -205,6 +207,36 @@ def _to_yolo_row(
     )
 
 
+def label_timing(video_name: str, label_count: int, picture_count: int) -> list[int] | None:
+    """How many pictures further on the picture of each label frame is.
+
+    The labels of 25 videos (those whose pictures are frame_NNNNNN.jpg) were
+    made on a copy that skips a frame now and then, about one in 60, while
+    the published pictures hold every frame. Label frame k is then not picture
+    k: by the end the boxes trail the fish by up to 20 frames.
+    sfishtrack_timing.json holds the corrections, found by matching the labels
+    to detected fish while letting the shift only grow. On videos whose true
+    skips are known from their pictures, the same method finds them. Matching
+    boxes rose from 37 % to 95 % in video 005 and from 24 % to 87 % in 013.
+
+    Returns None for a video whose labels fit at no shift (024): do not use
+    it. Videos not listed, or not of the size the corrections were made for,
+    need none: all zeros.
+    """
+    timings = json.loads(files("aquatrack.datasets").joinpath("sfishtrack_timing.json")
+                         .read_text(encoding="utf-8"))
+    entry = timings.get(video_name.removeprefix("video_"))
+    if entry is None or (entry["labels"], entry["pictures"]) != (label_count, picture_count):
+        return [0] * label_count
+    if entry["shifts"] is None:
+        return None
+    shifts = []
+    steps = [*entry["shifts"], [label_count, 0]]
+    for (start, shift), (end, _) in pairwise(steps):
+        shifts += [shift] * (end - start)
+    return shifts
+
+
 def _resolve_frame_path(frames_dir: Path, frame_id: int) -> Path | None:
     """SFISHTRACK is inconsistent about its own Frames/ naming convention:
     verified against the real dataset, roughly half the videos use
@@ -240,6 +272,7 @@ def _prepare_split(
         "skipped_boxes": 0,
         "low_fill_ratio_boxes": 0,
         "missing_frames": 0,
+        "unusable_videos": [],  # labels that fit the pictures at no time shift
         "publish_methods": Counter(),
         "classes": Counter(),
     }
@@ -249,18 +282,31 @@ def _prepare_split(
         by_image: dict[int, list[SfishtrackAnnotation]] = defaultdict(list)
         for annotation in video.annotations:
             by_image[annotation.image_id].append(annotation)
+        shifts = label_timing(video.name, len(video.images),
+                              sum(1 for _ in video.frames_dir.iterdir()))
+        if shifts is None:
+            stats["unusable_videos"].append(video.name)
+            continue
         stats["videos"] += 1
         for image in video.images:
             if image.frame_id % frame_stride:
                 continue
-            # image.file_name ("000295.png") matches the Masks/ naming, not
-            # necessarily the actual Frames/ file for this video -- resolved
-            # against both real naming conventions, not trusted from the JSON.
-            frame_path = _resolve_frame_path(video.frames_dir, image.frame_id)
+            # Where a picture has the very name the labels give, that is the
+            # one: frame_id only counts the labelled pictures, and falls
+            # behind the names (by up to 59 in video 045) where some are not.
+            # The videos named frame_NNNNNN.jpg have no such picture.
+            frame_path = video.frames_dir / image.file_name
+            picture = image.frame_id
+            if frame_path.is_file():
+                picture = int(Path(image.file_name).stem)
+            else:
+                if 0 <= picture < len(shifts):
+                    picture += shifts[picture]
+                frame_path = _resolve_frame_path(video.frames_dir, picture)
             if frame_path is None:
                 stats["missing_frames"] += 1
                 continue
-            output_stem = f"{video.name}_{image.frame_id:06d}"
+            output_stem = f"{video.name}_{picture:06d}"
             output_image = image_output / f"{output_stem}{frame_path.suffix.lower()}"
             publish_method = _publish_image(frame_path, output_image, method)
             stats["publish_methods"][publish_method] += 1

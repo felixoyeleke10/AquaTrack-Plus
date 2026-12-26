@@ -4,15 +4,15 @@
 #include "data/BrackishMotSequence.h"
 #include "ui/review/center/ActivityPanel.h"
 #include "ui/review/center/Timeline.h"
+#include "ui/review/center/ReviewLine.h"
 
 #include <QWidget>
 
 #include <optional>
 
-class QActionGroup;
 class ElidedLabel;
+class FactStrip;
 class QLabel;
-class QProgressBar;
 class QPushButton;
 class QSlider;
 class QSplitter;
@@ -31,12 +31,6 @@ class ReviewPanel final : public QWidget {
     Q_OBJECT
 
 public:
-    // A detector Detect & track can run.
-    struct DetectorOption {
-        QString id;
-        QString name;
-    };
-
     explicit ReviewPanel(QWidget* parent = nullptr);
 
     [[nodiscard]] SequenceView* sequenceView() const { return m_view; }
@@ -47,10 +41,11 @@ public:
     void configureSequence(int frames, int frameRate, qint64 durationMs = -1);
     // `sourceSize`: pixel space of `annotations` (see SequenceView::setFrame).
     void showFrame(const QImage& image, const QVector<aquatrack::GroundTruth>& annotations,
-                   int frame, int total, qint64 timeMs, QSize sourceSize = {});
+                   int frame, int total, qint64 timeMs, QSize sourceSize = {}, QRect area = {});
 
-    // Header above the canvas: what is open, and where its boxes come from.
-    void setMediaTitle(const QString& title, const QString& detail);
+    // Header above the canvas: what is open, with short facts about it (the
+    // most useful first), and how far its boxes are checked.
+    void setMediaTitle(const QString& title, const QStringList& facts);
     // A line offering analysis of this footage found elsewhere, with Use /
     // Dismiss; empty hides it.
     void setReuseOffer(const QString& text);
@@ -66,20 +61,17 @@ public:
     // `details`: tooltip, for example which model produced the boxes.
     void setAnnotationSource(const QString& text, const QColor& accent,
                              const QString& details = {});
-    // The picker beside Detect & track. `forProject`: the open project
-    // remembers the choice (otherwise it is the app's active detector).
-    void setDetectorChoices(const QVector<DetectorOption>& options, const QString& current,
-                            bool forProject);
-    void setMediaActionsEnabled(bool enabled);
-    // Detection/tracking run state. `total` <= 0 shows a busy indicator.
-    void setAnalysisRunning(bool running);
-    // The Retrain button: complete frames so far, and how far a retraining is.
-    void setTrainingReady(int frames);
-    void setRetraining(std::optional<int> percent);
-    void setAnalysisProgress(int done, int total, const QString& text);
     void setPlaying(bool playing);
+    // "full", "half" or "quarter", as named on the button under the picture.
+    void setPlaybackResolution(const QString& id);
     void setEventsTable(const std::vector<aquatrack::analytics::SurveyEvent>& events);
     void clearAnalytics();
+    // What is reviewed and what is not, one per frame, along the position
+    // slider; `parts` are the clips, for the words under it.
+    void setReviewLine(const QVector<aquatrack::ui::FrameReview>& frames,
+                       const QVector<aquatrack::ui::ReviewPart>& parts);
+    // This frame has now been seen: its place on the line turns green.
+    void setFrameWatched(int frame);
     // Heights of the panels under the picture (0 = collapsed). Applied once
     // the panel has been laid out, so they are absolute, not shares.
     struct PanelHeights {
@@ -88,6 +80,10 @@ public:
     };
     [[nodiscard]] PanelHeights panelHeights() const;
     void setPanelHeights(PanelHeights heights);
+    void clearPicture();
+    // How wide this panel is when the picture, at the height it has now,
+    // reaches both sides; 0 with nothing open.
+    [[nodiscard]] int widthForPicture() const;
     // Panels folded to their header ("activity", "log").
     [[nodiscard]] QStringList foldedPanels() const;
     void setFoldedPanels(const QStringList& ids);
@@ -99,29 +95,31 @@ signals:
     void timestampRequested(qint64 milliseconds);
     void stepRequested(int delta);
     void snapshotRequested();
+    void playbackResolutionChosen(QString id);
     void fullscreenRequested();
     void importAnnotationsRequested();
-    void analyzeRequested();
-    void retrainRequested();
-    void analysisCancelRequested();
     void reuseAccepted();
     void reuseDismissed();
     void drawTrackActionRequested();
     void frameCompleteRequested();
+    // Every box from `first` to `last` was looked at and is right.
+    void partReviewed(int first, int last, QString name);
+    // Red again: the reviewer wants to watch it once more.
+    void partForgotten(int first, int last);
+    // widthForPicture() may have changed.
+    void pictureSpaceChanged();
     // The reviewer dragged a panel's edge.
     void panelHeightsChanged();
     // The reviewer folded or unfolded a panel.
     void foldingChanged();
-    void detectorChosen(QString modelId);
-    void manageModelsRequested();
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    // Narrow windows: icon-only Import, a shorter Detect, no source pill,
-    // so the buttons keep their labels readable and the title shortens.
+    // Narrow windows drop the status, so the title keeps its room.
     void setCompactHeader(bool compact);
     QWidget* buildHeader();
     QWidget* buildTransport();
@@ -130,22 +128,11 @@ private:
     ActivityPanel* m_activity = nullptr;
     aquatrack::ui::TrackLanes* m_timeline = nullptr;  // inside m_activity
 
-    QWidget* m_titleRow = nullptr;  // the title with its status badge beside it
     ElidedLabel* m_title = nullptr;
-    ElidedLabel* m_detail = nullptr;
+    FactStrip* m_facts = nullptr;
+    QWidget* m_status = nullptr;  // a coloured dot and a few words
+    QWidget* m_statusDot = nullptr;
     QLabel* m_source = nullptr;
-    QPushButton* m_analyze = nullptr;
-    QWidget* m_split = nullptr;  // Detect & track and its detector, one capsule
-    QPushButton* m_detector = nullptr;
-    QActionGroup* m_detectorGroup = nullptr;
-    QString m_detectorCurrent;
-    QString m_detectorName;
-    void updateDetectorButton();
-    QPushButton* m_retrain = nullptr;
-    int m_trainingFrames = 0;
-    std::optional<int> m_retraining;
-    void updateRetrainButton();
-    QWidget* m_progressRow = nullptr;
     QWidget* m_reuseRow = nullptr;
     QLabel* m_reuseText = nullptr;
     QWidget* m_drawRow = nullptr;
@@ -153,19 +140,25 @@ private:
     QPushButton* m_drawTrack = nullptr;
     QPushButton* m_drawComplete = nullptr;
     DrawHint m_drawHint;
-    QProgressBar* m_progress = nullptr;
-    QLabel* m_progressText = nullptr;
-    bool m_analysisRunning = false;
     bool m_compactHeader = false;
     QString m_sourceText;
 
     QPushButton* m_play = nullptr;
     QVector<QPushButton*> m_transport;  // the controls around Play
+    QPushButton* m_resolution = nullptr;
+    QSize m_pictureSize;  // of what is open, for the sizes in its menu
     QSlider* m_frameSlider = nullptr;
     QLabel* m_clock = nullptr;       // timecode of the frame on screen
     QLabel* m_clockTotal = nullptr;  // "/ duration"
     QLabel* m_frameCounter = nullptr;
     void showClock(int frame, int total, qint64 timeMs);
+    // "● 1,204 to check in this clip  [Mark as checked]", for the clip on
+    // screen.
+    QWidget* m_partRow = nullptr;
+    QLabel* m_partDot = nullptr;
+    QLabel* m_partText = nullptr;
+    QPushButton* m_partDone = nullptr;
+    void refreshPart();
 
     QSplitter* m_logSplit = nullptr;      // picture | activity | log
     std::optional<PanelHeights> m_pendingHeights;  // to apply once laid out

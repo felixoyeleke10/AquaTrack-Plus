@@ -31,6 +31,7 @@ struct AnalysisRequest {
     double matchIou = 0.3;
     int minimumHits = 3;
     int maximumMissed = 90;
+    double shortestTrackSeconds = 1.0;  // briefer tracks are left out (0: none)
     int clip = 0;          // of a video sequence, 1-based; 0: all of it
     QString output;        // results JSON to write
 };

@@ -3,7 +3,10 @@
 #include "ui/AppTheme.h"
 #include "ui/common/SectionHeader.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
+#include <QContextMenuEvent>
+#include <QMenu>
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -272,6 +275,21 @@ protected:
         QWidget::leaveEvent(event);
     }
 
+    void contextMenuEvent(QContextMenuEvent* event) override
+    {
+        if (m_durationMs <= 0 || !m_request)
+            return;
+        QMenu* menu = contextMenu(this);
+        const qint64 at = timeAt(event->pos().x());
+        menu->addAction(QStringLiteral("Go to %1").arg(clock(at)), this, [this, at] { m_request(at); });
+        if (m_peak > 0) {
+            const qint64 busiest = m_values.indexOf(m_peak) * qint64(1000);
+            menu->addAction(QStringLiteral("Go to the busiest moment (%1)").arg(clock(busiest)), this,
+                            [this, busiest] { m_request(busiest); });
+        }
+        popUp(menu, event->globalPos());
+    }
+
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() == Qt::LeftButton)
@@ -408,6 +426,7 @@ ActivityPanel::ActivityPanel(QWidget* parent) : QWidget(parent)
         head->addWidget(figure, 0, Qt::AlignVCenter);
     m_mode = new QComboBox(this);
     m_mode->setObjectName(QStringLiteral("activityMode"));
+    m_mode->setAccessibleName(QStringLiteral("What the activity strip shows"));
     m_mode->addItem(QStringLiteral("Detection density"));
     m_mode->addItem(QStringLiteral("Detections per second"));
     m_mode->addItem(QStringLiteral("Track lanes"));

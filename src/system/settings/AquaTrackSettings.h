@@ -7,6 +7,8 @@ struct VideoSettings {
   int decodeThreads = 2;
   int frameBufferSize = 8;
   bool hardwareDecode = true;
+  // Review's picture while playing: "full", "half" or "quarter" size.
+  std::string playbackResolution = "full";
 };
 struct DetectionSettings {
   std::string modelId;
@@ -20,6 +22,9 @@ struct TrackingSettings {
   // How long a lost fish keeps its ID: 3 s at 30 fps, long enough to
   // cover a pass behind weed (1 s let most such fish come back renamed).
   int maximumMissedFrames = 90;
+  // Briefer tracks are left out of the results: most are weed and flicker,
+  // and each would count as a fish. 0 keeps them all.
+  double shortestTrackSeconds = 1.0;
 };
 struct PipelineSettings {
   int heavyJobLimit = 2;
@@ -53,7 +58,7 @@ struct AppearanceSettings {
 // Who is working: put on verified boxes, the project history and reports.
 struct ReviewerSettings {
   std::string name;          // empty: the Windows account name
-  std::string organisation;  // heads the PDF report; may be empty
+  std::string organisation;  // heads the reports; may be empty
 };
 // Window layout the user chose by dragging, restored next session.
 struct LayoutSettings {
@@ -63,6 +68,8 @@ struct LayoutSettings {
   // Review sections folded to their header ("sequence", "summary",
   // "display", "activity", "log").
   std::vector<std::string> foldedSections;
+  // Side panel sections as the reviewer arranged them.
+  std::vector<std::string> sectionOrder;
 };
 inline constexpr int MaxReviewPanelHeight = 4000;
 struct AquaTrackSettings {

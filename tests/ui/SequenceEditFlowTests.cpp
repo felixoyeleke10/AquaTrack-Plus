@@ -9,6 +9,7 @@
 #include "data/media/VideoSequenceManifest.h"
 #include "data/observations/JsonObservationRepository.h"
 #include "ui/MainWindow.h"
+#include "ui/dashboard/DashboardPage.h"
 #include "ui/videos/SequenceDialog.h"
 #include "ui/videos/VideosPage.h"
 
@@ -220,6 +221,27 @@ int main(int argc, char* argv[])
     requireTest(store.completeFrames("Seq renamed") == std::set<std::int64_t>{1, 11} &&
                     store.completeFrames("Seq").empty(),
                 "complete frames move with their clips, and go with a removed one");
+
+    // ---- One video taken out from the dashboard -----------------------------
+    {
+        MainWindow window;
+        window.show();
+        window.openProject(projectFile);
+        auto* dashboard = window.findChild<DashboardPage*>();
+        requireTest(dashboard != nullptr, "dashboard");
+        // The editor opens without the clip; closing it changes nothing.
+        int offered = -1;
+        QTimer::singleShot(200, &window, [&offered] {
+            if (auto* dialog = qobject_cast<SequenceDialog*>(QApplication::activeModalWidget())) {
+                offered = int(dialog->clips().size());
+                dialog->reject();
+            }
+        });
+        emit dashboard->removeFromSequenceRequested(sequence, edited.clips[0].path);
+        requireTest(offered == 1, "the clip is already out of the list");
+        media::VideoSequenceManifest kept;
+        requireTest(kept.load(sequence) && kept.clips.size() == 2, "nothing is removed until it is saved");
+    }
 
     // ---- Where review stopped follows its clip ------------------------------
     const auto session = aquatrack::application::loadReviewSession(projectFile);

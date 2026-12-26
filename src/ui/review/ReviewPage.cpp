@@ -8,6 +8,7 @@
 #include "application/TrainingPictures.h"
 #include "application/controllers/AnnotationController.h"
 #include "application/controllers/ReviewController.h"
+#include "data/media/PictureArea.h"
 #include "data/media/FrameDecoder.h"
 #include "data/media/VideoProbe.h"
 #include "data/observations/JsonObservationRepository.h"
@@ -18,6 +19,7 @@
 #include "ui/review/center/video/SequenceView.h"
 #include "ui/review/left/SurveyPanel.h"
 #include "ui/review/right/InsightPanel.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QDateTime>
 #include <QDesktopServices>
@@ -40,6 +42,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <future>
 #include <cmath>
 #include <exception>
 #include <iterator>
@@ -107,6 +110,7 @@ ReviewPage::ReviewPage(QWidget* parent)
     columns->addWidget(m_reviewPanel, 1);
     columns->addWidget(m_insightPanel);
     page->addLayout(columns, 1);
+    connect(m_reviewPanel, &ReviewPanel::pictureSpaceChanged, this, &ReviewPage::fitColumns);
 
     // ---- Left rail ----------------------------------------------------
     connect(m_surveyPanel, &SurveyPanel::filtersChanged, this, &ReviewPage::applyFilters);
@@ -123,6 +127,7 @@ ReviewPage::ReviewPage(QWidget* parent)
         m_controller->setFrame(std::clamp(m_currentFrame + delta, 1, std::max(1, m_sequenceFrames)));
     });
     connect(m_reviewPanel, &ReviewPanel::snapshotRequested, this, &ReviewPage::saveSnapshot);
+    connect(m_reviewPanel, &ReviewPanel::playbackResolutionChosen, this, &ReviewPage::setPlaybackResolution);
     connect(m_reviewPanel, &ReviewPanel::fullscreenRequested, this, [this] {
         QWidget* top = window();
         if (top->isFullScreen())
@@ -132,7 +137,7 @@ ReviewPage::ReviewPage(QWidget* parent)
     });
     connect(m_reviewPanel, &ReviewPanel::importAnnotationsRequested, this,
             &ReviewPage::chooseAnnotationFile);
-    connect(m_reviewPanel, &ReviewPanel::analyzeRequested, this, [this] {
+    connect(m_insightPanel->detectorBar(), &DetectorBar::analyzeRequested, this, [this] {
         if (!m_annotationController) {
             aquatrack::ui::notify::information(this, QStringLiteral("Detect & track"),
                                      QStringLiteral("Create or open a project first: detected "
@@ -141,10 +146,10 @@ ReviewPage::ReviewPage(QWidget* parent)
         }
         emit analyzeRequested();
     });
-    connect(m_reviewPanel, &ReviewPanel::retrainRequested, this, &ReviewPage::retrainRequested);
-    connect(m_reviewPanel, &ReviewPanel::analysisCancelRequested, this, &ReviewPage::cancelAnalysis);
-    connect(m_reviewPanel, &ReviewPanel::detectorChosen, this, &ReviewPage::detectorChosen);
-    connect(m_reviewPanel, &ReviewPanel::manageModelsRequested, this,
+    connect(m_insightPanel->detectorBar(), &DetectorBar::retrainRequested, this, &ReviewPage::retrainRequested);
+    connect(m_insightPanel->detectorBar(), &DetectorBar::analysisCancelRequested, this, &ReviewPage::cancelAnalysis);
+    connect(m_insightPanel->detectorBar(), &DetectorBar::detectorChosen, this, &ReviewPage::detectorChosen);
+    connect(m_insightPanel->detectorBar(), &DetectorBar::manageModelsRequested, this,
             &ReviewPage::manageModelsRequested);
 
     // ---- Keyboard -----------------------------------------------------
@@ -170,6 +175,8 @@ ReviewPage::ReviewPage(QWidget* parent)
     shortcut(QKeySequence::Redo, [this] { redoEdit(); });
     shortcut(QKeySequence(Qt::Key_A), [this] { acceptSelection(); });
     shortcut(QKeySequence(Qt::Key_R), [this] { rejectSelection(); });
+    shortcut(QKeySequence(Qt::Key_Delete), [this] { rejectSelection(); });
+    shortcut(QKeySequence(Qt::SHIFT | Qt::Key_Delete), [this] { deleteSelectedBox(); });
     shortcut(QKeySequence(Qt::Key_N), [this] { stepDoubtful(1); });
     shortcut(QKeySequence(Qt::Key_F), [this] { toggleFrameComplete(); });
     shortcut(QKeySequence(Qt::SHIFT | Qt::Key_N), [this] { stepDoubtful(-1); });
@@ -243,12 +250,21 @@ ReviewPage::ReviewPage(QWidget* parent)
         }
     });
     connect(m_insightPanel, &InsightPanel::deleteRequested, this, [this](const QString& id) {
+        qint64 track = 0;
+        for (const auto& observation : m_currentObservations)
+            if (observation.id == id.toStdString())
+                track = observation.localTrackId;
+        const int others = track > 0 ? m_trackQuality.value(track).boxes - 1 : 0;
         if (m_annotationController && m_annotationController->erase(id.toStdString())) {
             const QString where = QStringLiteral("frame %1").arg(m_currentFrame);
             remember(QStringLiteral("Box deleted"), where);
             reopenFrame();
             annotationsEdited();
-            offerUndo(QStringLiteral("Box deleted"), QStringLiteral("One box on %1.").arg(where));
+            offerUndo(QStringLiteral("Box deleted from %1").arg(where),
+                      others > 0 ? QStringLiteral("Track %1 is still in %2. Press Delete to remove it from every frame.")
+                                       .arg(track)
+                                       .arg(others == 1 ? QStringLiteral("1 other frame") : QStringLiteral("%1 other frames").arg(others))
+                                 : QString());
         }
     });
     connect(m_insightPanel, &InsightPanel::undoRequested, this, [this] {
@@ -266,6 +282,13 @@ ReviewPage::ReviewPage(QWidget* parent)
         writeEdits();              // at once: asked for, not waited for
     });
     connect(m_insightPanel, &InsightPanel::mergeTracksRequested, this, &ReviewPage::mergeTracks);
+    m_analyticsLater = new QTimer(this);
+    m_analyticsLater->setSingleShot(true);
+    m_analyticsLater->setInterval(3000);
+    connect(m_analyticsLater, &QTimer::timeout, this, &ReviewPage::rebuildAnalytics);
+    connect(m_insightPanel, &InsightPanel::duplicateShown, this, &ReviewPage::showDuplicate);
+    connect(m_insightPanel, &InsightPanel::sameFishRequested, this, &ReviewPage::joinDuplicate);
+    connect(m_insightPanel, &InsightPanel::twoFishRequested, this, &ReviewPage::keepBothFish);
     connect(m_reviewPanel, &ReviewPanel::reuseAccepted, this, &ReviewPage::applyReuse);
     connect(m_reviewPanel, &ReviewPanel::reuseDismissed, this, [this] {
         if (!m_reuseVideoId.empty())
@@ -352,6 +375,15 @@ ReviewPage::ReviewPage(QWidget* parent)
         annotationsEdited(Edited::VerdictsOnly);
         offerUndo(QStringLiteral("Tracks accepted"), batch + QLatin1Char('.'));
     });
+    connect(m_reviewPanel, &ReviewPanel::partReviewed, this, &ReviewPage::markPartReviewed);
+    connect(m_reviewPanel, &ReviewPanel::partForgotten, this, &ReviewPage::forgetWatched);
+    connect(m_surveyPanel, &SurveyPanel::commentRequested, this, &ReviewPage::editClipComment);
+    connect(m_surveyPanel, &SurveyPanel::newTagRequested, this, &ReviewPage::addClipTag);
+    connect(m_surveyPanel, &SurveyPanel::tagToggled, this, &ReviewPage::setClipTag);
+    m_watchedSave = new QTimer(this);
+    m_watchedSave->setSingleShot(true);
+    m_watchedSave->setInterval(5000);
+    connect(m_watchedSave, &QTimer::timeout, this, &ReviewPage::saveWatched);
     connect(m_reviewPanel, &ReviewPanel::timestampRequested, this, [this](qint64 milliseconds) {
         if (m_controller->isLoaded())
             m_controller->setFrame(frameForTimestamp(milliseconds));
@@ -378,6 +410,7 @@ ReviewPage::ReviewPage(QWidget* parent)
                 m_currentImage = QImage();
                 m_groundTruth = m_controller->observations();
 
+                m_insightPanel->detectorBar()->setMediaOpen(frames > 0);
                 m_reviewPanel->configureSequence(frames, frameRate, source.durationMs());
                 updateSequenceNavigator();
                 startAnnotationSession();
@@ -401,7 +434,7 @@ ReviewPage::ReviewPage(QWidget* parent)
     // ---- Detection ----------------------------------------------------
     connect(m_analysis, &aquatrack::application::AnalysisRunner::progress, this,
             [this](int done, int total, const QString& text) {
-                m_reviewPanel->setAnalysisProgress(done, total, text);
+                m_insightPanel->detectorBar()->setAnalysisProgress(done, total, text);
                 emit activityChanged(QStringLiteral("Detect & track · %1").arg(text),
                                      total > 0 ? int(qint64(done) * 100 / total) : -1);
             });
@@ -414,7 +447,7 @@ ReviewPage::ReviewPage(QWidget* parent)
             });
     connect(m_analysis, &aquatrack::application::AnalysisRunner::failed, this,
             [this](const QString& error) {
-                m_reviewPanel->setAnalysisRunning(false);
+                m_insightPanel->detectorBar()->setAnalysisRunning(false);
                 emit activityChanged(QString());
                 if (error != QLatin1String("Cancelled"))
                     aquatrack::ui::notify::warning(this, QStringLiteral("Detection failed"), error);
@@ -425,6 +458,7 @@ ReviewPage::ReviewPage(QWidget* parent)
 
 ReviewPage::~ReviewPage()
 {
+    (void)m_watched.save();
     m_filmstripGeneration->fetch_add(1);
     m_thumbnailPool.clear();
     m_thumbnailPool.waitForDone();
@@ -511,7 +545,7 @@ void ReviewPage::closeMedia()
 {
     if (m_analysis->isRunning())
         m_analysis->cancel();
-    m_reviewPanel->setAnalysisRunning(false);
+    m_insightPanel->detectorBar()->setAnalysisRunning(false);
     emit activityChanged(QString());
     ++m_edits;
     aquatrack::ui::NoticeCenter::instance().retire(QStringLiteral("edit"));
@@ -531,7 +565,9 @@ void ReviewPage::closeMedia()
     m_sequenceFrames = 0;
     m_filmstripGeneration->fetch_add(1);
     m_reviewPanel->activity()->setThumbnails({});
-    m_reviewPanel->sequenceView()->clear();
+    m_reviewPanel->clearPicture();
+    m_pictureAreas.clear();
+    m_insightPanel->detectorBar()->setMediaOpen(false);
     m_reviewPanel->configureSequence(0, m_frameRate, 0);
     // A session on the old media would otherwise keep showing (and saving)
     // its annotations until the store switches.
@@ -578,6 +614,7 @@ bool ReviewPage::migrateAnnotations(const QString& fromId, const QString& toId, 
             *error = QString::fromStdString(message);
         return false;
     }
+    moveWatched(fromId, toId, [](int frame) { return frame; });
     return true;
 }
 
@@ -654,9 +691,9 @@ void ReviewPage::refreshHeader()
     const auto& source = m_controller->source();
     m_reviewPanel->sequenceView()->setNothingOpen(!source.isOpen());
     if (!source.isOpen()) {
-        m_reviewPanel->setMediaTitle(QStringLiteral("Nothing open"),
-                                     QStringLiteral("Choose a video to start"));
-        m_reviewPanel->setAnnotationSource(QString(), aquatrack::ui::palette::TextDim);
+        m_reviewPanel->setMediaTitle(QStringLiteral("Nothing open"), {});
+        m_reviewPanel->setAnnotationSource(QStringLiteral("Choose a video to start"),
+                                           aquatrack::ui::palette::TextDim);
         return;
     }
     const QLocale locale = QLocale::system();
@@ -666,19 +703,17 @@ void ReviewPage::refreshHeader()
         parts << QStringLiteral("Sequence of image frames");
         break;
     case media::MediaKind::VideoFile:
-        parts << QStringLiteral("Video");
         break;
     case media::MediaKind::VideoSequence:
-        parts << QStringLiteral("Sequence of %1 videos").arg(source.clips().size());
+        parts << QStringLiteral("%1 videos").arg(source.clips().size());
         break;
     default:
         break;
     }
-    parts << QStringLiteral("%1 frames").arg(locale.toString(source.frameCount()))
-          << QStringLiteral("%1 fps").arg(frameRateText(source.frameRate()))
-          << QStringLiteral("%1×%2").arg(source.frameSize().width()).arg(source.frameSize().height())
-          << media::formatDuration(source.durationMs());
-    m_reviewPanel->setMediaTitle(source.name(), parts.join(QStringLiteral("  ·  ")));
+    parts << QStringLiteral("%1 × %2").arg(source.frameSize().width()).arg(source.frameSize().height())
+          << QStringLiteral("%1 fps").arg(frameRateText(source.frameRate()));
+    // (Length and frames are under the picture.)
+    m_reviewPanel->setMediaTitle(source.name(), parts);
 
     const auto& all = allObservations();
     if (all.empty()) {
@@ -694,16 +729,11 @@ void ReviewPage::refreshHeader()
             ++unverified;
     }
     // Which model the boxes came from, when a run recorded it.
-    QString detector;
     QString provenance;
     if (m_repository)
         if (const auto run = m_repository->detectorFor(source.name().toStdString())) {
-            detector = QString::fromStdString(run->modelName.empty() ? run->modelId
-                                                                     : run->modelName);
-            provenance = QStringLiteral("Detected with %1").arg(detector);
-            // The badge uses the short name: "RT-DETR-L", not "RT-DETR-L (rtdetr_l_...)".
-            if (const int open = detector.indexOf(QStringLiteral(" (")); open > 0)
-                detector.truncate(open);
+            provenance = QStringLiteral("Detected with %1")
+                             .arg(QString::fromStdString(run->modelName.empty() ? run->modelId : run->modelName));
             if (run->atMs > 0)
                 provenance += QStringLiteral(" on %1").arg(locale.toString(
                     QDateTime::fromMSecsSinceEpoch(run->atMs), QLocale::ShortFormat));
@@ -713,7 +743,6 @@ void ReviewPage::refreshHeader()
             if (!run->tracker.empty()) {
                 const QString tracker = aquatrack::application::trackerDisplayName(
                     QString::fromStdString(run->tracker));
-                detector += QStringLiteral(" + ") + tracker;
                 provenance += QStringLiteral("\nTracked with %1").arg(tracker);
             }
             if (!run->source.empty())
@@ -726,16 +755,12 @@ void ReviewPage::refreshHeader()
                                   .arg(run->confidence, 0, 'f', 2);
         }
     const QString trackCount = locale.toString(int(tracks.size()));
-    if (unverified > 0 && unverified < all.size())
+    // What is left to check is an alert on the To check section, where the
+    // work is; here only where the boxes come from, on hover.
+    if (unverified > 0)
         m_reviewPanel->setAnnotationSource(
-            QStringLiteral("%1 of %2 boxes left to check")
-                .arg(locale.toString(qlonglong(unverified)), locale.toString(qlonglong(all.size()))),
-            aquatrack::ui::palette::Warning, provenance);
-    else if (unverified > 0)
-        m_reviewPanel->setAnnotationSource(
-            detector.isEmpty() ? QStringLiteral("Model detections · %1 tracks").arg(trackCount)
-                               : QStringLiteral("%1 · %2 tracks").arg(detector, trackCount),
-            aquatrack::ui::palette::Warning, provenance);
+            QString(), aquatrack::ui::palette::TextDim,
+            provenance);
     else
         m_reviewPanel->setAnnotationSource(
             QStringLiteral("Verified annotations · %1 tracks").arg(trackCount),
@@ -762,7 +787,7 @@ void ReviewPage::updateSequenceNavigator()
         entries.push_back({QStringLiteral("gt/gt.txt"), QString(), 0});
         for (int frame = 1; frame <= source.frameCount(); ++frame)
             entries.push_back({root.relativeFilePath(source.imagePath(frame)),
-                               locale.toString(frame), frame});
+                               locale.toString(frame), frame, source.imagePath(frame)});
         detail = QStringLiteral("Image frames  \u00b7  %1").arg(frameCount);
         break;
     }
@@ -774,7 +799,11 @@ void ReviewPage::updateSequenceNavigator()
             const QString name = QFileInfo(clip.path).fileName();
             entries.push_back({clips.size() > 1 ? QStringLiteral("%1.  %2").arg(index + 1).arg(name)
                                                 : name,
-                               media::formatDuration(clip.durationMs), clip.firstFrame});
+                               media::formatDuration(clip.durationMs), clip.firstFrame, clip.path});
+            const auto note = m_clipNotes.note(clip.path);
+            entries.back().takesNotes = m_clipNotes.isOpen();
+            entries.back().comment = note.comment;
+            entries.back().tags = note.tags;
         }
         detail = clips.size() > 1
                      ? QStringLiteral("%1 clips  \u00b7  %2  \u00b7  %3")
@@ -859,6 +888,7 @@ void ReviewPage::writeEdits()
     emit activityChanged(QString());
     if (saved) {
         m_autosaveFailed = false;
+        emit annotationsSaved();
     } else if (!m_autosaveFailed) {
         // Said once per failure, not on every later edit; Save now retries.
         m_autosaveFailed = true;
@@ -923,7 +953,7 @@ void ReviewPage::annotationsEdited(Edited what)
 {
     ++m_edits;
     aquatrack::ui::NoticeCenter::instance().retire(QStringLiteral("edit"));
-    if (what == Edited::Boxes) {
+    if (what != Edited::VerdictsOnly) {
         rebuildFrameIndex();
         if (m_repository && !m_videoId.empty() && !m_repository->completeFrames(m_videoId).empty())
             syncTraining();  // a rejected track may have had boxes on complete frames
@@ -936,6 +966,9 @@ void ReviewPage::annotationsEdited(Edited what)
         refreshFrameDetail();
     if (what == Edited::Boxes) {
         rebuildAnalytics();
+    } else if (what == Edited::Duplicate) {
+        refreshDuplicates();
+        m_analyticsLater->start();
     } else {
         refreshTrackQuality();
         refreshProgress();
@@ -948,6 +981,62 @@ void ReviewPage::annotationsEdited(Edited what)
     emit observationsChanged();
 }
 
+void ReviewPage::refreshDuplicates()
+{
+    m_insightPanel->setDuplicates(aquatrack::application::findDuplicateTracks(allObservations(), m_duplicateAnswers));
+}
+void ReviewPage::showDuplicate()
+{
+    const auto* pair = m_insightPanel->shownDuplicate();
+    if (!pair)
+        return;
+    selectFish(0);  // so that no other verdict (A, R) has a target left over
+    if (m_currentFrame != pair->bestFrame)
+        goToFrame(int(pair->bestFrame));  // the rest follows with the picture
+    else if (!m_currentImage.isNull())
+        displayFrame(m_currentImage, m_annotations, m_currentFrame, m_sequenceFrames);
+}
+void ReviewPage::joinDuplicate(const aquatrack::application::DuplicatePair& pair)
+{
+    if (!m_annotationController || !m_annotationController->joinDuplicate(pair.keep, pair.drop, pair.dropBoxes))
+        return;
+    // Boxes of the removed track where both were in the picture but apart.
+    const auto& all = allObservations();
+    const auto left = std::count_if(all.begin(), all.end(),
+                                    [&pair](const auto& item) { return item.localTrackId == pair.drop; });
+    QString what = QStringLiteral("Track %1 was the same fish as track %2: %3 double %4 removed")
+                       .arg(pair.drop)
+                       .arg(pair.keep)
+                       .arg(pair.dropBoxes.size())
+                       .arg(pair.dropBoxes.size() == 1 ? QStringLiteral("box") : QStringLiteral("boxes"));
+    if (left > 0)
+        what += QStringLiteral("; %1 elsewhere in the picture kept as track %2").arg(left).arg(pair.drop);
+    remember(QStringLiteral("Duplicate removed"), what);
+    m_reviewPanel->activityLog()->append(what, LogView::Kind::Success);
+    aquatrack::ui::NoticeCenter::instance().retire(QStringLiteral("two-fish"));
+    annotationsEdited(Edited::Duplicate);
+    offerUndo(QStringLiteral("Duplicate removed"), what + QLatin1Char('.'));
+}
+void ReviewPage::keepBothFish(const aquatrack::application::DuplicatePair& pair)
+{
+    QString error;
+    if (!m_duplicateAnswers.setTwoFish(m_videoId, pair, true, &error)) {
+        aquatrack::ui::notify::warning(this, QStringLiteral("Could not save your answer"), error);
+        return;
+    }
+    m_reviewPanel->activityLog()->append(
+        QStringLiteral("Tracks %1 and %2 are two fish: both kept").arg(pair.keep).arg(pair.drop), LogView::Kind::Info);
+    refreshDuplicates();
+    aquatrack::ui::NoticeCenter::instance().retire(QStringLiteral("two-fish"));
+    aquatrack::ui::notify::offer(
+        this, aquatrack::ui::NoticeKind::Info, QStringLiteral("Two fish"),
+        QStringLiteral("Tracks %1 and %2 are both kept.").arg(pair.keep).arg(pair.drop), QStringLiteral("Undo"),
+        [this, pair, video = m_videoId] {
+            if (m_duplicateAnswers.setTwoFish(video, pair, false))
+                refreshDuplicates();
+        },
+        QStringLiteral("two-fish"));
+}
 void ReviewPage::mergeTracks(qint64 endingTrack, qint64 startingTrack)
 {
     if (!m_annotationController || !m_annotationController->hasSession()) {
@@ -985,7 +1074,7 @@ void ReviewPage::saveSnapshot()
     if (path.isEmpty())
         return;
     // The canvas, not the raw frame, so boxes, IDs and trails are included.
-    if (!m_reviewPanel->sequenceView()->grab().save(path))
+    if (!m_reviewPanel->sequenceView()->grabPicture().save(path))
         aquatrack::ui::notify::warning(this, QStringLiteral("Snapshot failed"),
                              QStringLiteral("Could not write %1").arg(path));
 }
@@ -1001,6 +1090,16 @@ bool ReviewPage::setObservationStore(const QString& path, QString* error)
     }
     m_annotationController.reset();
     m_repository = std::move(repository);
+    saveWatched();  // the project before this one
+    m_watched.open(QFileInfo(path).dir().filePath(QStringLiteral("watched.json")));
+    m_duplicateAnswers.open(QFileInfo(path).dir().filePath(QStringLiteral("not_duplicates.json")));
+    QString notesError;
+    if (!m_clipNotes.open(QFileInfo(path).dir().filePath(QStringLiteral("clip_notes.json")),
+                          QDir::cleanPath(QFileInfo(path).dir().filePath(QStringLiteral(".."))), &notesError))
+        aquatrack::ui::notify::warning(this, QStringLiteral("Could not read the comments and tags"), notesError);
+    refreshTagChoices();
+    if (m_controller->isLoaded())
+        updateSequenceNavigator();
     m_annotationController =
         std::make_unique<aquatrack::application::AnnotationController>(*m_repository);
     m_annotationController->setReviewer(m_reviewer.toStdString());
@@ -1077,6 +1176,18 @@ QHash<int, QVector<QPointF>> ReviewPage::trailsFor(int frame) const
 void ReviewPage::displayFrame(const QImage& image, QVector<aquatrack::GroundTruth> annotations,
                               int frame, int total)
 {
+    // Played or stepped through, with the boxes showing: looked at. Jumping
+    // about the slider is not.
+    const bool followed = m_currentFrame > 0 && std::abs(frame - m_currentFrame) == 1;
+    if ((m_controller->isPlaying() || followed) && m_surveyPanel->filters().showDetections) {
+        // The frame it started from was on screen all along.
+        for (const int seen : {followed ? m_currentFrame : frame, frame})
+            if (m_watched.mark(QString::fromStdString(m_videoId), seen)) {
+                m_reviewPanel->setFrameWatched(seen);
+                if (!m_watchedSave->isActive())
+                    m_watchedSave->start();
+            }
+    }
     m_currentFrame = frame;
     m_currentImage = image;
     m_annotations = std::move(annotations);
@@ -1106,10 +1217,13 @@ void ReviewPage::displayFrame(const QImage& image, QVector<aquatrack::GroundTrut
     m_reviewPanel->sequenceView()->setFrameComplete(
         m_repository && !m_videoId.empty() && m_repository->completeFrames(m_videoId).contains(frame));
     m_reviewPanel->showFrame(image, m_annotations, frame, total, timestampFor(frame),
-                             m_controller->source().frameSizeAt(frame));
+                             m_controller->source().frameSizeAt(frame), areaToShow(image, frame));
     m_reviewPanel->sequenceView()->setTrails(trailsFor(frame));
     m_surveyPanel->setCurrentFrame(frame);
     refreshFrameDetail();
+    m_insightPanel->setFramePicture(frame, image, m_controller->source().frameSizeAt(frame));
+    if (const auto* pair = m_insightPanel->shownDuplicate(); pair && pair->bestFrame == frame)
+        m_reviewPanel->sequenceView()->setSelectedTracks({int(pair->keep), int(pair->drop)});
 }
 
 void ReviewPage::refreshFrameDetail()
@@ -1252,6 +1366,7 @@ void ReviewPage::applyReuse()
     std::string message;
     syncTraining(m_repository->completeFrames(m_videoId));
     (void)m_repository->clearCompleteFrames(m_videoId, message);
+    m_watched.clear(QString::fromStdString(m_videoId));
     if (!m_repository->replaceObservationsForVideo(m_videoId, plan.observations, message)) {
         aquatrack::ui::notify::warning(this, QStringLiteral("Could not reuse the analysis"),
                              QString::fromStdString(message));
@@ -1360,7 +1475,7 @@ void ReviewPage::syncTraining(const std::set<std::int64_t>& reopened, bool count
 {
     if (!m_repository) {
         m_surveyPanel->setTrainingReady(0, 0, 0);
-        m_reviewPanel->setTrainingReady(0);
+        m_insightPanel->detectorBar()->setTrainingReady(0);
         return;
     }
     struct Frame {
@@ -1411,7 +1526,7 @@ void ReviewPage::syncTraining(const std::set<std::int64_t>& reopened, bool count
                     return;
                 if (request == guard->m_trainingRequest->load()) {
                     guard->m_surveyPanel->setTrainingReady(ready.frames, ready.videos, here);
-                    guard->m_reviewPanel->setTrainingReady(ready.frames);
+                    guard->m_insightPanel->detectorBar()->setTrainingReady(ready.frames);
                 }
                 if (!problem.isEmpty())
                     guard->m_reviewPanel->activityLog()->append(
@@ -1511,7 +1626,7 @@ void ReviewPage::appendLog(const QString& text, int kind)
 
 void ReviewPage::setRetraining(std::optional<int> percent)
 {
-    m_reviewPanel->setRetraining(percent);
+    m_insightPanel->detectorBar()->setRetraining(percent);
 }
 
 void ReviewPage::exportForRetraining()
@@ -1662,6 +1777,7 @@ void ReviewPage::undoEdit() { emit m_insightPanel->undoRequested(); }
 void ReviewPage::redoEdit() { emit m_insightPanel->redoRequested(); }
 void ReviewPage::saveEdits() { emit m_insightPanel->saveRequested(); }
 void ReviewPage::selectAllInFrame() { m_insightPanel->selectAllInFrame(); }
+void ReviewPage::showDuplicates() { m_insightPanel->showDuplicatesPage(); }
 void ReviewPage::clearFishSelection() { selectFish(0); }
 void ReviewPage::stepDoubtful(int delta)
 {
@@ -1724,21 +1840,25 @@ void ReviewPage::decideTracks(const QList<qint64>& tracks, bool accept)
                                              : QStringLiteral("%1 tracks").arg(tracks.size());
     m_reviewPanel->activityLog()->append(
         accept ? QStringLiteral("Accepted %1: %2 boxes verified").arg(which).arg(boxes)
-               : QStringLiteral("Rejected %1: %2 boxes deleted").arg(which).arg(boxes),
+               : QStringLiteral("Deleted %1 from every frame: %2 boxes").arg(which).arg(boxes),
         accept ? LogView::Kind::Success : LogView::Kind::Info);
     const QString detail = QStringLiteral("%1, %2 boxes").arg(which).arg(boxes);
     remember(accept ? QStringLiteral("Accepted") : QStringLiteral("Rejected"), detail);
     annotationsEdited(accept ? Edited::VerdictsOnly : Edited::Boxes);
     // Accepting is quick, frequent and visible; deleting deserves a way back.
     if (!accept)
-        offerUndo(QStringLiteral("Rejected %1").arg(which), QStringLiteral("%1 boxes deleted.").arg(boxes));
+        offerUndo(QStringLiteral("Deleted %1").arg(which),
+                  boxes == 1 ? QStringLiteral("It had 1 box.") : QStringLiteral("%1 boxes, from every frame.").arg(boxes));
 }
 
 void ReviewPage::showCanvasMenu(const QPoint& globalPosition, int track)
 {
     auto* view = m_reviewPanel->sequenceView();
     const bool editable = m_annotationController && m_annotationController->hasSession();
-    QMenu menu(this);
+    // The menu is about the frame on screen, so it has to stay there.
+    m_controller->stopPlayback();
+    QMenu* opened = aquatrack::ui::contextMenu(this);
+    QMenu& menu = *opened;
     if (track > 0) {
         // Right-click on a fish outside the selection picks just that fish.
         QList<qint64> tracks = m_insightPanel->selectedFrameTracks();
@@ -1750,7 +1870,7 @@ void ReviewPage::showCanvasMenu(const QPoint& globalPosition, int track)
         const QString what = single ? QStringLiteral("track %1").arg(track)
                                     : QStringLiteral("%1 selected tracks").arg(tracks.size());
         auto* accept = menu.addAction(QStringLiteral("Accept %1\tA").arg(what));
-        auto* reject = menu.addAction(QStringLiteral("Reject %1\tR").arg(what));
+        auto* reject = menu.addAction(QStringLiteral("Delete %1 from every frame\tDel").arg(what));
         accept->setEnabled(editable);
         reject->setEnabled(editable);
         connect(accept, &QAction::triggered, this, [this, tracks] { decideTracks(tracks, true); });
@@ -1763,7 +1883,7 @@ void ReviewPage::showCanvasMenu(const QPoint& globalPosition, int track)
                     boxId = QString::fromStdString(observation.id);
             menu.addSeparator();
             auto* relabel = menu.addAction(QStringLiteral("Relabel species…"));
-            auto* removeBox = menu.addAction(QStringLiteral("Delete this box only"));
+            auto* removeBox = menu.addAction(QStringLiteral("Delete the box in this frame only\tShift+Del"));
             auto* split = menu.addAction(QStringLiteral("Split track here (a different fish from this frame on)"));
             relabel->setEnabled(editable && !boxId.isEmpty());
             removeBox->setEnabled(editable && !boxId.isEmpty());
@@ -1789,29 +1909,29 @@ void ReviewPage::showCanvasMenu(const QPoint& globalPosition, int track)
         }
         menu.addSeparator();
     } else {
-        auto* draw = menu.addAction(QStringLiteral("Draw a box here\tB"));
-        draw->setEnabled(editable);
-        connect(draw, &QAction::triggered, this,
-                [view] { view->setTool(SequenceView::Tool::Draw); });
-        auto* clearSelection = menu.addAction(QStringLiteral("Clear selection"));
-        clearSelection->setEnabled(!m_insightPanel->selectedFrameTracks().isEmpty());
-        connect(clearSelection, &QAction::triggered, this, [this] { selectFish(0); });
+        const auto state = commandState();
+        auto* complete = menu.addAction(QStringLiteral("Frame complete\tF"), this, &ReviewPage::toggleFrameComplete);
+        complete->setCheckable(true);
+        complete->setChecked(state.frameComplete);
+        complete->setEnabled(editable);
+        menu.addAction(QStringLiteral("Select all fish in frame\tCtrl+A"), this, &ReviewPage::selectAllInFrame)
+            ->setEnabled(!m_currentObservations.empty());
+        menu.addAction(QStringLiteral("Clear selection"), this, [this] { selectFish(0); })
+            ->setEnabled(!m_insightPanel->selectedFrameTracks().isEmpty());
         menu.addSeparator();
-        auto* detect = menu.addAction(QStringLiteral("Detect && track…"));
-        connect(detect, &QAction::triggered, this, &ReviewPage::analyzeRequested);
-        auto* snapshot = menu.addAction(QStringLiteral("Save a snapshot of this frame"));
-        connect(snapshot, &QAction::triggered, m_reviewPanel, &ReviewPanel::snapshotRequested);
+        menu.addAction(QStringLiteral("Undo\tCtrl+Z"), this, &ReviewPage::undoEdit)->setEnabled(state.canUndo);
+        menu.addAction(QStringLiteral("Redo\tCtrl+Y"), this, &ReviewPage::redoEdit)->setEnabled(state.canRedo);
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Detect && track…"), this, &ReviewPage::analyzeRequested);
+        menu.addAction(QStringLiteral("Save a snapshot of this frame"), m_reviewPanel, &ReviewPanel::snapshotRequested);
         menu.addSeparator();
     }
-    auto* selectTool = menu.addAction(QStringLiteral("Select tool\tV"));
-    auto* drawTool = menu.addAction(QStringLiteral("Draw box tool\tB"));
-    selectTool->setCheckable(true);
-    drawTool->setCheckable(true);
-    selectTool->setChecked(view->tool() == SequenceView::Tool::Select);
-    drawTool->setChecked(view->tool() == SequenceView::Tool::Draw);
-    connect(selectTool, &QAction::triggered, this, [view] { view->setTool(SequenceView::Tool::Select); });
-    connect(drawTool, &QAction::triggered, this, [view] { view->setTool(SequenceView::Tool::Draw); });
-    menu.exec(globalPosition);
+    if (view->tool() == SequenceView::Tool::Draw)
+        menu.addAction(QStringLiteral("Stop drawing boxes\tV"), this, [view] { view->setTool(SequenceView::Tool::Select); });
+    else
+        menu.addAction(QStringLiteral("Draw a box\tB"), this, [view] { view->setTool(SequenceView::Tool::Draw); })
+            ->setEnabled(editable);
+    aquatrack::ui::popUp(opened, globalPosition);
 }
 
 void ReviewPage::selectFish(qint64 track)
@@ -1968,6 +2088,9 @@ void ReviewPage::buildFilmstrip()
             if (source.isVideo()) {
                 const auto& clip = source.clips().at(source.clipIndexForFrame(frame));
                 image = media::grabClipFrame(clip, frame - clip.firstFrame + 1, kThumbnailWidth);
+                // Without the black bars some clips were recorded with.
+                if (const QRect area = media::pictureArea(image, image.size()); !area.isEmpty() && area != image.rect())
+                    image = image.copy(area);
             } else {
                 QImageReader reader(source.imagePath(frame));
                 const QSize full = reader.size();
@@ -2005,28 +2128,181 @@ void ReviewPage::refreshTrackQuality()
     sendTrackEvidence();   // the shown fish may have been edited (or deleted)
 }
 
+void ReviewPage::forgetWatched(int first, int last)
+{
+    m_watched.clear(QString::fromStdString(m_videoId), first, last);
+    saveWatched();
+    refreshProgress();
+}
+
+void ReviewPage::saveWatched()
+{
+    if (!m_watched.isDirty())
+        return;
+    QString error;
+    if (!m_watched.save(&error) && !error.isEmpty())
+        aquatrack::ui::notify::warning(this, QStringLiteral("Could not save what you have watched"), error);
+}
+
+void ReviewPage::editClipComment(const QString& path)
+{
+    auto note = m_clipNotes.note(path);
+    QInputDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("clipComment"));
+    dialog.setWindowTitle(note.comment.isEmpty() ? QStringLiteral("Add comment") : QStringLiteral("Edit comment"));
+    dialog.setLabelText(QStringLiteral("Comment on %1").arg(QFileInfo(path).fileName()));
+    dialog.setOption(QInputDialog::UsePlainTextEditForTextInput);
+    dialog.setTextValue(note.comment);
+    dialog.setOkButtonText(QStringLiteral("Save"));
+    dialog.resize(440, 240);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const bool had = !note.comment.isEmpty();
+    note.comment = dialog.textValue().trimmed();
+    if (note.comment == m_clipNotes.note(path).comment || !keepClipNote(path, note))
+        return;
+    remember(note.comment.isEmpty() ? QStringLiteral("Comment removed")
+             : had                  ? QStringLiteral("Comment changed")
+                                    : QStringLiteral("Comment added"),
+             note.comment.isEmpty() ? QFileInfo(path).fileName()
+                                    : QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), note.comment));
+}
+
+void ReviewPage::addClipTag(const QString& path)
+{
+    bool accepted = false;
+    QString tag = QInputDialog::getText(this, QStringLiteral("New tag"),
+                                        QStringLiteral("Tag for %1").arg(QFileInfo(path).fileName()),
+                                        QLineEdit::Normal, QString(), &accepted)
+                      .simplified()
+                      .left(40);
+    if (!accepted || tag.isEmpty())
+        return;
+    // The spelling already in use, so one tag does not become two.
+    for (const auto& known : m_clipNotes.tags())
+        if (known.compare(tag, Qt::CaseInsensitive) == 0)
+            tag = known;
+    setClipTag(path, tag, true);
+}
+
+void ReviewPage::setClipTag(const QString& path, const QString& tag, bool on)
+{
+    auto note = m_clipNotes.note(path);
+    if (note.tags.contains(tag, Qt::CaseInsensitive) == on)
+        return;
+    if (on)
+        note.tags << tag;
+    else
+        note.tags.removeIf([&](const QString& held) { return held.compare(tag, Qt::CaseInsensitive) == 0; });
+    if (keepClipNote(path, note))
+        remember(on ? QStringLiteral("Tag added") : QStringLiteral("Tag removed"),
+                 QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), tag));
+}
+
+bool ReviewPage::keepClipNote(const QString& path, const aquatrack::application::ClipNote& note)
+{
+    QString error;
+    const bool kept = m_clipNotes.set(path, note, &error);
+    if (!kept)
+        aquatrack::ui::notify::warning(this, QStringLiteral("Could not save the comment or tag"), error);
+    const auto now = m_clipNotes.note(path);
+    m_surveyPanel->setNote(path, now.comment, now.tags);
+    refreshTagChoices();
+    return kept;
+}
+
+void ReviewPage::refreshTagChoices()
+{
+    QStringList choices{QStringLiteral("Look again"), QStringLiteral("No fish"), QStringLiteral("Poor visibility"),
+                        QStringLiteral("Good example")};
+    for (const auto& tag : m_clipNotes.tags())
+        if (!choices.contains(tag, Qt::CaseInsensitive))
+            choices << tag;
+    m_surveyPanel->setTagChoices(choices);
+}
+
+void ReviewPage::copyClipNotes(const QString& from, const QString& to)
+{
+    if (const auto note = m_clipNotes.note(from); !note.isEmpty())
+        keepClipNote(to, note);
+}
+
+void ReviewPage::moveWatched(const QString& fromId, const QString& toId, const std::function<int(int)>& place)
+{
+    m_watched.move(fromId, toId, place);
+    saveWatched();
+}
+
+void ReviewPage::markPartReviewed(int first, int last, const QString& name)
+{
+    if (!m_annotationController || !m_annotationController->hasSession())
+        return;
+    const auto filters = m_surveyPanel->filters();
+    int boxes = 0;
+    int hidden = 0;
+    for (const auto& item : allObservations()) {
+        if (item.frameIndex < first || item.frameIndex > last || item.humanVerified)
+            continue;
+        ++boxes;
+        hidden += !filters.showDetections || filters.speciesClassId >= 0 || double(item.confidence) < filters.minConfidence;
+    }
+    const QLocale locale = QLocale::system();
+    const QString where = name.isEmpty() ? QStringLiteral("this video") : name;
+    if (hidden > 0) {
+        // Nobody can vouch for a box they were not shown.
+        m_surveyPanel->showEveryBox();
+        aquatrack::ui::notify::information(
+            this, QStringLiteral("Check the hidden boxes first"),
+            QStringLiteral("The Display filters were hiding some of the boxes in %1. They are shown now: "
+                           "look through it again, then choose Mark as checked.")
+                .arg(where));
+        return;
+    }
+    if (boxes == 0 || !m_annotationController->verifyFrames(first, last))
+        return;
+    const QString batch = boxes == 1 ? QStringLiteral("1 box") : QStringLiteral("%1 boxes").arg(locale.toString(boxes));
+    m_reviewPanel->activityLog()->append(QStringLiteral("Marked %1 as checked (%2)").arg(where, batch), LogView::Kind::Success);
+    remember(QStringLiteral("Clip marked as checked"), QStringLiteral("%1, %2").arg(where, batch));
+    annotationsEdited(Edited::VerdictsOnly);
+    offerUndo(QStringLiteral("%1 is checked").arg(where.left(1).toUpper() + where.mid(1)),
+              QStringLiteral("%1 counted as reviewed by you.").arg(batch));
+}
+
 void ReviewPage::refreshProgress()
 {
     const auto& all = allObservations();
+    QVector<aquatrack::ui::FrameReview> frames(std::max(0, m_sequenceFrames));
+    for (const auto& item : all)
+        if (item.frameIndex >= 1 && item.frameIndex <= frames.size()) {
+            auto& frame = frames[item.frameIndex - 1];
+            ++frame.boxes;
+            frame.left += !item.humanVerified;
+        }
+    if (m_repository && !m_videoId.empty())
+        for (const auto number : m_repository->completeFrames(m_videoId))
+            if (number >= 1 && number <= frames.size())
+                frames[number - 1].complete = true;
+    for (qsizetype at = 0; at < frames.size(); ++at)
+        frames[at].watched = m_watched.contains(QString::fromStdString(m_videoId), int(at) + 1);
+    QVector<aquatrack::ui::ReviewPart> parts;
+    for (const auto& clip : m_controller->source().clips())
+        parts.push_back({QFileInfo(clip.path).completeBaseName(), clip.firstFrame, m_sequenceFrames});
+    for (qsizetype index = 1; index < parts.size(); ++index)
+        parts[index - 1].last = parts[index].first - 1;
+    if (parts.isEmpty())
+        parts.push_back({QString(), 1, m_sequenceFrames});
+    m_reviewPanel->setReviewLine(frames, parts);
     if (all.empty())
         return;
-    double confidenceSum = 0.0;
-    std::size_t weak = 0;
-    std::size_t verified = 0;
-    for (const auto& observation : all) {
-        confidenceSum += observation.confidence;
-        weak += observation.confidence < 0.5F ? 1 : 0;
-        verified += observation.humanVerified ? 1 : 0;
-    }
-    const double count = double(all.size());
-    m_insightPanel->setQuality(confidenceSum / count, double(weak) / count,
-                               double(verified) / count, int(all.size()));
+    const auto verified = std::count_if(all.begin(), all.end(), [](const auto& item) { return item.humanVerified; });
+    m_insightPanel->setUncheckedBoxes(int(all.size()) - int(verified));
     m_totals.verified = int(verified);
     m_surveyPanel->setTotals(m_totals);
 }
 
 void ReviewPage::rebuildAnalytics()
 {
+    m_analyticsLater->stop();
     const auto& all = allObservations();
     if (all.empty()) {
         m_idSwitches.clear();
@@ -2034,28 +2310,37 @@ void ReviewPage::rebuildAnalytics()
         m_reviewPanel->timeline()->setLanes({});
         m_reviewPanel->timeline()->setMarkers({});
         m_reviewPanel->timeline()->setLinks({});
-        m_insightPanel->setConfidenceSeries({}, 0.0);
-        m_insightPanel->setQuality(0, 0, 0, 0);
+        m_insightPanel->setUncheckedBoxes(0);
         m_insightPanel->setIdSwitches({});
+        m_insightPanel->setDuplicates({});
         m_trackQuality.clear();
         m_insightPanel->setTrackQuality({}, 0.0);
         m_insightPanel->setTrackEvidence(0, {});
         m_surveyPanel->setSpecies({});
         m_surveyPanel->setTotals({});
+        refreshProgress();  // the line along the timelines
         return;
     }
 
+    // These only read the boxes, so they run at the same time: one after the
+    // other they take over a second on a large sequence.
+    auto spansReady = std::async(std::launch::async, [&all] { return analytics::trackSpans(all); });
+    auto peakReady = std::async(std::launch::async, [&all] { return analytics::peakConcurrentTracks(all); });
+    auto switchesReady = std::async(std::launch::async, [&all] { return analytics::idSwitchCandidates(all); });
+    auto duplicatesReady = std::async(std::launch::async, [&all, &answers = m_duplicateAnswers] {
+        return aquatrack::application::findDuplicateTracks(all, answers);
+    });
     refreshTrackQuality();
 
     const auto summary = analytics::summarize(all);
-    const auto spans = analytics::trackSpans(all);
-    const auto peak = analytics::peakConcurrentTracks(all);
+    const auto spans = spansReady.get();
+    const auto peak = peakReady.get();
 
     // Aim for roughly forty bins across the sequence, whatever its length.
     const auto sequenceMs = timestampFor(m_sequenceFrames);
     const auto binWidth = std::max<domain::TimestampMs>(1, sequenceMs / 40);
-    const auto bins = analytics::binObservations(all, binWidth);
-    m_idSwitches = analytics::idSwitchCandidates(all);
+    m_idSwitches = switchesReady.get();
+    auto duplicates = duplicatesReady.get();
     const auto events = analytics::notableEvents(all, binWidth, &m_idSwitches);
 
 
@@ -2144,25 +2429,7 @@ void ReviewPage::rebuildAnalytics()
     m_reviewPanel->timeline()->setMarkers(std::move(markers));
 
     m_insightPanel->setIdSwitches(m_idSwitches);
-
-    // Mean confidence per bin.
-    std::map<std::size_t, std::pair<double, std::size_t>> perBin;
-    for (const auto& observation : all) {
-        const auto index =
-            std::size_t((observation.timestampMs - summary.firstObservationMs) / binWidth);
-        auto& entry = perBin[index];
-        entry.first += observation.confidence;
-        ++entry.second;
-    }
-    QVector<double> confidence;
-    for (std::size_t index = 0; index < bins.size(); ++index) {
-        const auto found = perBin.find(index);
-        confidence.push_back(found == perBin.end() || found->second.second == 0
-                                 ? 0.0
-                                 : found->second.first / double(found->second.second));
-    }
-    m_insightPanel->setConfidenceSeries(
-        confidence, confidence.isEmpty() ? 0.0 : confidence.last());
+    m_insightPanel->setDuplicates(std::move(duplicates));
 
     // Species present, for the left-rail filter.
     QVector<QPair<int, QString>> species;
@@ -2285,6 +2552,7 @@ bool ReviewPage::replaceObservations(const media::MediaSource& media,
         if (onScreen)
             syncTraining(m_repository->completeFrames(videoId));
         (void)m_repository->clearCompleteFrames(videoId, message);
+        m_watched.clear(QString::fromStdString(videoId));
     }
     if (videoId == m_reuseVideoId) {  // it has its own analysis now
         m_reuseOffer.reset();
@@ -2318,7 +2586,7 @@ void ReviewPage::startAnalysis(aquatrack::application::AnalysisRequest request)
             QStringLiteral("%1.detections.json")
                 .arg(aquatrack::application::ProjectLayout::folderNameFor(m_analysisMedia.name())));
     }
-    m_reviewPanel->setAnalysisRunning(true);
+    m_insightPanel->detectorBar()->setAnalysisRunning(true);
     m_analysis->start(request);
 }
 
@@ -2334,7 +2602,7 @@ void ReviewPage::cancelAnalysis()
 
 void ReviewPage::analysisFinished(const QString& resultsPath)
 {
-    m_reviewPanel->setAnalysisRunning(false);
+    m_insightPanel->detectorBar()->setAnalysisRunning(false);
     emit activityChanged(QString());
     aquatrack::application::AnalysisResult result;
     QString error;
@@ -2395,7 +2663,17 @@ bool ReviewPage::applyDetections(const media::MediaSource& media,
         if (merge.continuedTracks > 0)
             note += QStringLiteral(" (%1 tracks continue a checked fish)")
                         .arg(locale.toString(merge.continuedTracks));
-        return replaceObservations(media, std::move(merge.observations), what, false, true);
+        if (!replaceObservations(media, std::move(merge.observations), what, false, true))
+            return false;
+        // Nobody has seen the new boxes yet.
+        if (scope.lastFrame > 0)
+            m_watched.clear(media.name(), int(scope.firstFrame), int(scope.lastFrame));
+        else
+            m_watched.clear(media.name());
+        saveWatched();
+        if (onScreen)
+            refreshProgress();
+        return true;
     };
     if (oneClip) {
         // The question before the run said what is kept.
@@ -2465,6 +2743,50 @@ bool ReviewPage::applyDetections(const media::MediaSource& media,
     return true;
 }
 
+QRect ReviewPage::areaToShow(const QImage& image, int frame)
+{
+    const auto& source = m_controller->source();
+    if (image.isNull() || source.kind() == media::MediaKind::ImageSequence)
+        return {};
+    const QSize decoded = image.size();
+    const QSize full = source.frameSizeAt(frame).isValid() ? source.frameSizeAt(frame) : decoded;
+    QRect& known = m_pictureAreas[source.clips().isEmpty() ? 0 : source.clipIndexForFrame(frame)];
+    const QRect whole(QPoint(0, 0), full);
+    if (known == whole)
+        return {};
+    QRect area = media::pictureArea(image, full);
+    if (area.isEmpty())
+        return known;  // too dark to tell: as before
+    // Every box can be seen, wherever it is.
+    for (const auto& annotation : m_annotations)
+        if (!area.contains(annotation.box.center().toPoint()))
+            area |= annotation.box.toAlignedRect() & whole;
+    known |= area;
+    return known;
+}
+
+void ReviewPage::fitColumns()
+{
+    constexpr int kLeft = 248, kLeftMost = 460;
+    constexpr int kRight = 344, kRightMost = 640;
+    constexpr int kCentre = 840;  // the controls under the picture in full
+    const auto margins = layout()->contentsMargins();
+    const int centre = width() - margins.left() - margins.right() - 2 * 12 - kLeft - kRight;
+    const int picture = m_reviewPanel->widthForPicture();
+    const int spare = picture > 0 ? std::max(0, centre - std::max(picture, kCentre)) : 0;
+    int left = std::min(spare * 2 / 5, kLeftMost - kLeft);
+    const int right = std::min(spare - left, kRightMost - kRight);
+    left = std::min(spare - right, kLeftMost - kLeft);
+    m_surveyPanel->setFixedWidth(kLeft + left);
+    m_insightPanel->setFixedWidth(kRight + right);
+}
+
+void ReviewPage::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    fitColumns();
+}
+
 ReviewPanel::PanelHeights ReviewPage::panelHeights() const
 {
     return m_reviewPanel->panelHeights();
@@ -2473,6 +2795,31 @@ ReviewPanel::PanelHeights ReviewPage::panelHeights() const
 void ReviewPage::setPanelHeights(ReviewPanel::PanelHeights heights)
 {
     m_reviewPanel->setPanelHeights(heights);
+}
+
+QString ReviewPage::playbackResolution() const
+{
+    const double scale = m_controller->playbackScale();
+    return scale >= 1.0 ? QStringLiteral("full") : scale >= 0.5 ? QStringLiteral("half") : QStringLiteral("quarter");
+}
+
+void ReviewPage::setPlaybackResolution(const QString& id)
+{
+    m_controller->setPlaybackScale(id == QLatin1String("half")      ? 0.5
+                                   : id == QLatin1String("quarter") ? 0.25
+                                                                    : 1.0);
+    m_reviewPanel->setPlaybackResolution(playbackResolution());
+}
+
+QStringList ReviewPage::sectionOrder() const
+{
+    return m_surveyPanel->sectionOrder() + m_insightPanel->sectionOrder();
+}
+
+void ReviewPage::setSectionOrder(const QStringList& ids)
+{
+    m_surveyPanel->setSectionOrder(ids);
+    m_insightPanel->setSectionOrder(ids);
 }
 
 QStringList ReviewPage::foldedSections() const
@@ -2503,8 +2850,8 @@ void ReviewPage::logStatus(const QString& message)
                                                             : LogView::Kind::Info);
 }
 
-void ReviewPage::setDetectorChoices(const QVector<ReviewPanel::DetectorOption>& options,
+void ReviewPage::setDetectorChoices(const QVector<DetectorBar::DetectorOption>& options,
                                     const QString& current, bool forProject)
 {
-    m_reviewPanel->setDetectorChoices(options, current, forProject);
+    m_insightPanel->detectorBar()->setDetectorChoices(options, current, forProject);
 }

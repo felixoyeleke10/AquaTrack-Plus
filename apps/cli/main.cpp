@@ -1,3 +1,4 @@
+#include "application/BlindReview.h"
 #include "application/AnalysisRunner.h"
 #include "application/AnnotationImporter.h"
 #include "application/DetectionMerge.h"
@@ -52,12 +53,53 @@ void usage(QTextStream &stream) {
             "                [--replace-verified]\n"
             "      Runs detection and tracking over the media and stores the tracks.\n"
             "      Boxes a reviewer verified are kept unless --replace-verified.\n"
+            "  aquatrack-cli project blind <file.aqp> <parent-folder> <name>\n"
+            "      Makes a project with the same media and no boxes, for a second\n"
+            "      person to label without seeing the first one's.\n"
+            "  aquatrack-cli project agreement <file.aqp> <other.aqp>\n"
+            "      How well two people's boxes agree, on frames both completed.\n"
             "  aquatrack-cli project reuse <file.aqp> [--apply]\n"
             "      For media with no analysis of its own, finds the same footage\n"
             "      analysed in another item (a sequence's clip, a clip's sequence)\n"
             "      and lists it; --apply stores it for those items.\n";
 }
 
+int blindCopy(const QString &file, const QString &parent, const QString &name) {
+  aquatrack::application::ProjectController controller;
+  QString error;
+  QStringList leftOut;
+  QString made;
+  if (controller.openProject(file, &error))
+    made = aquatrack::application::createBlindProject(*controller.project(), parent, name, &leftOut, &error);
+  if (made.isEmpty()) {
+    QTextStream(stderr) << "error: " << error << '\n';
+    return 2;
+  }
+  for (const auto &item : leftOut)
+    QTextStream(stderr) << "left out, it shows its own labels: " << item << '\n';
+  QTextStream(stdout) << QDir::toNativeSeparators(made) << '\n';
+  return 0;
+}
+int agreement(const QString &file, const QString &otherFile) {
+  aquatrack::application::ProjectController first;
+  aquatrack::application::ProjectController second;
+  QString error;
+  if (!first.openProject(file, &error) || !second.openProject(otherFile, &error)) {
+    QTextStream(stderr) << "error: " << error << '\n';
+    return 2;
+  }
+  aquatrack::data::JsonObservationRepository mine(first.observationStorePath());
+  aquatrack::data::JsonObservationRepository theirs(second.observationStorePath());
+  std::string why;
+  if (!mine.open(why) || !theirs.open(why)) {
+    QTextStream(stderr) << "error: " << QString::fromStdString(why) << '\n';
+    return 2;
+  }
+  QTextStream(stdout) << aquatrack::application::describe(
+                             aquatrack::application::compareReviewers(mine, theirs))
+                      << '\n';
+  return 0;
+}
 int reuse(const QString &projectFile, bool apply) {
   QTextStream out(stdout);
   QTextStream err(stderr);
@@ -556,6 +598,10 @@ int main(int argc, char *argv[]) {
       return importAnnotations(arguments[3], arguments[4], arguments[5]);
     if (arguments[2] == QStringLiteral("analyze") && arguments.size() >= 5)
       return analyze(arguments[3], arguments[4], arguments.mid(5));
+    if (arguments[2] == QStringLiteral("blind") && arguments.size() == 6)
+      return blindCopy(arguments[3], arguments[4], arguments[5]);
+    if (arguments[2] == QStringLiteral("agreement") && arguments.size() == 5)
+      return agreement(arguments[3], arguments[4]);
     if (arguments[2] == QStringLiteral("reuse") && arguments.size() >= 4)
       return reuse(arguments[3], arguments.mid(4).contains(QStringLiteral("--apply")));
     return project(arguments[2], json);

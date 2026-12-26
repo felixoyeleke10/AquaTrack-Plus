@@ -132,9 +132,14 @@ bool AnnotationSession::verifyTracks(const VideoId &videoId,
       [this](auto &value) { verify(value); });
 }
 bool AnnotationSession::verifyFrame(const VideoId &videoId, std::int64_t frame) {
+  return verifyFrames(videoId, frame, frame);
+}
+
+bool AnnotationSession::verifyFrames(const VideoId &videoId, std::int64_t first, std::int64_t last) {
   return modify(
       [&](const auto &value) {
-        return value.videoId == videoId && value.frameIndex == frame && !value.humanVerified;
+        return value.videoId == videoId && value.frameIndex >= first && value.frameIndex <= last &&
+               !value.humanVerified;
       },
       [this](auto &value) { verify(value); });
 }
@@ -147,6 +152,43 @@ bool AnnotationSession::eraseTracks(const VideoId &videoId,
   return remove([&](const auto &value) {
     return value.videoId == videoId && wanted.count(value.localTrackId) > 0;
   });
+}
+bool AnnotationSession::joinDuplicate(const VideoId &videoId, LocalTrackId keep,
+                                      LocalTrackId drop,
+                                      const std::set<ObservationId> &duplicates) {
+  if (keep == drop || keep <= 0 || drop <= 0)
+    return false;
+  std::set<std::int64_t> taken;
+  bool any = false;
+  for (const auto &value : m_observations) {
+    if (value.videoId != videoId)
+      continue;
+    if (value.localTrackId == keep)
+      taken.insert(value.frameIndex);
+    any = any || (value.localTrackId == drop && duplicates.contains(value.id));
+  }
+  if (!any || taken.empty())
+    return false;
+  Edit edit;
+  std::size_t kept = 0;
+  for (std::size_t index = 0; index < m_observations.size(); ++index) {
+    auto &value = m_observations[index];
+    const bool dropped = value.videoId == videoId && value.localTrackId == drop;
+    if (dropped && duplicates.contains(value.id)) {
+      edit.removed.emplace_back(index, std::move(value));
+      continue;
+    }
+    if (dropped && !taken.contains(value.frameIndex)) {
+      edit.changed.emplace_back(kept, value);  // where it is after the removal
+      value.localTrackId = keep;
+    }
+    if (kept != index)
+      m_observations[kept] = std::move(value);
+    ++kept;
+  }
+  m_observations.resize(kept);
+  record(std::move(edit));
+  return true;
 }
 bool AnnotationSession::splitTrack(const VideoId &videoId, LocalTrackId source,
                                    LocalTrackId replacement,
@@ -189,8 +231,6 @@ bool AnnotationSession::redo() {
     return false;
   Edit edit = std::move(m_redo.back());
   m_redo.pop_back();
-  for (auto &[index, other] : edit.changed)
-    std::swap(m_observations[index], other);
   for (auto &value : edit.added)
     m_observations.push_back(std::move(value));
   edit.added.clear();
@@ -208,6 +248,9 @@ bool AnnotationSession::redo() {
     }
     m_observations.resize(kept);
   }
+  // Changes are recorded at the positions left after any removal.
+  for (auto &[index, other] : edit.changed)
+    std::swap(m_observations[index], other);
   m_history += edit.size();
   m_undo.push_back(std::move(edit));
   return true;

@@ -29,12 +29,17 @@ bool SettingsStore::save(const QString &path,
       {"mediaImport", QString::fromStdString(s.storage.mediaImport)},
       {"recentProjects", recent}};
   QJsonArray folded;
+  QJsonArray sectionOrder;
+  for (const auto &id : s.layout.sectionOrder)
+    sectionOrder.append(QString::fromStdString(id));
   for (const auto &id : s.layout.foldedSections)
     folded.append(QString::fromStdString(id));
   QJsonObject root{
       {"video", QJsonObject{{"decodeThreads", s.video.decodeThreads},
                             {"frameBufferSize", s.video.frameBufferSize},
-                            {"hardwareDecode", s.video.hardwareDecode}}},
+                            {"hardwareDecode", s.video.hardwareDecode},
+                            {"playbackResolution",
+                             QString::fromStdString(s.video.playbackResolution)}}},
       {"detection",
        QJsonObject{{"modelId", QString::fromStdString(s.detection.modelId)},
                    {"confidence", s.detection.confidenceThreshold},
@@ -43,7 +48,8 @@ bool SettingsStore::save(const QString &path,
       {"tracking",
        QJsonObject{{"matchIou", s.tracking.matchIou},
                    {"minimumHits", s.tracking.minimumHits},
-                   {"maximumMissedFrames", s.tracking.maximumMissedFrames}}},
+                   {"maximumMissedFrames", s.tracking.maximumMissedFrames},
+                   {"shortestTrackSeconds", s.tracking.shortestTrackSeconds}}},
       {"pipeline",
        QJsonObject{{"heavyJobLimit", s.pipeline.heavyJobLimit},
                    {"visibleFirst", s.pipeline.processVisibleFirst}}},
@@ -64,7 +70,8 @@ bool SettingsStore::save(const QString &path,
                    {"organisation", QString::fromStdString(s.reviewer.organisation)}}},
       {"layout", QJsonObject{{"reviewActivityHeight", s.layout.reviewActivityHeight},
                              {"reviewLogHeight", s.layout.reviewLogHeight},
-                             {"foldedSections", folded}}}};
+                             {"foldedSections", folded},
+                             {"sectionOrder", sectionOrder}}}};
   QSaveFile file(path);
   if (!file.open(QIODevice::WriteOnly)) {
     setError(error, file.errorString());
@@ -103,6 +110,10 @@ bool SettingsStore::load(const QString &path,
       v["frameBufferSize"].toInt(candidate.video.frameBufferSize);
   candidate.video.hardwareDecode =
       v["hardwareDecode"].toBool(candidate.video.hardwareDecode);
+  // Anything else (hand-edited, or from a later version) is full size.
+  const auto resolution = v["playbackResolution"].toString();
+  candidate.video.playbackResolution =
+      resolution == "half" || resolution == "quarter" ? resolution.toStdString() : "full";
   candidate.detection.modelId = d["modelId"].toString().toStdString();
   candidate.detection.confidenceThreshold =
       d["confidence"].toDouble(candidate.detection.confidenceThreshold);
@@ -116,6 +127,8 @@ bool SettingsStore::load(const QString &path,
       t["minimumHits"].toInt(candidate.tracking.minimumHits);
   candidate.tracking.maximumMissedFrames =
       t["maximumMissedFrames"].toInt(candidate.tracking.maximumMissedFrames);
+  candidate.tracking.shortestTrackSeconds =
+      t["shortestTrackSeconds"].toDouble(candidate.tracking.shortestTrackSeconds);
   candidate.pipeline.heavyJobLimit =
       p["heavyJobLimit"].toInt(candidate.pipeline.heavyJobLimit);
   candidate.pipeline.processVisibleFirst =
@@ -163,6 +176,10 @@ bool SettingsStore::load(const QString &path,
   candidate.layout.reviewLogHeight =
       std::clamp(l["reviewLogHeight"].toInt(candidate.layout.reviewLogHeight), 0,
                  system::settings::MaxReviewPanelHeight);
+  candidate.layout.sectionOrder.clear();
+  for (const auto item : l["sectionOrder"].toArray())
+    if (item.isString() && candidate.layout.sectionOrder.size() < 32)
+      candidate.layout.sectionOrder.push_back(item.toString().toStdString());
   for (const auto item : l["foldedSections"].toArray())
     if (item.isString() && candidate.layout.foldedSections.size() < 32)
       candidate.layout.foldedSections.push_back(item.toString().toStdString());

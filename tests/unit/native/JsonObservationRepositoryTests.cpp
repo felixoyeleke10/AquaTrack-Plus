@@ -1,6 +1,7 @@
 #include "TestSupport.h"
 #include "data/observations/JsonObservationRepository.h"
 
+#include <QFile>
 #include <QTemporaryDir>
 
 int main() {
@@ -108,6 +109,47 @@ int main() {
     requireTest(moved.setFrameComplete("empty-water", 4, true, error) &&
                     moved.removeVideo("empty-water", error) && moved.completeFrames("empty-water").empty(),
                 "removing a video with no boxes forgets its complete frames");
+  }
+
+  // Files written any other way read the same as the app's own, and broken
+  // ones are refused, whichever reader handles them.
+  {
+    const QString path = temporary.filePath(QStringLiteral("foreign.json"));
+    const auto opens = [&](const QByteArray &text, std::size_t boxes) {
+      QFile file(path);
+      requireTest(file.open(QIODevice::WriteOnly) && file.write(text) == text.size(), "write");
+      file.close();
+      aquatrack::data::JsonObservationRepository store(path);
+      std::string problem;
+      const bool good = store.open(problem);
+      requireTest(good == problem.empty(), "a refusal says why");
+      return good && store.observationsForVideo("v").size() == boxes;
+    };
+    const QByteArray box = R"({"className":"F","confidence":0.5,"frameIndex":1,"humanVerified":false,"id":"a","localTrackId":1,"timestampMs":0,"videoId":"v","x1":1,"x2":5,"y1":1,"y2":5})";
+    const auto with = [&box](const char *from, const char *to) { return QByteArray(box).replace(from, to); };
+    const auto whole = [](const QByteArray &boxes) {
+      return "{\"detectors\":{\"v\":{\"modelId\":\"[{,\\\"\"}},\"observations\":[" + boxes + "],\"surveys\":[],\"version\":1,\"videos\":[\"v\"]}";
+    };
+    requireTest(opens(whole(""), 0) && opens(whole(box), 1), "the app's own form");
+    requireTest(opens(whole(box + " ,\n " + with("\"a\"", "\"b\"")), 2), "spaced out");
+    requireTest(opens(whole(with("\"a\"", "\"\\u0041\"")), 1), "escapes");
+    requireTest(opens(whole(with("\"x1\"", "\"note\":[1,{}],\"x1\"")), 1), "a key from a later version");
+    requireTest(opens(whole(with("\"timestampMs\":0", "\"timestampMs\":0.0")), 1), "a whole number written as a fraction");
+    requireTest(opens("{\"version\":1,\"observations\":[" + box + "]}", 1), "another key order");
+    requireTest(!opens(whole(with("\"id\":\"a\"", "\"id\":\"\"")), 1), "a box without an id");
+    requireTest(!opens(whole(with("\"x2\":5", "\"x2\":0")), 1), "a box without an area");
+    requireTest(!opens(whole(box).chopped(40), 1) && !opens(whole(box + ","), 1) && !opens(whole(box + box), 2) &&
+                    !opens(whole(box) + "x", 1),
+                "a damaged file");
+
+    // Large enough to be read in parts.
+    QByteArray many;
+    constexpr int Count = 60000;
+    for (int i = 0; i < Count; ++i)
+      many += (i ? "," : "") + with("\"a\"", ("\"v:" + QByteArray::number(i) + ":},{\"").constData());
+    requireTest(many.size() > 9 * 1024 * 1024 && opens(whole(many), Count), "every box of a large store");
+    many[many.size() / 2] = '}';
+    requireTest(!opens(whole(many), Count), "damage in the middle of it is noticed");
   }
   return 0;
 }

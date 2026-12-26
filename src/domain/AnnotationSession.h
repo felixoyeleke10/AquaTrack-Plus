@@ -6,6 +6,7 @@
 #include <deque>
 #include <string>
 #include <utility>
+#include <set>
 #include <vector>
 
 namespace aquatrack::domain {
@@ -36,8 +37,17 @@ public:
   // Every box on one frame confirmed (the frame was checked as complete).
   // False when there was nothing left to verify.
   [[nodiscard]] bool verifyFrame(const VideoId &videoId, std::int64_t frame);
+  // The same for every frame from `first` to `last`, as one undo step.
+  [[nodiscard]] bool verifyFrames(const VideoId &videoId, std::int64_t first, std::int64_t last);
   [[nodiscard]] bool eraseTracks(const VideoId &videoId,
                                  const std::vector<LocalTrackId> &tracks);
+  // `drop` is the same fish as `keep`, boxed twice: removes its boxes named in
+  // `duplicates` and moves the rest to `keep`, except on frames where `keep`
+  // has a box already (a track has one box a frame): those stay as they are.
+  // One step to undo.
+  [[nodiscard]] bool joinDuplicate(const VideoId &videoId, LocalTrackId keep,
+                                   LocalTrackId drop,
+                                   const std::set<ObservationId> &duplicates);
   [[nodiscard]] bool splitTrack(const VideoId &videoId, LocalTrackId source,
                                 LocalTrackId replacement,
                                 std::int64_t fromFrame);

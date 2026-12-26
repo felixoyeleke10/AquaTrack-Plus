@@ -236,7 +236,8 @@ QPushButton:checked  { background: @accentTint; border-color: @accent; }
 QPushButton:focus, QToolButton:focus, QCheckBox:focus { border-color: @accentHover; outline: none; }
 QPushButton:disabled { background: @sunken; color: @disabled; border-color: @lineSoft; }
 /* A button that opens a list of choices: the arrow sits centred on the right. */
-/* Review header: Detect & track and its detector as one split button. */
+/* Right rail: Detect & track and its detector as one split button. */
+QLabel#reviewTitle { font-size: 16px; }
 QLabel[role="reviewTitle"] { font-size: 13px; font-weight: 600; color: @text; }
 #detectCapsule {
     background: @accent;
@@ -248,7 +249,7 @@ QLabel[role="reviewTitle"] { font-size: 13px; font-weight: 600; color: @text; }
 QPushButton#analyzeMedia {
     background: transparent; border: none; border-radius: 0;
     border-top-left-radius: 8px; border-bottom-left-radius: 8px;
-    padding: 7px 14px 7px 13px; color: @onAccent; font-weight: 600;
+    padding: 7px 6px; color: @onAccent; font-weight: 600;
 }
 QPushButton#analyzeMedia:hover   { background: rgba(255, 255, 255, 24); }
 QPushButton#analyzeMedia:pressed { background: rgba(255, 255, 255, 34); }
@@ -348,17 +349,17 @@ QPushButton[role="overlayActive"] {
 }
 
 /* ---- Inputs ---------------------------------------------------------- */
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit {
     background: @sunken; border: 1px solid @line; border-radius: 8px;
     padding: 7px 10px; color: @text; selection-background-color: @accent;
 }
-QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover { border-color: @lineStrong; }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border-color: @accent; }
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QDateEdit:hover { border-color: @lineStrong; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus { border-color: @accent; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {
     color: @disabled; background: @sunken; border-color: @lineSoft;
 }
-QComboBox::drop-down { border: none; width: 26px; }
-QComboBox::down-arrow { image: url(:/aquatrack/caret-down.svg); width: 12px; height: 12px; }
+QComboBox::drop-down, QDateEdit::drop-down { border: none; width: 26px; }
+QComboBox::down-arrow, QDateEdit::down-arrow { image: url(:/aquatrack/caret-down.svg); width: 12px; height: 12px; }
 QAbstractSpinBox { padding-right: 26px; }
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
     subcontrol-origin: border; width: 24px; border: none; background: transparent;
@@ -390,6 +391,27 @@ QPlainTextEdit#activityLog {
     selection-background-color: @accentSunken; selection-color: @text;
 }
 
+/* ---- Report builder ----------------------------------------------------- */
+#reportDialog { background: @canvas; }
+#reportRail { background: @chrome; border: none; border-right: 1px solid @line; }
+#reportBar { background: @chrome; border: none; border-bottom: 1px solid @line; }
+#reportFooter { background: @chrome; border: none; border-top: 1px solid @line; }
+QListWidget[role="ticks"] {
+    background: @sunken; border: 1px solid @line; border-radius: 8px; outline: none; padding: 3px;
+}
+QListWidget[role="ticks"]::item {
+    border: none; border-radius: 6px; padding: 0 6px; min-height: 30px; color: @text;
+}
+QListWidget[role="ticks"]::item:hover { background: @surface; }
+QListWidget[role="ticks"]::item:selected { background: @surfaceRaised; color: @text; }
+QListWidget[role="ticks"]::indicator {
+    width: 15px; height: 15px; border: 1px solid @lineStrong; border-radius: 4px; background: @sunken;
+    margin-right: 6px;
+}
+QListWidget[role="ticks"]::indicator:checked {
+    background: @accent; border-color: @accent; image: url(:/aquatrack/check.svg);
+}
+
 /* ---- Settings window --------------------------------------------------- */
 #settingsWindow { background: @canvas; }
 #settingsRail { background: @chrome; border: none; border-right: 1px solid @line; }
@@ -403,9 +425,6 @@ QListWidget#settingsCategories::item:selected { background: @surfaceRaised; colo
 
 /* ---- Review transport ------------------------------------------------ */
 #transportBar { background: @chrome; border-top: 1px solid @line; }
-QFrame[role="transportDeck"] {
-    background: @sunken; border: 1px solid @lineSoft; border-radius: 21px;
-}
 QPushButton[role="transport"] {
     background: transparent; border: none; border-radius: 15px; padding: 0;
     min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px;
@@ -413,34 +432,27 @@ QPushButton[role="transport"] {
 QPushButton[role="transport"]:hover   { background: @surfaceRaised; }
 QPushButton[role="transport"]:pressed { background: @surface; }
 QPushButton[role="play"] {
-    background: @accent;
-    border: 1px solid @accent; border-radius: 17px; padding: 0 0 0 1px;
-    min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px;
+    background: @surfaceHover; border: none; border-radius: 17px;
+    min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px; padding: 0;
 }
-QPushButton[role="play"][playing="true"] { padding: 0; }
-QPushButton[role="play"]:hover {
-    background: @accentSunken;
+QPushButton[role="play"]:hover    { background: @lineStrong; }
+QPushButton[role="play"]:pressed  { background: @surfaceRaised; }
+QPushButton[role="play"]:disabled { background: @surfaceRaised; }
+QLabel[role="clock"] { font-size: 13px; font-weight: 600; color: @text; }
+QLabel[role="clock"]:disabled { color: @textDim; }
+QLabel[role="clockTotal"] { font-size: 12px; color: @textDim; }
+QPushButton#playbackResolution { padding: 4px 24px 4px 9px; }
+QPushButton#playbackResolution::menu-indicator {
+    image: url(:/aquatrack/caret-down.svg); width: 12px; height: 12px;
+    subcontrol-origin: border; subcontrol-position: right center; right: 7px;
 }
-QPushButton[role="play"]:pressed { background: @accent; }
-QPushButton[role="play"]:disabled { background: @surfaceRaised; border-color: @line; }
-QLabel[role="timecode"] {
-    font-family: "Cascadia Mono", "Consolas", monospace; font-size: 13px; font-weight: 600;
-    color: @text;
-}
-QLabel[role="timecode"]:disabled { color: @textDim; }
-QLabel[role="timecodeTotal"] {
-    font-family: "Cascadia Mono", "Consolas", monospace; font-size: 12px; color: @textDim;
-}
-QLabel[role="frameCounter"] {
-    font-family: "Cascadia Mono", "Consolas", monospace; font-size: 11px; color: @textDim;
-}
-QFrame[role="transportDivider"] { background: @line; border: none; }
-#frameScrubber::groove:horizontal { height: 4px; }
 #frameScrubber::handle:horizontal {
-    width: 12px; height: 12px; margin: -6px 0; border-radius: 7px;
-    background: @onAccent; border: 2px solid @accent;
+    width: 12px; height: 12px; margin: -4px 0; border-radius: 6px;
+    background: @accentHover; border: none;
 }
-#frameScrubber::handle:horizontal:disabled { background: @surfaceRaised; border-color: @line; }
+#frameScrubber::handle:horizontal:hover { background: @text; }
+#frameScrubber::handle:horizontal:disabled { background: @lineStrong; }
+#frameScrubber::sub-page:horizontal:disabled { background: @line; }
 
 /* ---- Sliders --------------------------------------------------------- */
 QSlider { background: transparent; }
@@ -526,6 +538,11 @@ QMenu::separator { height: 1px; background: @line; margin: 5px 8px; }
 
 /* ---- Dialogs --------------------------------------------------------- */
 QMessageBox, QInputDialog, QFileDialog { background: @surface; }
+QInputDialog QPlainTextEdit, QPlainTextEdit#reportIntroduction {
+    background: @sunken; border: 1px solid @line; border-radius: 8px;
+    padding: 6px; color: @text; selection-background-color: @accent;
+}
+QInputDialog QPlainTextEdit:focus, QPlainTextEdit#reportIntroduction:focus { border-color: @accent; }
 
 /* ---- Status bar ------------------------------------------------------ */
 QStatusBar { background: @chrome; color: @textDim; border-top: 1px solid @lineSoft; }

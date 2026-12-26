@@ -66,6 +66,11 @@ using the checkout's `.venv` (`python -m aquatrack.analyze`), and loads the
 tracks for review as unverified model detections. **Import annotations** loads
 ground truth from MOTChallenge `gt.txt` or COCO tracking JSON.
 
+After detection, each clip's tracks are tidied so that a track is closer to one
+fish: weaker boxes on the same fish are dropped, tracks broken for up to 1.5
+seconds are joined, and tracks shorter than one second are left out
+(Settings > Tracking). A track count is still an estimate until reviewed.
+
 The same steps are scriptable:
 
 ```powershell
@@ -73,6 +78,19 @@ build\aquatrack-cli.exe project sequence <file.aqp> "Transect A" a.mp4 b.mp4
 build\aquatrack-cli.exe project model <file.aqp> runs\detect\<run>\weights\best.pt
 build\aquatrack-cli.exe project annotations <file.aqp> media\a.mp4 gt.txt
 build\aquatrack-cli.exe project analyze <file.aqp> media\a.mp4 --model <id>
+```
+
+### Two people labelling the same footage
+
+How well two people agree is the yardstick for the detector. **File > Blind
+copy for a second reviewer** makes a project with the same footage and no
+boxes. Each person boxes every fish in the same agreed frames and presses F.
+**File > Compare with a second reviewer** then reports how many boxes match and
+how many different fish each found, using only frames both completed:
+
+```powershell
+build\aquatrack-cli.exe project blind <file.aqp> <parent-folder> "Second reviewer"
+build\aquatrack-cli.exe project agreement <file.aqp> <other.aqp>
 ```
 
 Annotations are stored by media name, so two items in a project cannot share
@@ -231,6 +249,24 @@ ruff check src tests
 
 Core tests do not load neural-network weights. This keeps CI deterministic and
 allows tracking and counting behavior to be verified independently.
+
+GitHub runs these on every push; run the native app tests with `test_cpp.bat`.
+
+`tools/evaluate_tracking.py` compares a detection run's tracks with hand
+labels: fish found, tracks on no fish, count error per video and IDF1.
+
+## Installing on another computer
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build_installer.ps1
+```
+
+This makes `dist\AquaTrack-<version>\`, and a setup program when Inno Setup 6 is
+installed. FFmpeg and the Python detector are fetched on the target computer by
+*Finish AquaTrack+ setup*.
+
+If the app crashes, a report is saved on that computer in
+`%LOCALAPPDATA%\AquaTrack\AquaTrack\crashes`; nothing is sent anywhere.
 
 ## Evaluation plan
 

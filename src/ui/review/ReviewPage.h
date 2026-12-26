@@ -2,6 +2,9 @@
 
 #include "ui/review/left/SurveyPanel.h"
 #include "analytics/SurveyAnalytics.h"
+#include "application/DuplicateTracks.h"
+#include "application/WatchedFrames.h"
+#include "application/ClipNotes.h"
 #include "application/ProjectHistory.h"
 #include "application/AnalysisRunner.h"
 #include "application/FootageReuse.h"
@@ -10,6 +13,7 @@
 #include "data/media/MediaSource.h"
 #include "domain/ScientificTypes.h"
 #include "ui/review/center/ReviewPanel.h"
+#include "ui/review/right/DetectorBar.h"
 
 #include <QHash>
 #include <QImage>
@@ -20,6 +24,7 @@
 #include <atomic>
 #include <memory>
 #include <optional>
+#include <functional>
 #include <set>
 #include <vector>
 
@@ -112,6 +117,7 @@ public:
     void redoEdit();
     void saveEdits();
     void selectAllInFrame();
+    void showDuplicates();  // the Duplicates section
     void clearFishSelection();
     void stepDoubtful(int delta);
     void importAnnotationsFromFile();
@@ -156,6 +162,15 @@ public:
                                    std::vector<aquatrack::domain::Observation> observations,
                                    const std::set<std::int64_t>& completeFrames,
                                    QString* error = nullptr);
+    // What was watched follows the sequence's clips too: `place` gives each
+    // frame's new number, 0 when it is gone.
+    void moveWatched(const QString& fromId, const QString& toId, const std::function<int(int)>& place);
+
+    // Writes what was watched now instead of in a few seconds.
+    void saveWatched();
+    // A copy of a video took its place in the project: its comment and tags
+    // come along.
+    void copyClipNotes(const QString& from, const QString& to);
 
     [[nodiscard]] bool hasUnsavedAnnotations() const;
     // Asks to save, discard or cancel when there are unsaved annotation
@@ -176,17 +191,25 @@ public:
     // ("sequence", "summary", "display", "activity", "log").
     [[nodiscard]] QStringList foldedSections() const;
     void setFoldedSections(const QStringList& ids);
+    // Side panel sections as the reviewer arranged them.
+    [[nodiscard]] QStringList sectionOrder() const;
+    void setSectionOrder(const QStringList& ids);
+    // "full", "half" or "quarter": the picture's size while playing.
+    [[nodiscard]] QString playbackResolution() const;
+    void setPlaybackResolution(const QString& id);
     // Adds an app status message to the Review page's log.
     void logStatus(const QString& message);
     // The detectors Detect & track can use, and the one it will use.
     // `forProject`: the choice is remembered by the open project.
-    void setDetectorChoices(const QVector<ReviewPanel::DetectorOption>& options,
+    void setDetectorChoices(const QVector<DetectorBar::DetectorOption>& options,
                             const QString& current, bool forProject);
 
 signals:
     // The observation set changed: a sequence loaded, the store switched,
     // or an edit was made. Totals elsewhere should be recomputed.
     void observationsChanged();
+    // Edits reached the project's store: what is counted from it has moved.
+    void annotationsSaved();
     // A sequence finished loading and is now on screen.
     void sequenceOpened(QString directory);
     // The reviewer asked to detect and track; the window resolves the model.
@@ -205,12 +228,29 @@ signals:
     // commandState() may have changed (selection, edits, tool, media).
     void commandStateChanged();
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+
 private:
+    // Width the picture cannot use goes to the panels beside it.
+    void fitColumns();
+    // The part of a frame to show: black bars recorded into a clip are left
+    // out. By clip, and only ever growing: whatever turned out to hold
+    // picture or a box stays on show.
+    QRect areaToShow(const QImage& image, int frame);
+    QHash<int, QRect> m_pictureAreas;
     void startAnnotationSession();
     // What an edit touched. Verdicts only say who checked a box: tracks,
     // species and timing are as before, so their charts are left alone.
-    enum class Edited { Boxes, VerdictsOnly };
+    // Duplicate: boxes changed, but the next pair is waiting for an answer, so
+    // the charts and totals follow once the reviewer pauses.
+    enum class Edited { Boxes, VerdictsOnly, Duplicate };
     void annotationsEdited(Edited what = Edited::Boxes);
+    // The answers to "are these two tracks one fish?".
+    void joinDuplicate(const aquatrack::application::DuplicatePair& pair);
+    void keepBothFish(const aquatrack::application::DuplicatePair& pair);
+    void refreshDuplicates();
+    void showDuplicate();
     void mergeTracks(qint64 endingTrack, qint64 startingTrack);
     void applyFilters();
     void displayFrame(const QImage& image, QVector<aquatrack::GroundTruth> annotations, int frame,
@@ -223,6 +263,15 @@ private:
     void refreshHeader();
     // Adds a line to the project's history, about the open media.
     void remember(const QString& action, const QString& detail) const;
+    // The reviewer has looked at every box from `first` to `last`.
+    void markPartReviewed(int first, int last, const QString& name);
+    void forgetWatched(int first, int last);
+    // Comments and tags on the videos listed on the left.
+    void editClipComment(const QString& path);
+    void addClipTag(const QString& path);
+    void setClipTag(const QString& path, const QString& tag, bool on);
+    bool keepClipNote(const QString& path, const aquatrack::application::ClipNote& note);
+    void refreshTagChoices();
     // Says what was done and offers to take it back, until the next edit.
     void offerUndo(const QString& title, const QString& text);
     // Every box of the fish shown in the evidence card, to the right rail.
@@ -306,6 +355,11 @@ private:
     std::vector<aquatrack::domain::Observation> m_groundTruth;
     std::vector<aquatrack::domain::Observation> m_currentObservations;
     std::vector<aquatrack::analytics::IdSwitchCandidate> m_idSwitches;
+    aquatrack::application::DuplicateAnswers m_duplicateAnswers;
+    aquatrack::application::WatchedFrames m_watched;
+    aquatrack::application::ClipNotes m_clipNotes;
+    QTimer* m_watchedSave = nullptr;
+    QTimer* m_analyticsLater = nullptr;
     // frame -> indices into allObservations(); rebuilt whenever it changes.
     QHash<int, QVector<int>> m_frameIndex;
 

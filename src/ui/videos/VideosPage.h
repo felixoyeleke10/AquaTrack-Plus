@@ -15,6 +15,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QMenu;
 class QPushButton;
 class QStackedWidget;
 class QTableWidget;
@@ -97,7 +98,8 @@ private:
     void metadataReady(const QString& path, const QString& signature, const Metadata& metadata,
                        const QImage& thumbnail);
     void fillRow(int row, const MediaEntry& entry);
-    void showContextMenu(const QPoint& position, QWidget* view);
+    // Right click on a row, or on empty space (-1).
+    void fillMediaMenu(QMenu& menu, int row);
     void populateFolder();
     void updateSelectionActions();
     // Filters kept under a name: the search text and the type.

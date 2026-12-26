@@ -50,14 +50,23 @@ bool AnnotationController::updateBox(const domain::ObservationId &id, aquatrack:
   changed();
   return true;
 }
-bool AnnotationController::verifyFrame(std::int64_t frame) {
-  if (!m_session || !m_session->verifyFrame(m_videoId, frame))
+bool AnnotationController::verifyFrame(std::int64_t frame) { return verifyFrames(frame, frame); }
+
+bool AnnotationController::verifyFrames(std::int64_t first, std::int64_t last) {
+  if (!m_session || !m_session->verifyFrames(m_videoId, first, last))
     return false;
   changed();
   return true;
 }
 bool AnnotationController::eraseTracks(const std::vector<domain::LocalTrackId> &tracks) {
   if (!m_session || !m_session->eraseTracks(m_videoId, tracks))
+    return false;
+  changed();
+  return true;
+}
+bool AnnotationController::joinDuplicate(domain::LocalTrackId keep, domain::LocalTrackId drop,
+                                         const std::set<domain::ObservationId> &duplicates) {
+  if (!m_session || !m_session->joinDuplicate(m_videoId, keep, drop, duplicates))
     return false;
   changed();
   return true;

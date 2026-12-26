@@ -24,6 +24,11 @@ enum Role {
     DetailRole,     // QString: third line (location, or progress caption)
     ProgressRole,   // double 0..1, or -1 for no bar
     BadgeRole,      // QString drawn over the poster's corner (duration)
+    OpenRole,       // QString: media a click opens, when not the path itself
+    FrameRole,      // int: frame to open it at (0: wherever)
+    SelectsRole,    // bool: a click selects the card rather than opening it
+    OwnRole,        // bool: in the project on its own, whatever OpenRole says
+    ApartRole,      // bool: a line after the card sets it apart from the rest
 };
 
 // A wrapping grid of equal cards that fills its width: as many columns as
@@ -108,20 +113,6 @@ protected:
 private:
     QPixmap m_pixmap;
     bool m_play = true;
-};
-
-// A rounded bar split into coloured parts by weight (e.g. footage time per
-// review state), with a hairline gap between parts.
-class SegmentBar final : public QWidget {
-public:
-    explicit SegmentBar(QWidget* parent = nullptr, int height = 8);
-    void setSegments(const QVector<QPair<double, QColor>>& segments);
-
-protected:
-    void paintEvent(QPaintEvent* event) override;
-
-private:
-    QVector<QPair<double, QColor>> m_segments;
 };
 
 // Species by verified individuals: colour dot, name, bar (solid for

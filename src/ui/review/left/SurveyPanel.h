@@ -17,6 +17,7 @@ class ToggleSwitch;
 namespace aquatrack::ui {
 class RatioBar;
 class SectionHeader;
+class SectionSorter;
 }
 
 class SurveyPanel final : public QFrame {
@@ -39,6 +40,10 @@ public:
         QString label;
         QString trailing;  // right-aligned, e.g. the clip's duration
         int frame = 0;
+        QString path;      // the file it is
+        bool takesNotes = false;  // a video that can be commented on and tagged
+        QString comment;
+        QStringList tags;
     };
 
     // What the left rail's summary shows.
@@ -58,6 +63,10 @@ public:
     void setSequence(const QString& name, const QString& location, const QString& detail,
                      const QVector<Entry>& entries);
     void clearSequence();
+    // A video's comment and tags changed.
+    void setNote(const QString& path, const QString& comment, const QStringList& tags);
+    // The tags its right-click menu offers.
+    void setTagChoices(const QStringList& tags) { m_tagChoices = tags; }
     // Highlights the file (or clip) the playhead is in.
     void setCurrentFrame(int frame);
     void setTotals(const Totals& totals);
@@ -74,10 +83,16 @@ public:
     // between sessions.
     [[nodiscard]] QStringList foldedSections() const;
     void setFoldedSections(const QStringList& ids);
+    // The order the reviewer dragged the sections into, by id.
+    [[nodiscard]] QStringList sectionOrder() const;
+    void setSectionOrder(const QStringList& ids);
 
 signals:
     void filtersChanged();
     void sequenceFileRequested(int frame);
+    void commentRequested(const QString& path);
+    void tagToggled(const QString& path, const QString& tag, bool on);
+    void newTagRequested(const QString& path);
     void foldingChanged();
 
 private:
@@ -87,6 +102,7 @@ private:
         QWidget* body = nullptr;
     };
     QVector<Section> m_sections;
+    aquatrack::ui::SectionSorter* m_sorter = nullptr;
     // A folding header above `body`, added to `column`.
     void addSection(const QString& id, const QString& title, QWidget* body,
                     class QVBoxLayout* column, QWidget* parent);
@@ -94,6 +110,10 @@ private:
     QLabel* m_sequenceName = nullptr;
     QLabel* m_sequenceDetail = nullptr;
     QListWidget* m_sequenceFiles = nullptr;
+    QStringList m_tagChoices;
+    void showNote(class QListWidgetItem* item, const QString& comment, const QStringList& tags);
+    // As tall as its rows, up to a limit; longer lists scroll.
+    void fitSequenceFiles();
     // (first frame, row) for rows that map to frames, sorted by frame.
     QVector<QPair<int, int>> m_rowsByFrame;
     int m_highlightedRow = -1;

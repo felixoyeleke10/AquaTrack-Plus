@@ -29,8 +29,12 @@ public:
 
     // `sourceSize` is the pixel space the annotations are in; it differs from
     // the image's size when a large video was decoded scaled down.
+    // `area` is the part of it to show, when the video has black bars
+    // recorded into it (see media::pictureArea); empty: all of it.
     void setFrame(QImage image, QVector<aquatrack::GroundTruth> annotations,
-                  QSize sourceSize = {});
+                  QSize sourceSize = {}, QRect area = {});
+    // What is on screen, without the room around the picture.
+    [[nodiscard]] QPixmap grabPicture() { return grab(pictureRect()); }
     void setOverlays(const Overlays& overlays);
     void setFrameInfo(int frame, int total, qint64 timeMs);
     // Recent centre points per track, in image coordinates, oldest first.
@@ -81,6 +85,8 @@ protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
 
 private:
+    // The source pixels on show: the frame without its black bars.
+    [[nodiscard]] QRect shownArea() const;
     // Where the picture is drawn, and the mapping between it and source pixels.
     [[nodiscard]] QRect pictureRect() const;
     [[nodiscard]] QPointF toSource(const QPointF& view) const;
@@ -109,6 +115,7 @@ private:
 
     QImage m_image;
     QSize m_sourceSize;
+    QRect m_area;  // in source pixels; empty: the whole frame
     QVector<aquatrack::GroundTruth> m_annotations;
     QHash<int, QVector<QPointF>> m_trails;
     Overlays m_overlays;

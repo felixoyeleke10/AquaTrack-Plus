@@ -4,7 +4,9 @@
 #include "ui/AppTheme.h"
 #include "ui/common/Glyphs.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
+#include <QMenu>
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -106,6 +108,16 @@ SequenceDialog::SequenceDialog(const QString& title, const QString& name,
     connect(m_down, &QPushButton::clicked, this, [this] { moveSelected(1); });
     m_remove = textButton(QStringLiteral("Remove"), this);
     connect(m_remove, &QPushButton::clicked, this, &SequenceDialog::removeSelected);
+    setContextMenu(m_list, [this](QMenu& menu, const QModelIndex& index) {
+        if (index.isValid()) {
+            menu.addAction(QStringLiteral("Move up"), m_up, &QPushButton::click)->setEnabled(m_up->isEnabled());
+            menu.addAction(QStringLiteral("Move down"), m_down, &QPushButton::click)->setEnabled(m_down->isEnabled());
+            menu.addSeparator();
+            menu.addAction(QStringLiteral("Remove from sequence"), m_remove, &QPushButton::click)->setEnabled(m_remove->isEnabled());
+        } else {
+            menu.addAction(QStringLiteral("Add videos…"), this, &SequenceDialog::addVideos);
+        }
+    });
     side->addWidget(add);
     side->addSpacing(8);
     side->addWidget(m_up);

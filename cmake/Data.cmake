@@ -7,6 +7,8 @@ add_library(aquatrack-data
     src/data/media/MediaSource.h
     src/data/media/MediaTools.cpp
     src/data/media/MediaTools.h
+    src/data/media/PictureArea.cpp
+    src/data/media/PictureArea.h
     src/data/media/ThumbnailCache.cpp
     src/data/media/ThumbnailCache.h
     src/data/media/VideoProbe.cpp

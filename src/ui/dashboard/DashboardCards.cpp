@@ -271,7 +271,7 @@ void MediaCardDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
                   withAlpha(palette::Warning, 230), QColor(0x1a, 0x12, 0x00),
                   sized(option.font, 11, QFont::DemiBold), false);
     // Hovering offers what a click does: open it in Review.
-    if (hovered && exists) {
+    if (hovered && exists && !index.data(SelectsRole).toBool()) {
         const QRectF mark(poster.center().x() - 22, poster.center().y() - 22, 44, 44);
         painter->setPen(Qt::NoPen);
         painter->setBrush(palette::Plate);
@@ -301,6 +301,10 @@ void MediaCardDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     y += 11;
     drawLine(*painter, QRectF(left, y, width, 16), index.data(DetailRole).toString(),
              sized(option.font, 12), ratio > 0 ? palette::TextSecondary : palette::TextDim);
+    if (index.data(ApartRole).toBool()) {
+        const QRectF cell(option.rect);
+        painter->fillRect(QRectF(cell.right() - 1, card.top(), 2, card.height()), palette::Line);
+    }
     painter->restore();
 }
 
@@ -422,52 +426,6 @@ void FramePreview::paintEvent(QPaintEvent*)
     painter.setPen(QPen(palette::LineSoft, 1));
     painter.setBrush(Qt::NoBrush);
     painter.drawRoundedRect(frame, 8, 8);
-}
-
-// ------------------------------------------------------------ SegmentBar
-
-SegmentBar::SegmentBar(QWidget* parent, int height) : QWidget(parent)
-{
-    setProperty("role", "bare");
-    setFixedHeight(height);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-}
-
-void SegmentBar::setSegments(const QVector<QPair<double, QColor>>& segments)
-{
-    m_segments = segments;
-    update();
-}
-
-void SegmentBar::paintEvent(QPaintEvent*)
-{
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    const qreal radius = height() / 2.0;
-    QPainterPath track;
-    track.addRoundedRect(QRectF(rect()), radius, radius);
-    painter.fillPath(track, palette::LineSoft);
-
-    double total = 0;
-    for (const auto& segment : m_segments)
-        total += std::max(0.0, segment.first);
-    if (total <= 0)
-        return;
-    // Parts are clipped to the rounded track, so only the bar's two ends are
-    // round; a dark hairline separates neighbouring parts.
-    painter.save();
-    painter.setClipPath(track);
-    qreal x = 0;
-    for (const auto& segment : m_segments) {
-        if (segment.first <= 0)
-            continue;
-        const qreal width = this->width() * segment.first / total;
-        painter.fillRect(QRectF(x, 0, width, height()), segment.second);
-        x += width;
-        if (x < this->width() - 0.5)
-            painter.fillRect(QRectF(x - 1, 0, 2, height()), palette::Surface);
-    }
-    painter.restore();
 }
 
 // ---------------------------------------------------------- SpeciesChart

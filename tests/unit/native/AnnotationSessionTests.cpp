@@ -68,6 +68,15 @@ int main() {
                   frames.observations()[1].humanVerified && !frames.observations()[2].humanVerified,
               "verify a whole frame");
   requireTest(!frames.verifyFrame("video-1", 4), "nothing left to verify on it");
+  // A clip marked as checked: its frames only, and one undo.
+  aquatrack::domain::AnnotationSession clip(
+      {observation("c1", 3, 1), observation("c2", 4, 1), observation("c3", 6, 1), observation("c4", 7, 1)});
+  requireTest(clip.verifyFrames("video-1", 4, 6) && !clip.observations()[0].humanVerified &&
+                  clip.observations()[1].humanVerified && clip.observations()[2].humanVerified &&
+                  !clip.observations()[3].humanVerified,
+              "verify a stretch of frames");
+  requireTest(clip.undo() && !clip.observations()[1].humanVerified && !clip.observations()[2].humanVerified,
+              "one undo for the stretch");
 
   // A reviewer draws a fish the detector missed.
   requireTest(bulk.add(observation("new", 5, 4)) && bulk.observations().back().humanVerified,
@@ -104,6 +113,21 @@ int main() {
   step(history.updateBox("drawn", {5, 5, 9, 9}));
   step(history.erase(history.observations()[0].id));
   step(history.mergeTracks("video-1", 4, 2, 1));
+  {
+    // Track 3 boxed the same fish as track 9 on frame 3, and went on alone.
+    step(history.add(observation("d3", 3, 7)));
+    step(history.add(observation("d4", 4, 7)));
+    step(history.add(observation("d5", 3, 8)));
+    requireTest(!history.joinDuplicate("video-1", 9, 7, {"nothing"}), "nothing to remove, nothing done");
+    step(history.joinDuplicate("video-1", 9, 7, {"d3"}));
+    int moved = 0;
+    for (const auto &value : history.observations()) {
+      requireTest(value.id != "d3" && value.localTrackId != 7, "the double box is gone");
+      moved += value.id == "d4" && value.localTrackId == 9;
+      requireTest(value.id != "d5" || value.localTrackId == 8, "other tracks are left alone");
+    }
+    requireTest(moved == 1, "the rest carries on as the kept fish");
+  }
   step(history.verifyTracks("video-1", {2, 9}) || history.erase("drawn"));
   for (int pass = 0; pass < 2; ++pass) {
     for (std::size_t i = states.size() - 1; i-- > 0;)

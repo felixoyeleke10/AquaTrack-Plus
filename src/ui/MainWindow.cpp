@@ -1,5 +1,7 @@
 #include "ui/MainWindow.h"
 
+#include "application/BlindReview.h"
+#include "data/observations/JsonObservationRepository.h"
 #include "application/AnalysisRunner.h"
 #include "application/Retraining.h"
 #include "application/TrainingExport.h"
@@ -18,9 +20,12 @@
 #include "ui/common/CommandPalette.h"
 #include "ui/common/HistoryDialog.h"
 #include "ui/common/Notices.h"
-#include "ui/export/SurveyReport.h"
+#include "ui/common/Widgets.h"
+#include "ui/export/ReportDialog.h"
+#include "application/ProjectReport.h"
 #include "ui/dashboard/DashboardPage.h"
 #include "ui/datasets/DatasetsPage.h"
+#include "ui/datasets/ProjectFrames.h"
 #include "ui/export/ExportPage.h"
 #include "ui/models/ModelImportDialog.h"
 #include "ui/models/ModelsPage.h"
@@ -58,6 +63,7 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QLocale>
+#include <QApplication>
 #include <QMessageBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -223,8 +229,11 @@ MainWindow::MainWindow(QWidget *parent)
   connect(m_dashboard, &DashboardPage::createSequenceRequested, this,
           [this] { createVideoSequence(); });
   connect(m_dashboard, &DashboardPage::editSequenceRequested, this,
+          [this](const QString &folder) { editVideoSequence(folder); });
+  connect(m_dashboard, &DashboardPage::removeFromSequenceRequested, this,
           &MainWindow::editVideoSequence);
-  connect(m_videos, &VideosPage::editSequenceRequested, this, &MainWindow::editVideoSequence);
+  connect(m_videos, &VideosPage::editSequenceRequested, this,
+          [this](const QString &folder) { editVideoSequence(folder); });
   connect(m_dashboard, &DashboardPage::manageMediaRequested, this,
           [this] { m_appState->setCurrentPage(Page::Videos); });
   connect(m_dashboard, &DashboardPage::addVideosRequested, this, [this] {
@@ -345,6 +354,8 @@ MainWindow::MainWindow(QWidget *parent)
     if (!root.isEmpty())
       openDatasets(root);
   });
+  connect(m_dashboard, &DashboardPage::removeMediaRequested, m_videos, &VideosPage::removeMediaRequested);
+  connect(m_dashboard, &DashboardPage::analyzeRequested, m_videos, &VideosPage::analyzeRequested);
   connect(m_videos, &VideosPage::removeMediaRequested, this,
           [this](const QStringList &paths) {
             QString error;
@@ -405,6 +416,21 @@ MainWindow::MainWindow(QWidget *parent)
                                .arg(after, before, error));
     m_projectController->removeMedia(path);
     m_projectController->addMedia(copies.first());
+    // A sequence's clips are copied in the same order.
+    const auto clipsOf = [](const QString &media) {
+      aquatrack::media::VideoSequenceManifest sequence;
+      if (!sequence.load(media))
+        return QStringList{media};
+      QStringList clips;
+      for (const auto &clip : sequence.clips)
+        clips << clip.path;
+      return clips;
+    };
+    const QStringList from = clipsOf(path);
+    const QStringList to = clipsOf(copies.first());
+    for (qsizetype at = 0; at < from.size() && from.size() == to.size(); ++at)
+      if (from.at(at) != to.at(at))
+        m_review->copyClipNotes(from.at(at), to.at(at));
     if (!m_projectController->saveProject(&error))
       aquatrack::ui::notify::warning(this, QStringLiteral("Could not save project"), error);
     statusBar()->showMessage(
@@ -439,8 +465,11 @@ MainWindow::MainWindow(QWidget *parent)
           [this] { m_appState->setCurrentPage(Page::Models); });
   connect(m_review, &ReviewPage::statusMessage, this,
           [this](const QString &text) { statusBar()->showMessage(text, 8000); });
+  connect(m_review, &ReviewPage::annotationsSaved, m_dashboard, &DashboardPage::refreshProgress);
   connect(m_review, &ReviewPage::observationsChanged, this, [this] {
     refreshDashboard();
+    m_dashboard->refreshProgress();  // a detection can finish while it is on screen
+    m_datasets->projectFrames()->refresh();
     m_analyticsStale = m_exportStale = true;
     refreshVisibleResults();
   });
@@ -448,6 +477,10 @@ MainWindow::MainWindow(QWidget *parent)
   // ---- Export ---------------------------------------------------------
   connect(m_export, &ExportPage::reviewRequested, this,
           [this] { m_appState->setCurrentPage(Page::Review); });
+  connect(m_export, &ExportPage::reportRequested, this, [this] {
+    // What is open is likely what it is about; the window offers the rest.
+    showReport(m_review->hasObservations() ? m_review->source().path() : QString());
+  });
   connect(m_export, &ExportPage::exported, this,
           [this](const QString &what, qint64 rows, const QString &path) {
             m_history.record(QStringLiteral("%1 exported").arg(what),
@@ -489,6 +522,10 @@ MainWindow::MainWindow(QWidget *parent)
           for (const auto &path : project->mediaPaths)
             media << QString::fromStdString(path);
         m_datasets->setProjectMedia(project != nullptr, media);
+        m_datasets->projectFrames()->setProject(
+            media, project ? m_projectController->observationStorePath() : QString(),
+            project ? aquatrack::application::ProjectLayout(m_projectController->projectPath()).training()
+                    : QString());
         refreshDetectorChoices();
         refreshDashboard();
         statusBar()->showMessage(
@@ -533,9 +570,20 @@ MainWindow::MainWindow(QWidget *parent)
   connect(m_datasets, &DatasetsPage::scanRequested, this, [this] {
     const QString root = QFileDialog::getExistingDirectory(
         this, QStringLiteral("Select dataset root"));
-    if (!root.isEmpty())
-      m_datasetController->scan(root);
+    if (root.isEmpty())
+      return;
+    m_datasets->showProjectFrames(false);
+    m_datasetController->scan(root);
   });
+  connect(m_datasets->projectFrames(), &ProjectFrames::openRequested, this,
+          [this](const QString &path, int frame) {
+            if (reviewSequence(path))
+              m_review->goToFrame(frame);
+          });
+  connect(m_datasets->projectFrames(), &ProjectFrames::retrainRequested, this,
+          [this] { emit m_review->retrainRequested(); });
+  connect(m_review, &ReviewPage::annotationsSaved, m_datasets->projectFrames(), &ProjectFrames::refresh);
+  connect(m_datasets, &DatasetsPage::refreshRequested, m_datasets->projectFrames(), &ProjectFrames::refresh);
   connect(m_datasets, &DatasetsPage::refreshRequested, m_datasetController,
           &aquatrack::application::DatasetController::rescan);
   connect(m_datasets, &DatasetsPage::reviewRequested, this,
@@ -749,6 +797,12 @@ MainWindow::MainWindow(QWidget *parent)
     QStringList folded;
     for (const auto &id : layout.foldedSections)
       folded << QString::fromStdString(id);
+    QStringList sectionOrder;
+    for (const auto &id : layout.sectionOrder)
+      sectionOrder << QString::fromStdString(id);
+    m_review->setSectionOrder(sectionOrder);
+    m_review->setPlaybackResolution(
+        QString::fromStdString(m_settingsController->settings().video.playbackResolution));
     ReviewPanel::PanelHeights heights{layout.reviewActivityHeight, layout.reviewLogHeight};
     // Before folding, a panel was hidden by dragging it to 0: that now
     // means folded, opening to the usual height.
@@ -779,8 +833,10 @@ MainWindow::MainWindow(QWidget *parent)
             }
             // Leaving Review: remember where it stopped, before the
             // dashboard reads it.
-            if (page != Page::Review)
+            if (page != Page::Review) {
               recordReviewSession();
+              m_review->saveWatched();
+            }
             m_pages->setCurrentIndex(index);
             refreshVisibleResults();
             m_dock->setCurrentPage(index);
@@ -790,6 +846,7 @@ MainWindow::MainWindow(QWidget *parent)
   m_dock->setCurrentPage(static_cast<int>(m_appState->currentPage()));
   buildCommands();
   showCommandsFor(static_cast<int>(m_appState->currentPage()));
+  aquatrack::ui::nameControls(this);
   refreshDashboard();
   refreshWarnings();
   if (aquatrack::media::ffmpegTool(QStringLiteral("ffmpeg")).isEmpty())
@@ -916,13 +973,20 @@ void MainWindow::rememberLayout() {
   std::vector<std::string> folded;
   for (const QString &id : m_review->foldedSections())
     folded.push_back(id.toStdString());
+  std::vector<std::string> sectionOrder;
+  for (const QString &id : m_review->sectionOrder())
+    sectionOrder.push_back(id.toStdString());
   auto updated = m_settingsController->settings();
   if (updated.layout.reviewActivityHeight == heights.activity &&
-      updated.layout.reviewLogHeight == heights.log && updated.layout.foldedSections == folded)
+      updated.layout.reviewLogHeight == heights.log && updated.layout.foldedSections == folded &&
+      updated.layout.sectionOrder == sectionOrder &&
+      updated.video.playbackResolution == m_review->playbackResolution().toStdString())
     return;
   updated.layout.reviewActivityHeight = heights.activity;
   updated.layout.reviewLogHeight = heights.log;
   updated.layout.foldedSections = folded;
+  updated.layout.sectionOrder = sectionOrder;
+  updated.video.playbackResolution = m_review->playbackResolution().toStdString();
   QString ignored;
   (void)m_settingsController->save(updated, &ignored);
 }
@@ -990,6 +1054,7 @@ void MainWindow::importModelCandidates(
 void MainWindow::openDatasets(const QString &directory) {
   m_datasetController->scan(directory);
   m_appState->setCurrentPage(Page::Datasets);
+  m_datasets->showProjectFrames(false);
 }
 
 void MainWindow::openProject(const QString &path) { openProjectFile(path); }
@@ -1003,8 +1068,19 @@ bool MainWindow::openProjectFile(const QString &path) {
     aquatrack::ui::notify::warning(this, QStringLiteral("Could not open project"), error);
     return false;
   }
-  m_settingsController->rememberRecentProject(m_projectController->projectPath());
+  const QString opened = m_projectController->projectPath();
+  m_settingsController->rememberRecentProject(opened);
   refreshDashboard();
+  // Work done in a temporary copy is easily lost: say so, and where the
+  // project itself is.
+  if (const QString permanent =
+          aquatrack::application::permanentCopyOf(opened, recentProjects(), QDir::tempPath());
+      !permanent.isEmpty())
+    aquatrack::ui::notify::offer(
+        this, aquatrack::ui::NoticeKind::Warning, QStringLiteral("This is a temporary copy"),
+        QStringLiteral("Windows may delete it. The project itself is in %1.")
+            .arg(QDir::toNativeSeparators(QFileInfo(permanent).absolutePath())),
+        QStringLiteral("Open that one"), [this, permanent] { openProjectFile(permanent); });
   return true;
 }
 
@@ -1043,6 +1119,86 @@ void MainWindow::resolveMissingRecentProject(const QString &path) {
   // The new location becomes the recent entry; the stale one goes.
   if (openProjectFile(found))
     m_settingsController->forgetRecentProject(path);
+}
+
+void MainWindow::createBlindCopy() {
+  const auto *project = m_projectController->project();
+  if (!project) {
+    aquatrack::ui::notify::information(this, QStringLiteral("No project open"),
+                                       QStringLiteral("Open the project the second person should label."));
+    return;
+  }
+  const QString suggested = QStringLiteral("%1 - second reviewer").arg(QString::fromStdString(project->name));
+  bool accepted = false;
+  const QString name =
+      QInputDialog::getText(this, QStringLiteral("Blind copy for a second reviewer"),
+                            QStringLiteral("Makes a project with the same footage and no boxes, so a second\n"
+                                           "person can label it without seeing yours or the detector's.\n\n"
+                                           "Name of the copy"),
+                            QLineEdit::Normal, suggested, &accepted)
+          .trimmed();
+  if (!accepted || name.isEmpty())
+    return;
+  const QString parent = QFileDialog::getExistingDirectory(
+      this, QStringLiteral("Choose where to create the copy"),
+      QFileInfo(QFileInfo(m_projectController->projectPath()).absolutePath()).absolutePath());
+  if (parent.isEmpty())
+    return;
+  QStringList leftOut;
+  QString error;
+  const QString made = aquatrack::application::createBlindProject(*project, parent, name, &leftOut, &error);
+  if (made.isEmpty()) {
+    aquatrack::ui::notify::warning(this, QStringLiteral("Could not make the copy"), error);
+    return;
+  }
+  QString text = QStringLiteral("Saved as %1. Agree on which frames to label; each person boxes every fish in "
+                                "them and presses F. Then choose File > Compare with a second reviewer.")
+                     .arg(QDir::toNativeSeparators(made));
+  if (!leftOut.isEmpty())
+    text += QStringLiteral(" Left out, because they show their own labels: %1.").arg(leftOut.join(QStringLiteral(", ")));
+  aquatrack::ui::notify::success(this, QStringLiteral("Blind copy made"), text);
+}
+
+void MainWindow::compareReviewers() {
+  if (!m_projectController->hasProject()) {
+    aquatrack::ui::notify::information(this, QStringLiteral("No project open"),
+                                       QStringLiteral("Open one of the two projects to compare."));
+    return;
+  }
+  // The comparison reads what is on disk.
+  if (!m_review->maybeSaveAnnotations())
+    return;
+  const QString other = QFileDialog::getOpenFileName(
+      this, QStringLiteral("Choose the other reviewer's project"),
+      QFileInfo(QFileInfo(m_projectController->projectPath()).absolutePath()).absolutePath(),
+      QStringLiteral("AquaTrack projects (*.aqp)"));
+  if (other.isEmpty())
+    return;
+  aquatrack::application::ProjectController second;
+  QString error;
+  if (!second.openProject(other, &error)) {
+    aquatrack::ui::notify::warning(this, QStringLiteral("Could not open that project"), error);
+    return;
+  }
+  if (QFileInfo(second.projectPath()) == QFileInfo(m_projectController->projectPath())) {
+    aquatrack::ui::notify::information(this, QStringLiteral("That is the project already open"),
+                                       QStringLiteral("Choose the other person's project."));
+    return;
+  }
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  aquatrack::data::JsonObservationRepository mine(m_projectController->observationStorePath());
+  aquatrack::data::JsonObservationRepository theirs(second.observationStorePath());
+  std::string why;
+  const bool read = mine.open(why) && theirs.open(why);
+  const QString text = read ? aquatrack::application::describe(
+                                  aquatrack::application::compareReviewers(mine, theirs))
+                            : QString::fromStdString(why);
+  QApplication::restoreOverrideCursor();
+  if (!read) {
+    aquatrack::ui::notify::warning(this, QStringLiteral("Could not read the boxes"), text);
+    return;
+  }
+  QMessageBox::information(this, QStringLiteral("Agreement between reviewers"), text);
 }
 
 void MainWindow::createProject() {
@@ -1296,7 +1452,7 @@ void MainWindow::createVideoSequence(const QStringList &selectedVideos) {
     m_videos->openFolder(folder);
 }
 
-void MainWindow::editVideoSequence(const QString &folder) {
+void MainWindow::editVideoSequence(const QString &folder, const QString &without) {
   aquatrack::media::VideoSequenceManifest before;
   QString error;
   if (!before.load(folder, &error)) {
@@ -1314,15 +1470,24 @@ void MainWindow::editVideoSequence(const QString &folder) {
 
   const QString oldName = before.name;
   const auto stored = m_review->storedObservations(oldName);
-  SequenceDialog dialog(QStringLiteral("Edit sequence"), oldName, before.clips,
+  auto offered = before.clips;
+  if (!without.isEmpty())
+    offered.removeIf([&](const auto &clip) { return samePathIgnoringCase(clip.path, without); });
+  SequenceDialog dialog(QStringLiteral("Edit sequence"), oldName, offered,
                         [this, folder, oldName](const QString &name) {
                           return name == oldName ? QString() : sequenceNameProblem(name, folder);
                         },
                         this);
+  QString note;
+  if (offered.size() < before.clips.size())
+    note = QStringLiteral("%1 is taken out of the list. Save to remove it from the sequence. ")
+               .arg(QFileInfo(without).fileName());
   if (!stored.empty())
-    dialog.setNote(QStringLiteral("%1 saved annotations move with their clips. Annotations on a "
-                                  "clip you remove are deleted.")
-                       .arg(QLocale::system().toString(int(stored.size()))));
+    note += QStringLiteral("%1 saved annotations move with their clips. Annotations on a "
+                           "clip you remove are deleted.")
+                .arg(QLocale::system().toString(int(stored.size())));
+  if (!note.isEmpty())
+    dialog.setNote(note);
   if (dialog.exec() != QDialog::Accepted)
     return;
 
@@ -1372,6 +1537,9 @@ void MainWindow::editVideoSequence(const QString &folder) {
                          QStringLiteral("The sequence was saved, but its annotations could not be "
                                         "updated: %1")
                              .arg(error));
+  m_review->moveWatched(oldName, name, [&](int frame) {
+    return aquatrack::application::remapSequenceFrame(frame, before.clips, after);
+  });
 
   // Where review last stopped follows its clip too.
   const QString projectFile = m_projectController->projectPath();
@@ -1470,6 +1638,7 @@ void MainWindow::runAnalysis() {
   request.matchIou = settings.tracking.matchIou;
   request.minimumHits = settings.tracking.minimumHits;
   request.maximumMissed = settings.tracking.maximumMissedFrames;
+  request.shortestTrackSeconds = settings.tracking.shortestTrackSeconds;
   if (m_projectController->project()) {
     const aquatrack::application::ProjectLayout layout(m_projectController->projectPath());
     const QString folder = layout.ensure(layout.annotations());
@@ -1689,7 +1858,7 @@ QString MainWindow::effectiveDetectorId() const {
 }
 
 void MainWindow::refreshDetectorChoices() {
-  QVector<ReviewPanel::DetectorOption> options;
+  QVector<DetectorBar::DetectorOption> options;
   for (const auto *entry : usableDetectors())
     options.push_back({QString::fromStdString(entry->manifest.id),
                        QString::fromStdString(entry->manifest.displayName.empty()
@@ -1919,22 +2088,7 @@ void MainWindow::refreshExport() {
                        : QString::fromStdString(observations.front().videoId);
   if (project && !source.isEmpty())
     source += QStringLiteral("  ·  project %1").arg(QString::fromStdString(project->name));
-  aquatrack::ui::ReportData details;
-  const auto &settings = m_settingsController->settings();
-  details.organisation = QString::fromStdString(settings.reviewer.organisation);
-  details.preparedBy = m_history.reviewer();
-  details.project = project ? QString::fromStdString(project->name) : QString();
-  if (!observations.empty()) {
-    details.media = QString::fromStdString(observations.front().videoId);
-    details.run = m_review->detectionRun();
-    details.completeFrames = m_review->storedCompleteFrames(details.media);
-    details.frames = m_review->source().frameCount();
-    details.durationMs = m_review->source().durationMs();
-    for (const auto &entry : m_history.entries())
-      if (entry.media == details.media)
-        details.history.push_back(entry);
-  }
-  m_export->setReportDetails(std::move(details));
+  m_export->setMethod(aquatrack::application::methodLine(m_review->detectionRun()));
   m_export->setObservations(std::move(observations), source);
 }
 
@@ -2079,7 +2233,7 @@ void MainWindow::showWarnings() {
 QString MainWindow::methodText() const {
   if (!m_review->hasObservations())
     return {};
-  const QString method = aquatrack::ui::methodLine(m_review->detectionRun());
+  const QString method = aquatrack::application::methodLine(m_review->detectionRun());
   return method.isEmpty() ? QStringLiteral("No detection run is recorded for these counts.")
                           : QStringLiteral("Detected with %1").arg(method);
 }
@@ -2090,6 +2244,69 @@ void MainWindow::showHistory() {
     return;
   auto *dialog = new aquatrack::ui::HistoryDialog(m_history.entries(), QString::fromStdString(project->name), this);
   dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->open();
+}
+
+void MainWindow::showReport(const QString &mediaPath) {
+  const auto *project = m_projectController->project();
+  if (!project)
+    return;
+  const aquatrack::application::ProjectLayout layout(m_projectController->projectPath());
+  aquatrack::ui::ReportDialog::Setup setup;
+  setup.project = QString::fromStdString(project->name);
+  setup.folder = layout.exports();
+  for (const auto &path : project->mediaPaths) {
+    const QString media = QString::fromStdString(path);
+    setup.media.push_back({aquatrack::media::MediaSource::reviewIdFor(media), media});
+  }
+  setup.preparedBy = m_history.reviewer();
+  setup.organisation = QString::fromStdString(m_settingsController->settings().reviewer.organisation);
+  setup.prepare = [this](const QStringList &media) -> std::optional<aquatrack::application::ReportRequest> {
+    const auto *current = m_projectController->project();
+    // The report reads the files, so what is on screen is written first.
+    if (!current || !m_review->maybeSaveAnnotations())
+      return std::nullopt;
+    m_review->saveWatched();
+    const aquatrack::application::ProjectLayout place(m_projectController->projectPath());
+    aquatrack::application::ReportRequest request;
+    request.project = QString::fromStdString(current->name);
+    request.wholeProject = media.isEmpty();
+    if (media.isEmpty())
+      for (const auto &path : current->mediaPaths)
+        request.media << QString::fromStdString(path);
+    else
+      request.media = media;
+    request.detectorId = effectiveDetectorId();
+    request.root = place.root();
+    request.store = m_projectController->observationStorePath();
+    request.history = m_history.file();
+    request.snapshots = place.snapshots();
+    return request;
+  };
+  setup.printed = [history = m_history](const QString &covers) {
+    history.record(QStringLiteral("Report printed"), {}, covers);
+  };
+  // Another project may be open by the time it is written.
+  setup.done = [window = QPointer<MainWindow>(this), history = m_history](
+                   const aquatrack::ui::ReportOutcome &outcome, const QString &covers, bool seen) {
+    if (!outcome.written.isEmpty())
+      history.record(QStringLiteral("Report generated"), {},
+                     QStringLiteral("%1: %2").arg(covers, QFileInfo(outcome.written.first()).completeBaseName()));
+    if (!window || seen)
+      return;
+    if (!outcome.errors.isEmpty())
+      aquatrack::ui::notify::warning(window, QStringLiteral("Report not complete"), outcome.errors.join(QLatin1Char('\n')));
+    if (!outcome.written.isEmpty())
+      aquatrack::ui::notify::offer(window, aquatrack::ui::NoticeKind::Success, QStringLiteral("Report ready"),
+                                   QFileInfo(outcome.written.first()).completeBaseName(), QStringLiteral("Open"),
+                                   [path = outcome.written.first()] {
+                                     QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+                                   });
+  };
+  auto *dialog = new aquatrack::ui::ReportDialog(std::move(setup), this);
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  if (!mediaPath.isEmpty())
+    dialog->cover(mediaPath);
   dialog->open();
 }
 
@@ -2168,5 +2385,5 @@ QStringList MainWindow::recentProjects() const {
   for (const auto &path :
        m_settingsController->settings().storage.recentProjects)
     paths << QString::fromStdString(path);
-  return paths;
+  return aquatrack::application::withoutTemporaryCopies(paths, QDir::tempPath());
 }

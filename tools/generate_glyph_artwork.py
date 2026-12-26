@@ -96,7 +96,8 @@ GLYPHS: list[tuple[str, str]] = [
     ("Keyboard", "keyboard"),
     ("Columns", "table"),
     ("History", "clock-counter-clockwise"),
-    ("Report", "file-text"),
+    ("Report", "clipboard-text"),
+    ("Comment", "chat"),
     ("Bookmark", "bookmark-simple"),
 ]
 

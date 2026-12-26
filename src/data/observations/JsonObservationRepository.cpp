@@ -6,8 +6,11 @@
 #include <QJsonObject>
 #include <QSaveFile>
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <future>
+#include <string_view>
 
 namespace aquatrack::data {
 namespace {
@@ -96,6 +99,242 @@ void appendObservation(QByteArray &out, const domain::Observation &value) {
   appendNumber(out, value.box.y2);
   out += '}';
 }
+// Reads the "observations" array the way appendObservation writes it. Going
+// through QJsonDocument took seconds for a large project, with the window
+// frozen. Anything out of the ordinary (an unknown key, a null, a \u escape)
+// makes it give up, and the caller falls back on QJsonDocument, so what is
+// accepted and what is an error stay exactly the same.
+class ObservationScanner {
+public:
+  ObservationScanner(const char *begin, const char *end) : m_at(begin), m_end(end) {}
+
+  // Moves to the value of the top-level key "observations".
+  bool findArray() {
+    if (!take('{'))
+      return false;
+    std::string key;
+    while (string(key) && take(':')) {
+      if (key == "observations")
+        return peek('[');
+      if (!skipValue() || !take(','))
+        return false;
+    }
+    return false;
+  }
+  [[nodiscard]] const char *position() const { return m_at; }
+
+  // The array's opening bracket; `empty` if nothing is in it.
+  bool openArray(bool &empty) {
+    if (!take('['))
+      return false;
+    empty = take(']');
+    return true;
+  }
+  // Valid observations up to the end of the array or, in a part cut out of
+  // the middle of it, up to the comma the part ends with.
+  bool readItems(std::vector<domain::Observation> &out, bool toArrayEnd) {
+    do {
+      auto &value = out.emplace_back();
+      if (!observation(value) || !domain::isValid(value))
+        return false;
+      if (!toArrayEnd && peek(',') && m_at + 1 == m_end)
+        return true;
+    } while (take(','));
+    return toArrayEnd && take(']');
+  }
+
+private:
+  void space() {
+    while (m_at != m_end && (*m_at == ' ' || *m_at == '\n' || *m_at == '\r' || *m_at == '\t'))
+      ++m_at;
+  }
+  bool peek(char wanted) {
+    space();
+    return m_at != m_end && *m_at == wanted;
+  }
+  bool take(char wanted) {
+    if (!peek(wanted))
+      return false;
+    ++m_at;
+    return true;
+  }
+  bool string(std::string &out) {
+    if (!take('"'))
+      return false;
+    out.clear();
+    for (const char *start = m_at; m_at != m_end; ++m_at) {
+      if (static_cast<unsigned char>(*m_at) < 0x20)
+        return false;
+      if (*m_at == '"') {
+        out.append(start, m_at++);
+        return true;
+      }
+      if (*m_at == '\\') {
+        out.append(start, m_at++);
+        if (m_at == m_end || (*m_at != '"' && *m_at != '\\' && *m_at != '/'))
+          return false;
+        start = m_at;  // the escaped character itself
+      }
+    }
+    return false;
+  }
+  template <typename Number> bool number(Number &out) {
+    space();
+    const char *digit = m_at != m_end && *m_at == '-' ? m_at + 1 : m_at;
+    if (digit == m_end || *digit < '0' || *digit > '9')
+      return false;
+    const auto [end, problem] = std::from_chars(m_at, m_end, out);
+    if (problem != std::errc{} || end == m_end || *end == '.' || *end == 'e' || *end == 'E')
+      return false;
+    m_at = end;
+    return true;
+  }
+  bool number(float &out) {
+    double value = 0;
+    if (!number(value))
+      return false;
+    out = static_cast<float>(value);
+    return true;
+  }
+  bool boolean(bool &out) {
+    space();
+    for (const std::string_view word : {std::string_view("true"), std::string_view("false")})
+      if (std::string_view(m_at, std::size_t(m_end - m_at)).starts_with(word)) {
+        m_at += word.size();
+        out = word == "true";
+        return true;
+      }
+    return false;
+  }
+  // Over any value, to get past the keys that come before.
+  bool skipValue() {
+    space();
+    std::string ignored;
+    int depth = 0;
+    while (m_at != m_end) {
+      const char at = *m_at;
+      if (at == '"') {
+        if (!string(ignored))
+          return false;
+      } else if (at == '{' || at == '[') {
+        ++depth;
+        ++m_at;
+      } else if (at == '}' || at == ']') {
+        if (depth == 0)
+          return true;
+        --depth;
+        ++m_at;
+      } else if (at == ',' && depth == 0) {
+        return true;
+      } else {
+        ++m_at;
+      }
+    }
+    return false;
+  }
+  bool observation(domain::Observation &value) {
+    value.timestampMs = -1;
+    value.frameIndex = -1;
+    value.confidence = -1;
+    if (!take('{'))
+      return false;
+    do {
+      if (!string(m_key) || !take(':') || !field(value))
+        return false;
+    } while (take(','));
+    return take('}');
+  }
+  bool field(domain::Observation &value) {
+    if (m_key == "className")
+      return string(value.className);
+    if (m_key == "confidence")
+      return number(value.confidence);
+    if (m_key == "frameIndex")
+      return number(value.frameIndex);
+    if (m_key == "globalTrackId") {
+      domain::GlobalTrackId id = 0;
+      if (!number(id))
+        return false;
+      value.globalTrackId = id;
+      return true;
+    }
+    if (m_key == "humanVerified")
+      return boolean(value.humanVerified);
+    if (m_key == "id")
+      return string(value.id);
+    if (m_key == "localTrackId")
+      return number(value.localTrackId);
+    if (m_key == "timestampMs")
+      return number(value.timestampMs);
+    if (m_key == "verifiedAtMs")
+      return number(value.verifiedAtMs);
+    if (m_key == "verifiedBy")
+      return string(value.verifiedBy);
+    if (m_key == "videoId")
+      return string(value.videoId);
+    if (m_key == "x1")
+      return number(value.box.x1);
+    if (m_key == "x2")
+      return number(value.box.x2);
+    if (m_key == "y1")
+      return number(value.box.y1);
+    if (m_key == "y2")
+      return number(value.box.y2);
+    return false;
+  }
+
+  const char *m_at;
+  const char *m_end;
+  std::string m_key;
+};
+
+// All observations of a store, in file order. On success `start` and `after`
+// are where their array begins and ends.
+bool scanObservations(const QByteArray &bytes, std::vector<std::vector<domain::Observation>> &parts,
+                      qsizetype &start, qsizetype &after) {
+  if (!QUtf8StringView(bytes).isValidUtf8())
+    return false;
+  const char *const begin = bytes.constData();
+  const char *const end = begin + bytes.size();
+  ObservationScanner scanner(begin, end);
+  if (!scanner.findArray())
+    return false;
+  start = scanner.position() - begin;
+  bool empty = false;
+  if (!scanner.openArray(empty))
+    return false;
+  const char *const items = scanner.position();
+  after = items - begin;
+  if (empty)
+    return true;
+
+  // Large stores are read in parts at the same time. A part starts at an
+  // object's brace: this text cannot occur inside a string, where the quote
+  // would be escaped.
+  static constexpr std::string_view Seam = "},{\"className\"";
+  static constexpr std::ptrdiff_t Worthwhile = 4 * 1024 * 1024;
+  const std::ptrdiff_t wanted = std::clamp<std::ptrdiff_t>((end - items) / Worthwhile, 1, 4);
+  std::vector<const char *> cuts{items};
+  for (std::ptrdiff_t part = 1; part < wanted; ++part) {
+    const char *const from = std::max(cuts.back(), items + (end - items) / wanted * part);
+    const char *const seam = std::search(from, end, Seam.begin(), Seam.end());
+    if (seam == end)
+      break;
+    cuts.push_back(seam + 2);
+  }
+  parts.resize(cuts.size());
+  std::vector<std::future<bool>> readers;
+  for (std::size_t part = 0; part + 1 < cuts.size(); ++part)
+    readers.push_back(std::async(std::launch::async, [&parts, part, from = cuts[part], to = cuts[part + 1]] {
+      return ObservationScanner(from, to).readItems(parts[part], false);
+    }));
+  ObservationScanner last(cuts.back(), end);
+  bool good = last.readItems(parts.back(), true);
+  after = last.position() - begin;
+  for (auto &reader : readers)
+    good = reader.get() && good;
+  return good;
+}
 } // namespace
 
 JsonObservationRepository::JsonObservationRepository(QString path)
@@ -113,10 +352,27 @@ bool JsonObservationRepository::open(std::string &error) {
     error = file.errorString().toStdString();
     return false;
   }
+  QByteArray bytes = file.readAll();
+  // The boxes the quick way; the little that is left is then a small document.
+  {
+    std::vector<std::vector<domain::Observation>> parts;
+    qsizetype start = 0;
+    qsizetype after = 0;
+    if (scanObservations(bytes, parts, start, after)) {
+      for (auto &part : parts)
+        for (auto &value : part) {
+          // Written in order of id, so the end is nearly always the place.
+          auto id = value.id;
+          m_observations.insert_or_assign(m_observations.end(), std::move(id), std::move(value));
+        }
+      bytes = bytes.first(start) + "[]" + bytes.sliced(after);
+    }
+  }
   QJsonParseError parseError;
-  const auto document = QJsonDocument::fromJson(file.readAll(), &parseError);
+  const auto document = QJsonDocument::fromJson(bytes, &parseError);
   if (parseError.error != QJsonParseError::NoError || !document.isObject() ||
       document.object().value("version").toInt() != 1) {
+    m_observations.clear();
     error = "invalid or unsupported observation repository";
     return false;
   }

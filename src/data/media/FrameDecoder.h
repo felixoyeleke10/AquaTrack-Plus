@@ -41,6 +41,9 @@ public:
     // Videos wider than this are scaled down on decode; annotations are
     // unaffected because they are drawn in source coordinates.
     void setMaximumWidth(int pixels);
+    // Decode at this share of the usual size (1, 0.5, 0.25): less to copy and
+    // draw on a slow computer. Starts a new generation; ask again for the frame.
+    void setScale(double scale);
 
 signals:
     void frameDecoded(quint64 generation, int frame, QImage image);
@@ -62,6 +65,7 @@ private:
     bool m_drainScheduled = false;
     int m_cacheSize = 16;
     int m_maximumWidth = 1920;
+    double m_scale = 1.0;
     std::atomic_bool m_abort{false};
 };
 
@@ -74,6 +78,9 @@ private:
 // the frame Review shows and the detector sees under that number.
 [[nodiscard]] QImage grabClipFrame(const Clip& clip, int localFrame, int width,
                                    QString* error = nullptr);
+// The size a picture is decoded at: `source` at most `maximumWidth` wide,
+// times `scale`.
+[[nodiscard]] QSize decodedSize(QSize source, int maximumWidth, double scale);
 [[nodiscard]] QImage mediaThumbnail(const QString& path, int width);
 
 }  // namespace aquatrack::media

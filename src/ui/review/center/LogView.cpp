@@ -2,7 +2,9 @@
 
 #include "ui/AppTheme.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
+#include <QMenu>
 #include <QApplication>
 #include <QClipboard>
 #include <QHBoxLayout>
@@ -59,6 +61,19 @@ LogView::LogView(QWidget* parent) : QWidget(parent)
         "output."));
     m_text->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     column->addWidget(m_text);
+    m_text->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_text, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+        QMenu* menu = aquatrack::ui::contextMenu(m_text);
+        const bool any = !m_text->document()->isEmpty();
+        menu->addAction(QStringLiteral("Copy\tCtrl+C"), m_text, &QPlainTextEdit::copy)
+            ->setEnabled(m_text->textCursor().hasSelection());
+        menu->addAction(QStringLiteral("Select all"), m_text, &QPlainTextEdit::selectAll)->setEnabled(any);
+        menu->addSeparator();
+        menu->addAction(QStringLiteral("Copy whole log"), this, [this] { aquatrack::ui::copyText(m_text->toPlainText()); })
+            ->setEnabled(any);
+        menu->addAction(QStringLiteral("Clear log"), this, &LogView::clear)->setEnabled(any);
+        aquatrack::ui::popUp(menu, m_text->viewport()->mapToGlobal(at));
+    });
 
     // Plain words, not icons: two icons in a corner read as window controls.
     m_tools = new QWidget(this);

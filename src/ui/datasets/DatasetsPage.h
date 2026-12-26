@@ -12,23 +12,31 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QMenu;
 class QPushButton;
 class QStackedWidget;
 class QTableWidget;
 class QTimer;
+class ProjectFrames;
 
 namespace aquatrack::ui {
 class Badge;
 class BarList;
 }
 
-// Dataset catalog browser: what is on disk, whether its imagery is actually
-// there, and a route from a sequence straight into review.
+// Training data: the frames checked in this project first, then a catalog of
+// datasets on disk, whether their imagery is actually there, and a route from
+// a sequence straight into review.
 class DatasetsPage final : public QWidget {
     Q_OBJECT
 
 public:
     explicit DatasetsPage(QWidget* parent = nullptr);
+
+    // The open project's own frames.
+    [[nodiscard]] ProjectFrames* projectFrames() const { return m_frames; }
+    // This project's frames, or the dataset folders.
+    void showProjectFrames(bool project);
 
     void setCatalog(const QString& root, const aquatrack::data::CatalogScanResult& result);
     // Which sequences the open project already references, so rows can say
@@ -53,6 +61,9 @@ signals:
     // The Models page, its sibling in "Models & data".
     void modelsRequested();
 
+protected:
+    void showEvent(QShowEvent* event) override;
+
 private:
     void applyFilter();
     void showDetail();
@@ -63,7 +74,7 @@ private:
     void syncTableFromGrid();
     void queueThumbnails();
     void loadSomeThumbnails();
-    void showContextMenu(const QPoint& globalPosition);
+    void fillDatasetMenu(QMenu& menu, bool onDataset);
     void activateCurrent();
     // Dataset index shown by a table row (rows are sortable, so this is
     // stored on the row rather than derived from its position).
@@ -79,12 +90,24 @@ private:
     // rows into the *old* list, so it must not be read once the list changes.
     QString m_pendingSelection;
 
+    void updateHeader();
+    // With no datasets there is nothing to filter or detail: just the way on.
+    void updateEmpty();
+
+    ProjectFrames* m_frames = nullptr;
+    QStackedWidget* m_sources = nullptr;
+    QString m_rootText;
     QLabel* m_rootLabel = nullptr;
     QLabel* m_summary = nullptr;
     QLineEdit* m_search = nullptr;
     QComboBox* m_formatFilter = nullptr;
     QTableWidget* m_table = nullptr;
     QWidget* m_tableEmpty = nullptr;  // shown while there are no datasets
+    QLabel* m_emptyTitle = nullptr;
+    QLabel* m_emptyText = nullptr;
+    QPushButton* m_showFrames = nullptr;
+    QPushButton* m_chooseFolder = nullptr;
+    QWidget* m_detailCard = nullptr;
     QListWidget* m_grid = nullptr;
     QStackedWidget* m_views = nullptr;
     QPushButton* m_listViewButton = nullptr;

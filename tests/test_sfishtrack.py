@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from aquatrack.datasets.sfishtrack import prepare_dataset
+from aquatrack.datasets.sfishtrack import label_timing, prepare_dataset
 
 
 def _make_dataset(root, videos=10, frames=6):
@@ -63,3 +63,42 @@ def test_bad_fractions_are_rejected(tmp_path):
         prepare_dataset(tmp_path / "src", tmp_path / "out", validation_fraction=0.5, test_fraction=0.5)
     with pytest.raises(ValueError):
         prepare_dataset(tmp_path / "src", tmp_path / "out", frame_stride=0)
+
+
+def test_label_timing_corrects_the_videos_it_was_measured_on():
+    shifts = label_timing("video_005", 394, 408)
+    assert len(shifts) == 394 and shifts == sorted(shifts), "the labels only ever fall further behind"
+    assert shifts[0] == 1 and shifts[393] == 14
+    assert all(k + shift < 408 for k, shift in enumerate(shifts))
+    assert label_timing("video_005", 394, 394) == [0] * 394, "another copy of the data is left alone"
+    assert label_timing("video_040", 341, 341) == [0] * 341
+    assert label_timing("video_024", 451, 471) is None, "labels that fit nowhere are not used"
+
+
+def test_labels_go_with_the_corrected_picture(tmp_path, monkeypatch):
+    _make_dataset(tmp_path / "src", videos=4, frames=6)
+    monkeypatch.setattr("aquatrack.datasets.sfishtrack.label_timing",
+                        lambda name, labels, pictures: None if name == "video_002" else [0, 0, 1, 1, 1, 1])
+    report = prepare_dataset(tmp_path / "src", tmp_path / "out", method="copy")
+    stems = {path.stem for path in (tmp_path / "out" / "labels").rglob("*.txt")}
+    assert "video_001_000003" in stems and "video_001_000002" not in stems
+    assert not any(stem.startswith("video_002") for stem in stems)
+    assert [name for split in report["splits"].values() for name in split["unusable_videos"]] == ["video_002"]
+
+
+def test_a_picture_is_found_by_its_name_not_its_position(tmp_path):
+    _make_dataset(tmp_path / "src", videos=4, frames=3)
+    # In video 1, the first two pictures were never labelled.
+    frames = tmp_path / "src" / "Frames" / "video_001"
+    for path in frames.iterdir():
+        path.unlink()
+    for number in range(5):
+        (frames / f"{number:06d}.png").write_bytes(b"png")
+    listing = tmp_path / "src" / "Annotations" / "video001.json"
+    data = json.loads(listing.read_text(encoding="utf-8"))
+    for image in data["images"]:
+        image["file_name"] = f"{image['frame_id'] + 2:06d}.png"
+    listing.write_text(json.dumps(data), encoding="utf-8")
+    prepare_dataset(tmp_path / "src", tmp_path / "out", method="copy")
+    assert {path.stem for path in (tmp_path / "out" / "labels").rglob("video_001_*.txt")} == {
+        "video_001_000002", "video_001_000003", "video_001_000004"}

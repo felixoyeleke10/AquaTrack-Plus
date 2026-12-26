@@ -27,7 +27,7 @@ int main(int argc, char* argv[])
     using aquatrack::ui::Glyph;
     // Every enumerator, first to last: a glyph whose artwork is missing or
     // that Qt's SVG renderer rejects would otherwise paint nothing silently.
-    for (int value = int(Glyph::Dashboard); value <= int(Glyph::Bookmark); ++value) {
+    for (int value = int(Glyph::Dashboard); value <= int(Glyph::Comment); ++value) {
         const auto glyph = static_cast<Glyph>(value);
         requireTest(!aquatrack::ui::glyphArtwork(glyph).isEmpty(), "glyph has artwork");
         const QPixmap pixmap = aquatrack::ui::glyphPixmap(glyph, 24, Qt::white);

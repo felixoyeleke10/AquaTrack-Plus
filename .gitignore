@@ -15,6 +15,9 @@ runs/
 build_cpp/
 build/
 /build_qc/
+/build_ci/
+/build_dist/
+/dist/
 /native/
 *.pt
 *.onnx

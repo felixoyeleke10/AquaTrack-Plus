@@ -5,6 +5,16 @@
 #include "ui/navigation/CommandBar.h"
 #include "ui/navigation/NavigationDock.h"
 
+#include <iostream>
+#include <QAbstractButton>
+#include <QAbstractItemView>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
+#include <QAccessible>
+#include <QComboBox>
+#include <QHeaderView>
+#include <QLineEdit>
+#include <QScrollBar>
 #include <QStyleFactory>
 #include <QApplication>
 #include <QDialog>
@@ -137,6 +147,20 @@ int main(int argc, char *argv[]) {
     auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name));
     requireTest(button != nullptr && button->isVisible(), "first run offers a project button");
   }
+  // Every list and table answers a right click, on every page.
+  for (auto *view : window.findChildren<QAbstractItemView *>()) {
+    if (qobject_cast<QHeaderView *>(view) || view->window() != &window)
+      continue;  // (drop-down lists are windows of their own)
+    // Only a legend: nothing in it can be picked.
+    if (view->selectionMode() == QAbstractItemView::NoSelection)
+      continue;
+    if (view->contextMenuPolicy() != Qt::CustomContextMenu)
+      std::cerr << "no right-click menu: " << view->objectName().toStdString() << " / "
+                << view->accessibleName().toStdString() << " in "
+                << view->parentWidget()->metaObject()->className() << "\n";
+    requireTest(view->contextMenuPolicy() == Qt::CustomContextMenu, "a list without a right-click menu");
+  }
+
   // Review: icon buttons that say their name on hover, with nothing running
   // off a small window.
   emit dock->pageRequested(2);
@@ -167,5 +191,45 @@ int main(int argc, char *argv[]) {
   window.resize(1600, 960);
   pump();
   requireTest(log->isVisible(), "it comes back with the room");
+
+  // A report covers the whole project, so it is one click away on every page.
+  auto *dockForReport = window.findChild<NavigationDock *>();
+  requireTest(dockForReport != nullptr, "the pages");
+  for (const int page : {0, 1, 2, 3, 4, 5, 7}) {
+    emit dockForReport->pageRequested(page);
+    pump();
+    bool offered = false;
+    for (auto *button : bar->findChildren<QToolButton *>())
+      offered = offered || (button->isVisible() && button->accessibleName().contains(QStringLiteral("eport")) &&
+                            button->accessibleName().contains(QStringLiteral("Generate")));
+    requireTest(offered, "every page offers the report");
+  }
+  emit dockForReport->pageRequested(2);
+  pump();
+
+  // Screen readers: every control says what it is.
+  QStringList nameless;
+  for (auto *widget : window.findChildren<QWidget *>()) {
+    if (!qobject_cast<QAbstractButton *>(widget) && !qobject_cast<QComboBox *>(widget) &&
+        !qobject_cast<QAbstractSlider *>(widget) && !qobject_cast<QLineEdit *>(widget) &&
+        !qobject_cast<QAbstractSpinBox *>(widget) && !qobject_cast<QAbstractItemView *>(widget))
+      continue;
+    // Qt's own parts of a control are read out with the control.
+    if (qobject_cast<QScrollBar *>(widget) || widget->objectName().startsWith(QLatin1String("qt_")) ||
+        qobject_cast<QHeaderView *>(widget) || qobject_cast<QAbstractSpinBox *>(widget->parentWidget()) ||
+        qobject_cast<QComboBox *>(widget->parentWidget()) || widget->inherits("QTableCornerButton") ||
+        widget->inherits("QComboBoxListView"))
+      continue;
+    auto *face = QAccessible::queryAccessibleInterface(widget);
+    if (face && face->text(QAccessible::Name).trimmed().isEmpty()) {
+      QString path;
+      for (QWidget *w = widget; w && path.size() < 200; w = w->parentWidget())
+        path += QStringLiteral(" < %1#%2").arg(QString::fromLatin1(w->metaObject()->className()), w->objectName());
+      nameless << QStringLiteral("[%1]%2").arg(widget->toolTip(), path);
+    }
+  }
+  for (const auto &item : nameless)
+    std::cerr << item.toStdString() << '\n';
+  requireTest(nameless.isEmpty(), "every control has a name for screen readers");
   return 0;
 }

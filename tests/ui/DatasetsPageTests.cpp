@@ -5,8 +5,10 @@
 #include "data/catalog/DatasetCatalog.h"
 #include "ui/datasets/DatasetInspector.h"
 #include "ui/datasets/DatasetsPage.h"
+#include "ui/datasets/ProjectFrames.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QHeaderView>
@@ -75,10 +77,24 @@ int main(int argc, char* argv[])
     DatasetsPage page;
     page.resize(1200, 700);
     page.show();
+    // Nothing chosen: says what the tab is for, without empty tools.
+    auto* sources = page.projectFrames();
+    requireTest(sources->isVisible(), "opens on the project's own frames");
+    page.showProjectFrames(false);
+    auto* choose = page.findChild<QPushButton*>(QStringLiteral("chooseDatasetFolder"));
+    auto* mine = page.findChild<QPushButton*>(QStringLiteral("showAnnotatedFrames"));
+    requireTest(choose->isVisible() && !mine->isVisible(), "no project: only a folder to choose");
+    requireTest(!page.findChild<QComboBox*>(QStringLiteral("datasetSourceFilter"))->isVisible(), "nothing to filter");
+    page.hide();
+    page.show();
+    requireTest(sources->isVisible(), "coming back does not land on an empty tab");
+    page.showProjectFrames(false);
     page.setCatalog(temporary.path(), catalog);
     auto* table = page.findChild<QTableWidget*>(QStringLiteral("datasetTable"));
     auto* grid = page.findChild<QListWidget*>(QStringLiteral("datasetGrid"));
     requireTest(table && grid && table->rowCount() == 2, "list shows both datasets");
+    requireTest(!choose->isVisible() && page.findChild<QComboBox*>(QStringLiteral("datasetSourceFilter"))->isVisible(),
+                "the tools are back");
 
     // Sorting by Annotations (numeric) keeps rows tied to the right dataset.
     table->sortItems(3, Qt::DescendingOrder);

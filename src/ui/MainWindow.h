@@ -81,6 +81,8 @@ private:
   // A recent entry whose file is gone: offer to locate it or drop it.
   void resolveMissingRecentProject(const QString &path);
   void createProject();
+  void createBlindCopy();
+  void compareReviewers();
   // Asks for a BrackishMOT sequence folder and adds it to the project.
   void addSequenceFolder();
   // Groups videos into one sequence (sequence.json in the project's
@@ -89,7 +91,8 @@ private:
   // Reorders, adds or removes a sequence's clips, or renames it. Stored
   // annotations move with their clips; the sequence is closed in Review
   // while it changes and reopened at the same moment of footage.
-  void editVideoSequence(const QString &folder);
+  // `without`: a clip already taken out when the editor opens.
+  void editVideoSequence(const QString &folder, const QString &without = {});
   // Why `name` cannot name a sequence in this project (empty when it can).
   // `exceptPath` is the sequence being renamed, which may keep its name.
   [[nodiscard]] QString sequenceNameProblem(const QString &name,
@@ -141,6 +144,8 @@ private:
   // tracks of the media open in Review.
   void showPalette();
   void showHistory();
+  // Generate report; about `mediaPath` when it is given.
+  void showReport(const QString &mediaPath = {});
   // The line on Analytics about what the counts were made with.
   [[nodiscard]] QString methodText() const;
   // Adds media to the project, copying it into the project's media folder

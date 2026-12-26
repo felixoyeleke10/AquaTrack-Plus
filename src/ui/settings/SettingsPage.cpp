@@ -35,6 +35,13 @@ namespace {
 
 // One setting: what it is and what it does on the left, its control on the
 // right, the way system preference panes lay them out.
+// Screen readers read a field out by its row's title.
+void nameFields(QWidget *control, const QString &title) {
+  control->setAccessibleName(title);
+  for (auto *field : control->findChildren<QLineEdit *>())
+    field->setAccessibleName(title);
+}
+
 QWidget *settingRow(const QString &title, const QString &help, QWidget *control,
                     QWidget *parent) {
   auto *row = new QWidget(parent);
@@ -53,6 +60,7 @@ QWidget *settingRow(const QString &title, const QString &help, QWidget *control,
   layout->addLayout(text, 1);
   if (control) {
     control->setParent(row);
+    nameFields(control, title);
     layout->addWidget(control, 0, Qt::AlignVCenter);
   }
   return row;
@@ -75,6 +83,7 @@ QWidget *settingRow(const QString &title, QLabel *detail, QWidget *control,
   layout->addLayout(text, 1);
   if (control) {
     control->setParent(row);
+    nameFields(control, title);
     layout->addWidget(control, 0, Qt::AlignVCenter);
   }
   return row;
@@ -158,6 +167,7 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
   railColumn->addWidget(heading);
   m_categories = new QListWidget(rail);
   m_categories->setObjectName(QStringLiteral("settingsCategories"));
+  m_categories->setAccessibleName(QStringLiteral("Settings categories"));
   m_categories->setFrameShape(QFrame::NoFrame);
   m_categories->setIconSize(QSize(16, 16));
   railColumn->addWidget(m_categories, 1);
@@ -230,6 +240,12 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
   m_maxMissed->setObjectName(QStringLiteral("maximumMissed"));
   m_maxMissed->setRange(1, 600);
   m_maxMissed->setSuffix(QStringLiteral(" frames"));
+  m_shortestTrack = fixedWidth(new QDoubleSpinBox(this));
+  m_shortestTrack->setObjectName(QStringLiteral("shortestTrack"));
+  m_shortestTrack->setRange(0, 10);
+  m_shortestTrack->setSingleStep(.25);
+  m_shortestTrack->setSuffix(QStringLiteral(" s"));
+  m_shortestTrack->setSpecialValueText(QStringLiteral("Keep all"));
   m_matchIou = fixedWidth(new QDoubleSpinBox(this));
   m_matchIou->setObjectName(QStringLiteral("matchIou"));
   m_matchIou->setRange(0.05, 1);
@@ -257,6 +273,12 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
                                                 "ID. About 3 seconds (90 frames) suits "
                                                 "most footage."),
                                  m_maxMissed, this),
+                      settingRow(QStringLiteral("Leave out tracks shorter than"),
+                                 QStringLiteral("Most very short tracks are weed or a "
+                                                "flicker, and each would count as a "
+                                                "fish. Lower it if fish dash past the "
+                                                "camera."),
+                                 m_shortestTrack, this),
                       settingRow(QStringLiteral("Match overlap (IoU)"),
                                  QStringLiteral("Overlap a box needs with a track to "
                                                 "continue it. IoU tracker only."),
@@ -305,7 +327,7 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
                                                 "uses your Windows account name."),
                                  m_reviewer, this),
                       settingRow(QStringLiteral("Organisation"),
-                                 QStringLiteral("Heads the PDF report."), m_organisation,
+                                 QStringLiteral("Heads your reports."), m_organisation,
                                  this)},
                      this)},
               this));
@@ -560,6 +582,7 @@ void SettingsPage::fillFields(const AquaTrackSettings &s) {
   m_tracker->setCurrentIndex(tracker >= 0 ? tracker : 0);
   m_minimumHits->setValue(std::max(1, s.tracking.minimumHits));
   m_maxMissed->setValue(std::max(1, s.tracking.maximumMissedFrames));
+  m_shortestTrack->setValue(s.tracking.shortestTrackSeconds);
   m_matchIou->setValue(s.tracking.matchIou);
   m_projectFolder->setText(
       QDir::toNativeSeparators(QString::fromStdString(s.storage.defaultProjectDirectory)));
@@ -600,6 +623,7 @@ AquaTrackSettings SettingsPage::settings() const {
   s.analysis.tracker = m_tracker->currentData().toString().toStdString();
   s.tracking.minimumHits = m_minimumHits->value();
   s.tracking.maximumMissedFrames = m_maxMissed->value();
+  s.tracking.shortestTrackSeconds = m_shortestTrack->value();
   s.tracking.matchIou = m_matchIou->value();
   s.storage.defaultProjectDirectory =
       QDir::cleanPath(QDir::fromNativeSeparators(m_projectFolder->text().trimmed()))

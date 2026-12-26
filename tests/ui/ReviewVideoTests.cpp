@@ -9,14 +9,17 @@
 #include "TestSupport.h"
 
 #include "application/controllers/ProjectController.h"
+#include "application/controllers/ReviewController.h"
 #include "data/media/MediaTools.h"
 #include "ui/AppStyle.h"
 #include "application/controllers/SettingsController.h"
 #include "ui/MainWindow.h"
-#include "ui/common/InspectorTabs.h"
+#include "ui/common/InspectorSections.h"
 #include "ui/review/ReviewPage.h"
 #include "ui/videos/VideosPage.h"
 
+#include <QScrollBar>
+#include <QScrollArea>
 #include <QStyleFactory>
 #include <QApplication>
 #include <QDir>
@@ -32,6 +35,9 @@
 #include <QTableWidget>
 #include <QProcess>
 #include <QPushButton>
+#include <QLocale>
+#include <QMouseEvent>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -117,7 +123,7 @@ int captureDemo()
     settle(2500);  // frame, filmstrip thumbnails
     screenshot(window, QStringLiteral("review.png"));
     // Every tab of the right panel, with a fish picked.
-    if (auto* tabs = window.findChild<aquatrack::ui::InspectorTabs*>()) {
+    if (auto* tabs = window.findChild<aquatrack::ui::InspectorSections*>()) {
         for (int page = 1; page < tabs->pageCount(); ++page) {
             tabs->setCurrentPage(page);
             settle(100);
@@ -188,6 +194,18 @@ int captureDemo()
             });
             settle(1200);
             screenshot(window, QStringLiteral("page-%1-%2.png").arg(index).arg(QLatin1String(names[index])));
+            if (index == 0) {  // the cards below the fold
+                window.findChild<QListWidget*>(QStringLiteral("projectSequences"))->setCurrentRow(0);
+                settle(2500);
+                auto* grid = window.findChild<QListWidget*>(QStringLiteral("projectMedia"));
+                for (auto* up = grid->parentWidget(); up; up = up->parentWidget())
+                    if (auto* area = qobject_cast<QScrollArea*>(up)) {
+                        area->verticalScrollBar()->setValue(760);
+                        break;
+                    }
+                settle(300);
+                screenshot(window, QStringLiteral("page-0-dashboard-cards.png"));
+            }
         }
         // The menus and the Settings window are windows of their own.
         const QDir folder(qEnvironmentVariable("AQUATRACK_SCREENSHOT_DIR"));
@@ -310,9 +328,66 @@ int main(int argc, char* argv[])
     playButton->click();
     settle(2500);
     playButton->click();
+
+    // The scrubber goes to where it is clicked, and the controls sit in the
+    // middle under it.
+    auto* scrubber = window.findChild<QSlider*>(QStringLiteral("frameScrubber"));
+    const auto clickAt = [scrubber](double share) {
+        const QPointF at(scrubber->width() * share, scrubber->height() / 2.0);
+        for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent event(type, at, scrubber->mapToGlobal(at), Qt::LeftButton,
+                              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(scrubber, &event);
+        }
+    };
+    const int before = scrubber->value();
+    clickAt(0.5);
+    requireTest(std::abs(scrubber->value() - (scrubber->maximum() + 1) / 2) <= 1, "a click in the middle goes there");
+    clickAt(1.0);
+    requireTest(scrubber->value() == scrubber->maximum(), "a click at the end goes to the last frame");
+    requireTest(waitFor([&] {
+                    return label(window, "frameCounter")->toolTip().startsWith(
+                        QStringLiteral("Frame %1 of").arg(QLocale::system().toString(scrubber->maximum())));
+                }),
+                "the frame on screen follows");
+    const auto centre = [](const QWidget* widget) { return widget->mapToGlobal(widget->rect().center()).x(); };
+    requireTest(std::abs(centre(playButton) - centre(scrubber)) <= 2, "play is in the middle under the scrubber");
+    scrubber->setValue(before);
     probe.stop();
     std::cout << "longest UI stall during 1080p playback: " << longestStall << " ms\n";
     requireTest(longestStall < 120, "playback keeps the UI responsive (no frame-sized freezes)");
+
+    // ---- A smaller picture while playing, the full one when it rests -------
+    {
+        auto* player = review->findChild<aquatrack::application::ReviewController*>();
+        QSize shown;
+        int shownFrame = 0;
+        QObject::connect(player, &aquatrack::application::ReviewController::frameReady, player,
+                         [&](const QImage& image, const auto&, int frame, int) {
+                             shown = image.size();
+                             shownFrame = frame;
+                         });
+        const QSize full = review->source().frameSize();
+        review->setPlaybackResolution(QStringLiteral("quarter"));
+        requireTest(review->playbackResolution() == QStringLiteral("quarter"), "the choice is kept");
+        requireTest(waitFor([&] { return shown == full / 4; }), "the picture is decoded smaller");
+        requireTest(waitFor([&] { return shown == full; }), "and shown in full once it stays");
+        review->goToFrame(20);
+        requireTest(waitFor([&] { return shownFrame == 20 && shown == full / 4; }) &&
+                        waitFor([&] { return shownFrame == 20 && shown == full; }),
+                    "the same after moving");
+        playButton->click();
+        requireTest(waitFor([&] { return shownFrame > 30; }) && shown == full / 4, "playback stays small");
+        playButton->click();
+        requireTest(waitFor([&] { return shown == full; }), "a pause sharpens it");
+        const int paused = shownFrame;
+        settle(400);
+        requireTest(shownFrame == paused, "without moving");
+        review->setPlaybackResolution(QStringLiteral("full"));
+        settle(300);
+        requireTest(shown == full && shownFrame == paused, "back to full on the same frame");
+        QObject::disconnect(player, &aquatrack::application::ReviewController::frameReady, player, nullptr);
+    }
 
     // ---- Ground truth import from the Review page --------------------------
     requireTest(review->importAnnotations(truth.fileName()), "import ground truth");

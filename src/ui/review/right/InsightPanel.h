@@ -1,28 +1,33 @@
 #pragma once
 
 #include "analytics/SurveyAnalytics.h"
+#include "application/DuplicateTracks.h"
 #include "application/TrackQuality.h"
 #include "domain/ScientificTypes.h"
 
 #include <QHash>
 #include <QFrame>
+#include <QImage>
 #include <QVector>
 
 #include <vector>
 
+class DetectorBar;
+class QCheckBox;
 class QLabel;
 class QListWidget;
+class QMenu;
+class QModelIndex;
 class QPushButton;
 
 namespace aquatrack::ui {
 class Badge;
-class InspectorTabs;
-class LineChart;
+class InspectorSections;
 }
 
 // Right rail, an inspector of the moment under review and the tools to fix
-// it, one tab per concern: what is annotated in this frame (and its edits),
-// likely identity switches, and detection confidence. Whole-sequence lists
+// it, one section per concern: what is annotated in this frame (and its edits),
+// what is left to check, likely identity switches and duplicates. Whole-sequence lists
 // (tracks, events, charts) live in the tabs under the timeline instead.
 class InsightPanel final : public QFrame {
     Q_OBJECT
@@ -30,11 +35,23 @@ class InsightPanel final : public QFrame {
 public:
     explicit InsightPanel(QWidget* parent = nullptr);
 
+    // Detect & track and Retrain, at the foot of the panel.
+    [[nodiscard]] DetectorBar* detectorBar() const { return m_detectorBar; }
+    // The order the reviewer dragged the sections into, by id.
+    [[nodiscard]] QStringList sectionOrder() const;
+    void setSectionOrder(const QStringList& ids);
+
     void setIdSwitches(const std::vector<aquatrack::analytics::IdSwitchCandidate>& candidates);
-    void setConfidenceSeries(const QVector<double>& values, double latest);
-    // Figures under the confidence chart; `observations` 0 shows none.
-    void setQuality(double meanConfidence, double lowConfidenceShare, double verifiedShare,
-                    int observations);
+    // Tracks that may be one fish boxed twice, the closest first.
+    void setDuplicates(std::vector<aquatrack::application::DuplicatePair> pairs);
+    // The pair on show while its section is open, nullptr otherwise.
+    [[nodiscard]] const aquatrack::application::DuplicatePair* shownDuplicate() const;
+    // A frame came up: the picture of the pair, if it is the one it needs.
+    // Boxes are in pixels of `sourceSize`.
+    void setFramePicture(int frame, const QImage& image, const QSize& sourceSize);
+    void showDuplicatesPage();
+    // Boxes nobody has confirmed yet.
+    void setUncheckedBoxes(int boxes);
     // Per-track reliability, and the run's detection threshold (0 unknown):
     // the In frame list shows each fish's track verdict and marks boxes the
     // tracker kept below the threshold. Call before setCurrentObservations.
@@ -43,7 +60,7 @@ public:
     void setEditingEnabled(bool enabled);
     void setHistoryState(bool canUndo, bool canRedo, bool dirty);
 
-    // ---- Evidence for one fish (shown under the tabs)
+    // ---- Evidence for one fish (shown under the sections)
     struct EvidencePoint {
         qint64 frame = 0;
         float confidence = 0.0F;
@@ -97,6 +114,11 @@ signals:
     void redoRequested();
     void saveRequested();
     void mergeTracksRequested(qint64 source, qint64 target);
+    // The pair to look at changed: show its frame.
+    void duplicateShown();
+    // The reviewer's answer; `pair.keep` is the track whose boxes stay.
+    void sameFishRequested(aquatrack::application::DuplicatePair pair);
+    void twoFishRequested(aquatrack::application::DuplicatePair pair);
     // A moment in the sequence, as a timestamp in milliseconds.
     void frameRequested(int timestampMs);
 
@@ -106,14 +128,20 @@ protected:
 
 private:
     class EvidenceStrip;
+    class PairPicture;
 
     QWidget* buildFramePage();
     QWidget* buildQueuePage();
     QWidget* buildSwitchPage();
-    QWidget* buildConfidencePage();
+    QWidget* buildDuplicatePage();
+    void fillDuplicates();
+    void showDuplicate(int row);
+    void refreshDuplicate();
+    void answerDuplicate(bool sameFish);
     QWidget* buildEvidenceCard();
     void rebuildQueue();
     void showQueueEmptyState();
+    void updateQueueAlert();
     void showSwitch(int index);
     [[nodiscard]] QString selectedObservationId() const;
     [[nodiscard]] qint64 selectedTrack() const;
@@ -125,15 +153,17 @@ private:
     // Accept / reject these tracks; the review queue moves on if its current
     // track is among them.
     void emitVerdict(const QList<qint64>& tracks, bool accept);
-    void showListMenu(QListWidget* list, const QPoint& position);
+    void fillTrackMenu(QMenu& menu, QListWidget* list, const QModelIndex& index);
+    void decideQueue(const QList<qint64>& tracks, int row, bool accept);
 
     QHash<qint64, aquatrack::application::TrackQuality> m_trackQuality;
     double m_threshold = 0.0;
-    aquatrack::ui::InspectorTabs* m_tabs = nullptr;
+    aquatrack::ui::InspectorSections* m_sections = nullptr;
+    DetectorBar* m_detectorBar = nullptr;
     int m_framePage = -1;
     int m_queuePage = -1;
     int m_switchPage = -1;
-    int m_confidencePage = -1;
+    int m_duplicatePage = -1;
     qint64 m_focusTrack = 0;
 
     // ---- Review queue: unverified tracks, most doubtful first
@@ -179,11 +209,20 @@ private:
     QLabel* m_switchListTitle = nullptr;
     QListWidget* m_switchList = nullptr;
 
-    // ---- Confidence
-    aquatrack::ui::LineChart* m_confidenceChart = nullptr;
-    QLabel* m_meanConfidence = nullptr;
-    QLabel* m_lowConfidence = nullptr;
-    QLabel* m_verified = nullptr;
+    // ---- Duplicates
+    std::vector<aquatrack::application::DuplicatePair> m_pairs;  // all of them
+    aquatrack::application::DuplicatePair m_pair;                // the one on show
+    bool m_pairShown = false;
+    int m_pairsListed = 0;
+    QLabel* m_pairEmpty = nullptr;
+    QWidget* m_pairContent = nullptr;
+    PairPicture* m_pairPicture = nullptr;
+    QLabel* m_pairFacts = nullptr;
+    QPushButton* m_sameFish = nullptr;
+    QPushButton* m_twoFish = nullptr;
+    QPushButton* m_swapPair = nullptr;
+    QListWidget* m_pairList = nullptr;
+    QCheckBox* m_loosePairs = nullptr;
 
     bool m_editingEnabled = false;
 };

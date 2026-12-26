@@ -6,6 +6,7 @@
 #include "ui/common/Glyphs.h"
 #include "ui/common/TableKit.h"
 #include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
 
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -140,6 +141,10 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent)
     m_confidence->setMinimumHeight(150);
     charts->addWidget(chartCard(QStringLiteral("Mean confidence over time"), m_confidence, host),
                       1, 1);
+    offerPicture(m_abundance, QStringLiteral("Abundance over time"));
+    offerPicture(m_composition, QStringLiteral("Species composition"));
+    offerPicture(m_durations, QStringLiteral("Track durations"));
+    offerPicture(m_confidence, QStringLiteral("Confidence over time"));
     charts->setColumnStretch(0, 1);
     charts->setColumnStretch(1, 1);
     page->addLayout(charts);
@@ -155,6 +160,7 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent)
     speciesBody->setSpacing(8);
     speciesBody->addWidget(sectionLabel(QStringLiteral("Species breakdown"), speciesCard));
     m_speciesTable = new QTableWidget(0, 5, speciesCard);
+    m_speciesTable->setAccessibleName(QStringLiteral("Species"));
     m_speciesTable->setHorizontalHeaderLabels(
         {QStringLiteral("Species"), QStringLiteral("Observations"), QStringLiteral("Share"),
          QStringLiteral("Tracks"), QStringLiteral("Mean conf.")});
@@ -170,6 +176,7 @@ AnalyticsPage::AnalyticsPage(QWidget* parent) : QWidget(parent)
         m_speciesTable->horizontalHeader()->setSectionResizeMode(column,
                                                                  QHeaderView::ResizeToContents);
     setUpTable(m_speciesTable, QStringLiteral("species"), {1, 2, 3, 4});
+    offerCopy(m_speciesTable);
     m_speciesTable->setMinimumHeight(180);
     speciesBody->addWidget(m_speciesTable);
     lower->addWidget(speciesCard, 3);

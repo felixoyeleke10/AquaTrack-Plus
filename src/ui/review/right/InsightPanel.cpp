@@ -1,11 +1,14 @@
 #include "ui/review/right/InsightPanel.h"
 
-#include "ui/AppTheme.h"
-#include "ui/common/Charts.h"
-#include "ui/common/Glyphs.h"
-#include "ui/common/InspectorTabs.h"
-#include "ui/common/Widgets.h"
+#include "ui/review/right/DetectorBar.h"
 
+#include "ui/AppTheme.h"
+#include "ui/common/Glyphs.h"
+#include "ui/common/InspectorSections.h"
+#include "ui/common/Widgets.h"
+#include "ui/common/ContextMenu.h"
+
+#include <QCheckBox>
 #include <QLocale>
 #include <QDateTime>
 #include <QClipboard>
@@ -302,6 +305,84 @@ public:
 // score - accent where detected, dim where the tracker kept it below the
 // threshold, green where verified - and gaps where it was lost. The line
 // marks the frame on screen.
+// The two boxes of a possible duplicate, enlarged: the one that would stay is
+// solid, the one that would go is dashed.
+class InsightPanel::PairPicture final : public QWidget {
+public:
+    explicit PairPicture(QWidget* parent) : QWidget(parent)
+    {
+        setProperty("role", "bare");
+        setMinimumHeight(96);
+        setMaximumHeight(210);
+    }
+
+    void setBoxes(const QRectF& keep, const QRectF& drop, const QColor& keepColour, const QColor& dropColour)
+    {
+        m_keep = keep;
+        m_drop = drop;
+        m_keepColour = keepColour;
+        m_dropColour = dropColour;
+        update();
+    }
+    void setImage(const QImage& image, const QSize& sourceSize)
+    {
+        m_image = image;
+        m_source = sourceSize.isEmpty() ? image.size() : sourceSize;
+        update();
+    }
+    [[nodiscard]] QSize sizeHint() const override { return {0, 210}; }
+    [[nodiscard]] bool hasImage() const { return !m_image.isNull(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        QPainterPath frame;
+        frame.addRoundedRect(QRectF(rect()), 6, 6);
+        painter.setClipPath(frame);
+        painter.fillRect(rect(), palette::Sunken);
+        if (m_image.isNull() || m_keep.isEmpty()) {
+            painter.setPen(palette::TextDim);
+            painter.drawText(rect(), Qt::AlignCenter, QStringLiteral("Loading the picture\u2026"));
+            return;
+        }
+        // Both boxes with some water around them, in the shape of this widget.
+        const QRectF both = m_keep.united(m_drop);
+        const qreal shape = qreal(width()) / height();
+        const qreal tall = std::max(both.height() * 1.7, both.width() * 1.7 / shape);
+        QRectF part(0, 0, tall * shape, tall);
+        part.moveCenter(both.center());
+        // No empty margin beyond the picture for a fish at its edge.
+        const auto within = [](qreal start, qreal length, qreal limit) {
+            return length >= limit ? (limit - length) / 2 : std::clamp(start, 0.0, limit - length);
+        };
+        part.moveTo(within(part.left(), part.width(), m_source.width()),
+                    within(part.top(), part.height(), m_source.height()));
+        const qreal scale = height() / part.height();
+        painter.translate(-part.topLeft() * scale);
+        painter.drawImage(QRectF(0, 0, m_source.width() * scale, m_source.height() * scale), m_image);
+        const auto box = [&](const QRectF& area, const QColor& colour, Qt::PenStyle style) {
+            const QRectF at(area.topLeft() * scale, area.size() * scale);
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(QColor(0, 0, 0, 150), 4));
+            painter.drawRect(at);
+            painter.setPen(QPen(colour, 2, style));
+            painter.drawRect(at);
+        };
+        box(m_drop, m_dropColour, Qt::DashLine);
+        box(m_keep, m_keepColour, Qt::SolidLine);
+    }
+
+private:
+    QImage m_image;
+    QSize m_source;
+    QRectF m_keep;
+    QRectF m_drop;
+    QColor m_keepColour;
+    QColor m_dropColour;
+};
+
 class InsightPanel::EvidenceStrip final : public QWidget {
 public:
     explicit EvidenceStrip(QWidget* parent) : QWidget(parent)
@@ -379,30 +460,38 @@ InsightPanel::InsightPanel(QWidget* parent) : QFrame(parent)
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(12);
-    // The tabs and what they show are one card.
+    // Every section is in one card.
     auto* panel = card(this);
     auto* panelBody = new QVBoxLayout(panel);
     panelBody->setContentsMargins(1, 1, 1, 1);
-    m_tabs = new InspectorTabs(panel);
-    panelBody->addWidget(m_tabs);
-    m_framePage = m_tabs->addPage(QStringLiteral("In frame"), buildFramePage(),
+    m_sections = new InspectorSections(panel);
+    panelBody->setSpacing(0);
+    panelBody->addWidget(m_sections, 1);
+    m_detectorBar = new DetectorBar(panel);
+    panelBody->addWidget(m_detectorBar);
+    m_framePage = m_sections->addPage(QStringLiteral("frame"), QStringLiteral("In frame"), buildFramePage(),
                                   QStringLiteral("What is annotated in this frame, and its edits"));
-    m_queuePage = m_tabs->addPage(QStringLiteral("To check"), buildQueuePage(),
+    m_queuePage = m_sections->addPage(QStringLiteral("queue"), QStringLiteral("To check"), buildQueuePage(),
                                   QStringLiteral("Unverified tracks, most doubtful first: A accepts, "
                                                  "R rejects"));
-    m_switchPage = m_tabs->addPage(QStringLiteral("ID switches"), buildSwitchPage(),
+    m_switchPage = m_sections->addPage(QStringLiteral("switches"), QStringLiteral("ID switches"), buildSwitchPage(),
                                    QStringLiteral("Tracks that are probably the same animal"));
-    m_confidencePage = m_tabs->addPage(QStringLiteral("Confidence"),
-                                       buildConfidencePage(),
-                                       QStringLiteral("How sure the detector was, over time"));
+    m_duplicatePage = m_sections->addPage(QStringLiteral("duplicates"), QStringLiteral("Duplicates"), buildDuplicatePage(),
+                                      QStringLiteral("Fish that may have been boxed twice"));
+    connect(m_sections, &InspectorSections::currentPageChanged, this, [this](int page) {
+        if (page != m_duplicatePage)
+            return;
+        m_pairList->setFocus();
+        emit duplicateShown();
+    });
     outer->addWidget(panel, 1);
     outer->addWidget(buildEvidenceCard());
 
     setEditingEnabled(false);
     setCurrentObservations({});
     setIdSwitches({});
-    setConfidenceSeries({}, 0.0);
-    setQuality(0, 0, 0, 0);
+    setDuplicates({});
+    setUncheckedBoxes(0);
 }
 
 // ------------------------------------------------------------ In this frame
@@ -428,13 +517,14 @@ QWidget* InsightPanel::buildFramePage()
     m_frameHead = listHead(m_frameSummary, body);
     layout->addWidget(m_frameHead);
     m_observations = rowList(QStringLiteral("frameObservations"), body);
+    m_observations->setAccessibleName(QStringLiteral("Fish in this frame"));
     followScrollBar(m_frameHead, m_observations);
     m_observations->setItemDelegate(new ObservationDelegate(m_observations));
     // Shift / Ctrl pick several fish; right-click acts on them.
     m_observations->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_observations->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_observations, &QListWidget::customContextMenuRequested, this,
-            [this](const QPoint& position) { showListMenu(m_observations, position); });
+    aquatrack::ui::setContextMenu(m_observations, [this](QMenu& menu, const QModelIndex& index) {
+        fillTrackMenu(menu, m_observations, index);
+    });
     connect(m_observations, &QListWidget::itemSelectionChanged, this,
             [this] { emit frameSelectionChanged(tracksIn(m_observations)); });
     m_observations->setMinimumHeight(kRow * 3 + 2);
@@ -535,6 +625,7 @@ QWidget* InsightPanel::buildSwitchPage()
     auto* listBody = new QVBoxLayout(listCard);
     listBody->setContentsMargins(0, 0, 0, 0);
     m_switchList = rowList(QStringLiteral("switchCandidates"), listCard);
+    m_switchList->setAccessibleName(QStringLiteral("Possible ID switches"));
     m_switchList->setItemDelegate(new SwitchDelegate(m_switchList));
     m_switchList->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     m_switchList->setToolTip(QStringLiteral("Click to inspect; double-click to go there"));
@@ -542,6 +633,20 @@ QWidget* InsightPanel::buildSwitchPage()
     connect(m_switchList, &QListWidget::itemDoubleClicked, this, [this] {
         if (m_selectedSwitch >= 0 && m_selectedSwitch < int(m_candidates.size()))
             emit frameRequested(int(m_candidates[std::size_t(m_selectedSwitch)].atMs));
+    });
+    aquatrack::ui::setContextMenu(m_switchList, [this](QMenu& menu, const QModelIndex& index) {
+        if (!index.isValid() || index.row() >= int(m_candidates.size()))
+            return;
+        const auto& candidate = m_candidates[std::size_t(index.row())];
+        const qint64 ending = candidate.endingTrack;
+        const qint64 starting = candidate.startingTrack;
+        menu.addAction(QStringLiteral("Go to frame"), this, [this, at = int(candidate.atMs)] { emit frameRequested(at); });
+        menu.addAction(QStringLiteral("Merge tracks %1 and %2").arg(ending).arg(starting), this,
+                       [this, ending, starting] { emit mergeTracksRequested(ending, starting); })
+            ->setEnabled(m_editingEnabled);
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Copy track IDs"), this,
+                       [ending, starting] { aquatrack::ui::copyText(QStringLiteral("%1, %2").arg(ending).arg(starting)); });
     });
     listBody->addWidget(m_switchList);
     switchColumn->addWidget(listCard);
@@ -556,8 +661,8 @@ void InsightPanel::setIdSwitches(const std::vector<analytics::IdSwitchCandidate>
     const bool any = !m_candidates.empty();
     m_switchEmpty->setVisible(!any);
     m_switchContent->setVisible(any);
-    m_tabs->setPageCount(m_switchPage, int(m_candidates.size()));
-    m_tabs->setPageEnabled(m_switchPage, any);
+    m_sections->setPageCount(m_switchPage, int(m_candidates.size()));
+    m_sections->setPageEnabled(m_switchPage, any);
 
     const int keep = std::clamp(m_selectedSwitch, 0, std::max(0, int(m_candidates.size()) - 1));
     {
@@ -599,78 +704,254 @@ void InsightPanel::showSwitch(int index)
     m_switchBadge->setAccent(strong ? palette::Warning : palette::TextSecondary);
 }
 
-// ------------------------------------------------------------- Confidence
+// ------------------------------------------------------------- Duplicates
 
-QWidget* InsightPanel::buildConfidencePage()
+QWidget* InsightPanel::buildDuplicatePage()
 {
-    auto* content = bare(nullptr);
-    auto* column = new QVBoxLayout(content);
-    column->setContentsMargins(12, 12, 12, 12);
-    column->setSpacing(12);
+    auto* page = bare(nullptr);
+    auto* column = new QVBoxLayout(page);
+    column->setContentsMargins(12, 12, 12, 8);
+    column->setSpacing(8);
 
-    auto* chartCard = bare(content);
-    auto* chartBody = new QVBoxLayout(chartCard);
-    chartBody->setContentsMargins(0, 0, 0, 0);
-    chartBody->setSpacing(8);
-    chartBody->addWidget(sectionLabel(QStringLiteral("Mean confidence over time"), chartCard));
-    m_confidenceChart = new LineChart(chartCard);
-    m_confidenceChart->setEmptyText(QStringLiteral("Open a sequence"));
-    m_confidenceChart->setMinimumHeight(170);
-    chartBody->addWidget(m_confidenceChart);
-    column->addWidget(chartCard);
+    m_pairEmpty = typedLabel(QString(), "dim", page);
+    m_pairEmpty->setWordWrap(true);
+    m_pairEmpty->setContentsMargins(4, 0, 4, 0);
+    column->addWidget(m_pairEmpty);
 
-    column->addWidget(divider(content));
-    auto* figuresCard = bare(content);
-    auto* figures = new QGridLayout(figuresCard);
-    figures->setContentsMargins(0, 0, 0, 0);
-    figures->setHorizontalSpacing(18);
-    figures->setVerticalSpacing(1);
-    m_meanConfidence = stat(figures, 0, QStringLiteral("Mean"), figuresCard);
-    m_lowConfidence = stat(figures, 1, QStringLiteral("Below 0.5"), figuresCard);
-    m_verified = stat(figures, 2, QStringLiteral("Verified"), figuresCard);
-    m_lowConfidence->setToolTip(QStringLiteral("Share of boxes the detector was less than 50% sure of"));
-    m_verified->setToolTip(QStringLiteral("Share of boxes a reviewer has confirmed"));
-    figures->setColumnStretch(3, 1);
-    column->addWidget(figuresCard);
+    m_pairContent = bare(page);
+    auto* body = new QVBoxLayout(m_pairContent);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(8);
+    m_pairPicture = new PairPicture(m_pairContent);
+    body->addWidget(m_pairPicture);
+    m_pairFacts = typedLabel(QString(), "dim", m_pairContent);
+    m_pairFacts->setObjectName(QStringLiteral("duplicateFacts"));
+    m_pairFacts->setWordWrap(true);
+    m_pairFacts->setTextFormat(Qt::RichText);
+    body->addWidget(m_pairFacts);
 
-    auto* note = typedLabel(
-        QStringLiteral("Dips mark stretches worth reviewing first: murky water, crowding or "
-                       "unfamiliar species. Use Minimum confidence under Display to hide "
-                       "weak boxes."),
-        "dim", content);
-    note->setWordWrap(true);
-    column->addWidget(note);
-    column->addStretch();
-    return scrollPage(content, nullptr);
+    auto* answers = new QHBoxLayout;
+    answers->setContentsMargins(0, 0, 0, 0);
+    answers->setSpacing(8);
+    m_sameFish = textButton(QStringLiteral("Same fish"), m_pairContent, "primary");
+    m_sameFish->setObjectName(QStringLiteral("sameFish"));
+    m_twoFish = textButton(QStringLiteral("Two fish"), m_pairContent);
+    m_twoFish->setObjectName(QStringLiteral("twoFish"));
+    m_twoFish->setToolTip(QStringLiteral("Keep both, and do not ask again (D)"));
+    answers->addWidget(m_sameFish, 1);
+    answers->addWidget(m_twoFish, 1);
+    body->addLayout(answers);
+    m_swapPair = textButton(QStringLiteral("Keep the other box instead"), m_pairContent, "ghost");
+    m_swapPair->setObjectName(QStringLiteral("swapDuplicate"));
+    m_swapPair->setToolTip(QStringLiteral("Swap which of the two boxes stays (X)"));
+    body->addWidget(m_swapPair);
+    column->addWidget(m_pairContent);
+
+    m_pairList = rowList(QStringLiteral("duplicatePairs"), page);
+    m_pairList->setAccessibleName(QStringLiteral("Possible duplicates"));
+    m_pairList->setItemDelegate(new SwitchDelegate(m_pairList));
+    m_pairList->installEventFilter(this);
+    m_pairList->setMinimumHeight(kRow * 2);
+    column->addWidget(m_pairList, 1);
+    m_loosePairs = new QCheckBox(page);
+    m_loosePairs->setObjectName(QStringLiteral("loosePairs"));
+    m_loosePairs->setToolTip(QStringLiteral("Pairs whose boxes match by less than half. More of these are two fish."));
+    column->addWidget(m_loosePairs);
+
+    connect(m_sameFish, &QPushButton::clicked, this, [this] { answerDuplicate(true); });
+    connect(m_twoFish, &QPushButton::clicked, this, [this] { answerDuplicate(false); });
+    connect(m_swapPair, &QPushButton::clicked, this, [this] {
+        std::swap(m_pair.keep, m_pair.drop);
+        std::swap(m_pair.keepBoxes, m_pair.dropBoxes);
+        std::swap(m_pair.keepBox, m_pair.dropBox);
+        refreshDuplicate();
+        m_pairList->setFocus();
+    });
+    connect(m_pairList, &QListWidget::currentRowChanged, this, &InsightPanel::showDuplicate);
+    // Clicking the pair on show goes back to its frame.
+    connect(m_pairList, &QListWidget::itemClicked, this, [this] { emit duplicateShown(); });
+    connect(m_loosePairs, &QCheckBox::toggled, this, [this] { fillDuplicates(); });
+    const auto pairMenu = [this](QMenu& menu) {
+        if (!m_pairShown)
+            return;
+        // The answers are for the pair on show when the menu was opened.
+        const auto still = [this, keep = m_pair.keep, drop = m_pair.drop](QPushButton* button) {
+            return [this, keep, drop, button] {
+                if (m_pairShown && m_pair.keep == keep && m_pair.drop == drop)
+                    button->click();
+            };
+        };
+        menu.addAction(QStringLiteral("Same fish: remove the dashed box\tS"), this, still(m_sameFish))->setEnabled(m_editingEnabled);
+        menu.addAction(QStringLiteral("Two fish: keep both\tD"), this, still(m_twoFish))->setEnabled(m_editingEnabled);
+        menu.addAction(QStringLiteral("Keep the other box instead\tX"), this, still(m_swapPair))->setEnabled(m_editingEnabled);
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Go to its frame"), this, &InsightPanel::duplicateShown);
+        const QString ids = QStringLiteral("%1, %2").arg(m_pair.keep).arg(m_pair.drop);
+        menu.addAction(QStringLiteral("Copy track IDs"), this, [ids] { aquatrack::ui::copyText(ids); });
+    };
+    aquatrack::ui::setContextMenu(m_pairList, [pairMenu](QMenu& menu, const QModelIndex& index) {
+        if (index.isValid())
+            pairMenu(menu);
+    });
+    m_pairPicture->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_pairPicture, &QWidget::customContextMenuRequested, this, [this, pairMenu](const QPoint& at) {
+        QMenu* menu = aquatrack::ui::contextMenu(m_pairPicture);
+        pairMenu(*menu);
+        aquatrack::ui::popUp(menu, m_pairPicture->mapToGlobal(at));
+    });
+    return page;
 }
 
-void InsightPanel::setConfidenceSeries(const QVector<double>& values, double latest)
+void InsightPanel::setDuplicates(std::vector<aquatrack::application::DuplicatePair> pairs)
 {
-    ChartSeries series;
-    series.name = QStringLiteral("Mean confidence");
-    series.color = palette::Accent;
-    series.filled = true;
-    series.values = values;
-    m_confidenceChart->setSeries({series});
-    m_confidenceChart->setValueBadge(values.isEmpty() ? QString()
-                                                      : QString::number(latest, 'f', 2));
-    m_tabs->setPageEnabled(m_confidencePage, !values.isEmpty());
+    m_pairs = std::move(pairs);
+    fillDuplicates();
 }
 
-void InsightPanel::setQuality(double meanConfidence, double lowConfidenceShare,
-                              double verifiedShare, int observations)
+void InsightPanel::fillDuplicates()
 {
-    const bool any = observations > 0;
-    m_meanConfidence->setText(any ? QString::number(meanConfidence, 'f', 2) : QStringLiteral("—"));
-    m_lowConfidence->setText(any ? percent(lowConfidenceShare) : QStringLiteral("—"));
-    m_lowConfidence->setStyleSheet(QStringLiteral("font-weight:600;color:%1")
-                                       .arg((any && lowConfidenceShare > 0.25 ? palette::Warning
-                                                                              : palette::TextPrimary)
-                                                .name()));
-    // Rounded down: 100% only when nothing is left to check.
-    m_verified->setText(any ? QStringLiteral("%1%").arg(int(verifiedShare * 100)) : QStringLiteral("—"));
-    m_unchecked = any ? qRound((1.0 - verifiedShare) * observations) : 0;
+    // They come first in the list.
+    const int likely = int(std::count_if(m_pairs.begin(), m_pairs.end(), [](const auto& pair) { return pair.likely(); }));
+    const int loose = int(m_pairs.size()) - likely;
+    m_pairsListed = m_loosePairs->isChecked() ? int(m_pairs.size()) : likely;
+    const QLocale locale = QLocale::system();
+    m_loosePairs->setText(QStringLiteral("Include %1 looser matches").arg(locale.toString(loose)));
+    m_loosePairs->setVisible(loose > 0);
+    m_sections->setPageCount(m_duplicatePage, likely);
+
+    // Stay on the pair on show, or else at the same place in the list: after
+    // an answer that is the next pair.
+    int row = std::max(0, m_pairList->currentRow());
+    for (int index = 0; index < m_pairsListed && m_pairShown; ++index) {
+        const auto& pair = m_pairs[std::size_t(index)];
+        if ((pair.keep == m_pair.keep && pair.drop == m_pair.drop) ||
+            (pair.keep == m_pair.drop && pair.drop == m_pair.keep)) {
+            row = index;
+            break;
+        }
+    }
+    {
+        const QSignalBlocker blocker(m_pairList);
+        m_pairList->clear();
+        for (int index = 0; index < m_pairsListed; ++index) {
+            const auto& pair = m_pairs[std::size_t(index)];
+            auto* item = new QListWidgetItem(QStringLiteral("Tracks %1 and %2").arg(pair.keep).arg(pair.drop), m_pairList);
+            item->setData(kTrailingRole, QStringLiteral("%1   %2")
+                                             .arg(pair.overlapFrames == 1 ? QStringLiteral("1 frame")
+                                                                          : QStringLiteral("%1 frames").arg(pair.overlapFrames),
+                                                  pair.inside && !pair.close() ? QStringLiteral("inside")
+                                                                               : percent(pair.meanOverlap)));
+        }
+    }
+    const bool any = m_pairsListed > 0;
+    m_pairContent->setVisible(any);
+    m_pairList->setVisible(any);
+    m_pairEmpty->setVisible(!any);
+    m_pairEmpty->setText(loose > 0 ? QStringLiteral("No likely pairs left. The looser ones below are more often two "
+                                                    "fish side by side.")
+                                   : QStringLiteral("No fish looks boxed twice."));
+    if (!any) {
+        m_pairShown = false;
+        return;
+    }
+    row = std::min(row, m_pairsListed - 1);
+    m_pairList->setCurrentRow(row);
+    showDuplicate(row);  // the row may be the same and the pair another
+}
+
+void InsightPanel::showDuplicate(int row)
+{
+    if (row < 0 || row >= m_pairsListed)
+        return;
+    const auto& pair = m_pairs[std::size_t(row)];
+    const bool swapped = m_pairShown && pair.keep == m_pair.drop && pair.drop == m_pair.keep;
+    const bool same = m_pairShown && pair.bestFrame == m_pair.bestFrame &&
+                      (swapped || (pair.keep == m_pair.keep && pair.drop == m_pair.drop));
+    if (same)
+        return;
+    m_pair = pair;
+    m_pairShown = true;
+    m_pairPicture->setImage({}, {});
+    refreshDuplicate();
+    if (shownDuplicate())
+        emit duplicateShown();
+}
+
+void InsightPanel::refreshDuplicate()
+{
+    const auto area = [](const aquatrack::BoundingBox& box) {
+        return QRectF(QPointF(box.x1, box.y1), QPointF(box.x2, box.y2));
+    };
+    const QColor keep = trackColor(int(m_pair.keep));
+    // Two tracks can share a colour; the dashes alone are easy to miss.
+    QColor drop = trackColor(int(m_pair.drop));
+    if (std::abs(keep.hslHue() - drop.hslHue()) < 25)
+        drop = palette::Danger;
+    m_pairPicture->setBoxes(area(m_pair.keepBox), area(m_pair.dropBox), keep, drop);
+    m_pairFacts->setText(
+        QStringLiteral("<span style='color:%1'>\u2501\u2501</span> Track %2 stays &nbsp;&nbsp; "
+                       "<span style='color:%3'>\u2505\u2505</span> Track %4 goes<br>"
+                       "%7 in %5 of the %6 frames both are in%8")
+            .arg(keep.name())
+            .arg(m_pair.keep)
+            .arg(drop.name())
+            .arg(m_pair.drop)
+            .arg(m_pair.overlapFrames)
+            .arg(m_pair.sharedFrames)
+            .arg(m_pair.inside ? QStringLiteral("One inside the other") : QStringLiteral("On each other"),
+                 m_pair.inside ? QStringLiteral("<br>If it is one fish, keep the box that fits all of it.") : QString()));
+    m_sameFish->setToolTip(QStringLiteral("Remove the double boxes; any others of track %1 join track %2 (S)")
+                               .arg(m_pair.drop)
+                               .arg(m_pair.keep));
+}
+
+void InsightPanel::answerDuplicate(bool sameFish)
+{
+    // Not before the picture is there to judge by.
+    if (!m_editingEnabled || !shownDuplicate() || !m_pairPicture->hasImage())
+        return;
+    const auto pair = m_pair;
+    if (sameFish)
+        emit sameFishRequested(pair);
+    else
+        emit twoFishRequested(pair);
+    m_pairList->setFocus();
+}
+
+const aquatrack::application::DuplicatePair* InsightPanel::shownDuplicate() const
+{
+    return m_pairShown && m_sections->currentPage() == m_duplicatePage ? &m_pair : nullptr;
+}
+
+void InsightPanel::setFramePicture(int frame, const QImage& image, const QSize& sourceSize)
+{
+    if (shownDuplicate() && frame == m_pair.bestFrame)
+        m_pairPicture->setImage(image, sourceSize);
+}
+
+QStringList InsightPanel::sectionOrder() const { return m_sections->order(); }
+void InsightPanel::setSectionOrder(const QStringList& ids) { m_sections->setOrder(ids); }
+
+void InsightPanel::showDuplicatesPage() { m_sections->setCurrentPage(m_duplicatePage); }
+
+void InsightPanel::setUncheckedBoxes(int boxes)
+{
+    m_unchecked = boxes;
     showQueueEmptyState();
+    updateQueueAlert();
+}
+
+void InsightPanel::updateQueueAlert()
+{
+    // Tracks to decide; or, when all are, the single boxes left in them.
+    const int tracks = m_queue->count();
+    m_sections->setPageCount(m_queuePage, tracks > 0 ? tracks : m_unchecked);
+    const QLocale locale = QLocale::system();
+    m_sections->setPageAlert(
+        m_queuePage, tracks > 0 || m_unchecked > 0,
+        tracks > 0 ? QStringLiteral("%1 tracks to check, %2 boxes in all.\nMost doubtful first: A accepts, R rejects.")
+                         .arg(locale.toString(tracks), locale.toString(m_unchecked))
+                   : QStringLiteral("%1 boxes to check. N goes to the next one.").arg(locale.toString(m_unchecked)));
 }
 
 // ------------------------------------------------------- Shared plumbing
@@ -707,12 +988,12 @@ QWidget* InsightPanel::buildQueuePage()
         "follows. Shift or Ctrl picks several; right-click for more. Ctrl+Z undoes."));
     layout->addWidget(m_queueHead);
     m_queue = rowList(QStringLiteral("reviewQueue"), body);
+    m_queue->setAccessibleName(QStringLiteral("Tracks to check"));
     followScrollBar(m_queueHead, m_queue);
     m_queue->setItemDelegate(new ObservationDelegate(m_queue));
     m_queue->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_queue->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_queue, &QListWidget::customContextMenuRequested, this,
-            [this](const QPoint& position) { showListMenu(m_queue, position); });
+    aquatrack::ui::setContextMenu(
+        m_queue, [this](QMenu& menu, const QModelIndex& index) { fillTrackMenu(menu, m_queue, index); });
     layout->addWidget(m_queue, 1);
     m_queueEmptyPage = bare(body);
     auto* emptyBody = new QVBoxLayout(m_queueEmptyPage);
@@ -783,7 +1064,8 @@ void InsightPanel::rebuildQueue()
             auto* item = new QListWidgetItem(QStringLiteral("ID %1").arg(track->trackId));
             item->setData(kTrackRole, track->trackId);
             item->setData(kColourRole, trackColor(int(track->trackId)));
-            item->setData(kSpeciesRole, QStringLiteral("%1 frames").arg(track->boxes));
+            item->setData(kSpeciesRole, track->boxes == 1 ? QStringLiteral("1 frame")
+                                                          : QStringLiteral("%1 frames").arg(track->boxes));
             item->setData(kConfidenceRole, track->score);
             item->setData(kReliabilityRole, int(track->reliability));
             item->setToolTip(QStringLiteral("Track score %1 (0-1): how far it can be trusted "
@@ -794,7 +1076,7 @@ void InsightPanel::rebuildQueue()
                 m_queue->setCurrentItem(item);
         }
     }
-    m_tabs->setPageCount(m_queuePage, int(pending.size()));
+    updateQueueAlert();
     m_queueHead->setVisible(!pending.isEmpty());
     m_queueSummary->setText(QStringLiteral("Most doubtful first  ·  A accepts, R rejects"));
     m_queue->setVisible(!pending.isEmpty());
@@ -864,16 +1146,37 @@ void InsightPanel::decide(QListWidget* list, bool accept)
         int first = list->count();
         for (const auto* item : list->selectedItems())
             first = std::min(first, list->row(item));
-        m_advanceQueue = true;
-        m_queueRow = first < list->count() ? first : list->currentRow();
-        emit accept ? acceptTracksRequested(tracks) : rejectTracksRequested(tracks);
+        decideQueue(tracks, first < list->count() ? first : list->currentRow(), accept);
         return;
     }
     emitVerdict(tracks, accept);
 }
 
+void InsightPanel::decideQueue(const QList<qint64>& tracks, int row, bool accept)
+{
+    m_advanceQueue = true;
+    m_queueRow = row;
+    emit accept ? acceptTracksRequested(tracks) : rejectTracksRequested(tracks);
+}
+
 bool InsightPanel::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == m_pairList &&
+        (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride)) {
+        auto* press = static_cast<QKeyEvent*>(event);
+        auto* button = press->modifiers() != Qt::NoModifier ? nullptr
+                       : press->key() == Qt::Key_S          ? m_sameFish
+                       : press->key() == Qt::Key_D          ? m_twoFish
+                       : press->key() == Qt::Key_X          ? m_swapPair
+                                                            : nullptr;
+        if (button) {
+            // A held key must not answer for pairs nobody has looked at.
+            if (event->type() == QEvent::KeyPress && !press->isAutoRepeat())
+                button->click();
+            event->accept();
+            return true;
+        }
+    }
     if (event->type() == QEvent::KeyPress && (watched == m_queue || watched == m_observations)) {
         // A and R are window shortcuts (ReviewPage -> decideSelection);
         // Delete in the queue rejects too.
@@ -887,57 +1190,50 @@ bool InsightPanel::eventFilter(QObject* watched, QEvent* event)
     return QFrame::eventFilter(watched, event);
 }
 
-void InsightPanel::showListMenu(QListWidget* list, const QPoint& position)
+void InsightPanel::fillTrackMenu(QMenu& menu, QListWidget* list, const QModelIndex& index)
 {
-    // Right-click on an unselected row picks just that row, as file
-    // managers do; on a selected row the whole selection is acted on.
-    if (auto* item = list->itemAt(position); item && !item->isSelected()) {
-        list->clearSelection();
-        list->setCurrentItem(item);
-    }
+    if (!index.isValid())
+        return;
+    // Kept in the actions: playing on refills the list while the menu is open.
     const auto tracks = tracksIn(list);
     if (tracks.isEmpty())
         return;
     const bool single = tracks.size() == 1;
     const QString what = single ? QStringLiteral("track %1").arg(tracks.first())
                                 : QStringLiteral("%1 tracks").arg(tracks.size());
-    QMenu menu(this);
-    auto* accept = menu.addAction(QStringLiteral("Accept %1\tA").arg(what));
-    auto* reject = menu.addAction(QStringLiteral("Reject %1\tR").arg(what));
-    accept->setEnabled(m_editingEnabled);
-    reject->setEnabled(m_editingEnabled);
-    QAction* best = nullptr;
-    QAction* relabel = nullptr;
-    QAction* removeBox = nullptr;
+    int row = list->count();
+    for (const auto* item : list->selectedItems())
+        row = std::min(row, list->row(item));
+    const auto verdict = [this, list, tracks, row](bool accept) {
+        if (list == m_queue)
+            decideQueue(tracks, row, accept);
+        else
+            emitVerdict(tracks, accept);
+    };
+    menu.addAction(QStringLiteral("Accept %1\tA").arg(what), this, [verdict] { verdict(true); })
+        ->setEnabled(m_editingEnabled);
+    menu.addAction(QStringLiteral("Delete %1 from every frame\tDel").arg(what), this, [verdict] { verdict(false); })
+        ->setEnabled(m_editingEnabled);
     if (single) {
         menu.addSeparator();
-        best = menu.addAction(QStringLiteral("Go to its best frame"));
-        if (list == m_observations && list->currentItem()) {
-            relabel = menu.addAction(QStringLiteral("Relabel species…"));
-            removeBox = menu.addAction(QStringLiteral("Delete this box only"));
-            relabel->setEnabled(m_editingEnabled);
-            removeBox->setEnabled(m_editingEnabled);
+        menu.addAction(QStringLiteral("Go to its best frame"), this,
+                       [this, track = tracks.first()] { emit trackRequested(track); });
+        if (list == m_observations) {
+            const QString box = index.data(Qt::UserRole).toString();
+            menu.addAction(QStringLiteral("Relabel species…"), this, [this, box] { emit relabelRequested(box); })
+                ->setEnabled(m_editingEnabled);
+            menu.addAction(QStringLiteral("Delete the box in this frame only\tShift+Del"), this, [this, box] { emit deleteRequested(box); })
+                ->setEnabled(m_editingEnabled);
         }
     }
     menu.addSeparator();
-    auto* copy = menu.addAction(single ? QStringLiteral("Copy track ID") : QStringLiteral("Copy track IDs"));
-
-    QAction* chosen = menu.exec(list->viewport()->mapToGlobal(position));
-    if (!chosen)
-        return;
-    if (chosen == accept || chosen == reject) {
-        decide(list, chosen == accept);
-    } else if (chosen == best) {
-        emit trackRequested(tracks.first());
-    } else if (chosen == relabel || chosen == removeBox) {
-        const QString id = list->currentItem()->data(Qt::UserRole).toString();
-        emit chosen == relabel ? relabelRequested(id) : deleteRequested(id);
-    } else if (chosen == copy) {
-        QStringList ids;
-        for (const qint64 track : tracks)
-            ids << QString::number(track);
-        QGuiApplication::clipboard()->setText(ids.join(QStringLiteral(", ")));
-    }
+    if (list == m_observations && list->count() > 1)
+        menu.addAction(QStringLiteral("Select all fish in frame\tCtrl+A"), this, &InsightPanel::selectAllInFrame);
+    QStringList ids;
+    for (const qint64 track : tracks)
+        ids << QString::number(track);
+    menu.addAction(single ? QStringLiteral("Copy track ID") : QStringLiteral("Copy track IDs"), this,
+                   [ids] { aquatrack::ui::copyText(ids.join(QStringLiteral(", "))); });
 }
 
 void InsightPanel::decideSelection(bool accept)
@@ -966,12 +1262,12 @@ void InsightPanel::stepQueue(int delta)
                                 : std::clamp(current + delta, 0, m_queue->count() - 1);
     m_queue->clearSelection();
     m_queue->setCurrentRow(row);  // jumps to the track's best frame
-    m_tabs->setCurrentPage(m_queuePage);
+    m_sections->setCurrentPage(m_queuePage);
 }
 
 void InsightPanel::showFramePage()
 {
-    m_tabs->setCurrentPage(m_framePage);
+    m_sections->setCurrentPage(m_framePage);
 }
 
 int InsightPanel::queueSize() const
@@ -1187,7 +1483,7 @@ void InsightPanel::setCurrentObservations(
                                          [](const auto& item) { return !item.humanVerified; });
     m_frameSummary->setText(unchecked > 0 ? QStringLiteral("%1 of %2 to check").arg(unchecked).arg(observations.size())
                                           : QStringLiteral("All checked"));
-    m_tabs->setPageCount(m_framePage, int(observations.size()));
+    m_sections->setPageCount(m_framePage, int(observations.size()));
 }
 
 void InsightPanel::setEditingEnabled(bool enabled)
@@ -1198,6 +1494,8 @@ void InsightPanel::setEditingEnabled(bool enabled)
     m_merge->setEnabled(enabled);
     m_merge->setToolTip(enabled ? QStringLiteral("Join the two tracks into one")
                                 : QStringLiteral("Create or open a project to edit tracks"));
+    m_sameFish->setEnabled(enabled);
+    m_twoFish->setEnabled(enabled);
     m_observations->setEnabled(enabled);
     m_editHint->setVisible(!enabled);
 }
