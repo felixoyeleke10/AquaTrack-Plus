@@ -92,6 +92,8 @@ private:
   // annotations move with their clips; the sequence is closed in Review
   // while it changes and reopened at the same moment of footage.
   // `without`: a clip already taken out when the editor opens.
+  // Asks about anything not saved yet; false to stay.
+  [[nodiscard]] bool saveBeforeLeaving();
   void editVideoSequence(const QString &folder, const QString &without = {});
   // Why `name` cannot name a sequence in this project (empty when it can).
   // `exceptPath` is the sequence being renamed, which may keep its name.

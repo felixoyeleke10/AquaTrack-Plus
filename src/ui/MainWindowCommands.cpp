@@ -136,7 +136,7 @@ void MainWindow::buildCommands() {
   auto *deleteBox = command(QStringLiteral("deleteBox"), QStringLiteral("Delete box in this frame only"),
                             Glyph::Trash, QStringLiteral("Shift+Del"),
                             [this] { m_review->deleteSelectedBox(); });
-  auto *saveEdits = command(QStringLiteral("saveEdits"), QStringLiteral("Save edits now"), Glyph::Save,
+  auto *saveEdits = command(QStringLiteral("saveEdits"), QStringLiteral("Save changes"), Glyph::Save,
                             QStringLiteral("Ctrl+S"), [this] { m_review->saveEdits(); });
   auto *frameComplete =
       command(QStringLiteral("frameComplete"), QStringLiteral("Frame complete"), Glyph::FrameDone,
@@ -361,7 +361,7 @@ void MainWindow::refreshCommandState() {
   enable("report", project);
   for (const char *id : {"exportCsv", "exportMot"})
     enable(id, m_review->hasObservations());
-  enable("saveProject", project && m_projectController->isDirty());
+  enable("saveProject", project && (m_projectController->isDirty() || m_review->hasChangesToSave()));
   for (const char *id : {"addVideos", "addFolder", "addSequenceFolder", "newSequence", "addFromDatasets"})
     enable(id, project);
   enable("importAnnotations", state.mediaOpen);
@@ -374,7 +374,7 @@ void MainWindow::refreshCommandState() {
   enable("split", editing && state.selected == 1);
   enable("relabel", editing && state.boxSelected);
   enable("deleteBox", editing && state.boxSelected);
-  enable("saveEdits", editing);
+  enable("saveEdits", m_review->hasChangesToSave());
   enable("frameComplete", editing);
   enable("exportTraining", project);
   enable("retrain", project);

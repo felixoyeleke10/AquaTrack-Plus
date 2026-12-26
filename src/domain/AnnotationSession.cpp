@@ -153,6 +153,9 @@ bool AnnotationSession::eraseTracks(const VideoId &videoId,
     return value.videoId == videoId && wanted.count(value.localTrackId) > 0;
   });
 }
+bool AnnotationSession::eraseBoxes(const std::set<ObservationId> &ids) {
+  return remove([&](const auto &value) { return ids.count(value.id) > 0; });
+}
 bool AnnotationSession::joinDuplicate(const VideoId &videoId, LocalTrackId keep,
                                       LocalTrackId drop,
                                       const std::set<ObservationId> &duplicates) {

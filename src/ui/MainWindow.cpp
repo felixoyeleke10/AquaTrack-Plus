@@ -249,6 +249,7 @@ MainWindow::MainWindow(QWidget *parent)
     QString error;
     if (!m_projectController->saveProject(&error))
       aquatrack::ui::notify::warning(this, QStringLiteral("Could not save project"), error);
+    m_review->saveEdits();
     refreshDashboard();
   });
   // From Review with nothing open: the project's videos, or a file dialog
@@ -958,7 +959,15 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     event->ignore();
     return;
   }
-  if (!m_review->maybeSaveAnnotations()) {
+  if (m_review->isAnalysisRunning() &&
+      QMessageBox::question(this, QStringLiteral("Stop detection?"),
+                            QStringLiteral("Detect & track is still running. Closing AquaTrack+ stops it, and what it "
+                                           "has found so far is lost."),
+                            QMessageBox::Close | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Close) {
+    event->ignore();
+    return;
+  }
+  if (!saveBeforeLeaving()) {
     event->ignore();
     return;
   }
@@ -1059,8 +1068,64 @@ void MainWindow::openDatasets(const QString &directory) {
 
 void MainWindow::openProject(const QString &path) { openProjectFile(path); }
 
+bool MainWindow::saveBeforeLeaving() {
+  const bool edits = m_review->hasChangesToSave();
+  const bool project = m_projectController->project() && m_projectController->isDirty();
+  if (!edits && !project)
+    return true;
+  QMessageBox box(QMessageBox::Question, QStringLiteral("Save changes?"),
+                  m_projectController->project()
+                      ? QStringLiteral("Save changes to %1?")
+                            .arg(QString::fromStdString(m_projectController->project()->name))
+                      : QStringLiteral("Save your changes?"),
+                  QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
+  box.setObjectName(QStringLiteral("saveBeforeLeaving"));
+  QStringList about;
+  if (edits) {
+    const QDateTime since = m_review->changedSince();
+    const QString when = since.date() == QDate::currentDate()
+                             ? QLocale::system().toString(since.time(), QLocale::ShortFormat)
+                             : QLocale::system().toString(since, QLocale::ShortFormat);
+    about << QStringLiteral("You have changed fish or frames since %1. If you don't save, all of it goes back to how "
+                            "it was then.")
+                 .arg(when);
+  }
+  if (project)
+    about << QStringLiteral("Changes to the project's videos or settings are not saved yet.");
+  box.setInformativeText(about.join(QStringLiteral("\n\n")));
+  box.button(QMessageBox::Discard)->setText(QStringLiteral("Don't save"));
+  box.setDefaultButton(QMessageBox::Save);
+  box.button(QMessageBox::Save)->setProperty("role", "primary");
+  box.setStyleSheet(QStringLiteral("QLabel#qt_msgbox_informativelabel { min-width: 340px; }"));
+  m_review->holdAutosave(true);
+  const int answer = box.exec();
+  QString error;
+  if (answer == QMessageBox::Discard) {
+    if (!edits)
+      return true;
+    if (!m_review->revertChanges(&error)) {
+      m_review->holdAutosave(false);
+      aquatrack::ui::notify::warning(this, QStringLiteral("Could not undo your changes"),
+                                     QStringLiteral("%1\n\nThey are still here.").arg(error));
+      return false;
+    }
+    m_history.record(QStringLiteral("Changes not saved"), m_review->source().name(),
+                     QStringLiteral("put back as last saved, when leaving"));
+    return true;
+  }
+  if (answer != QMessageBox::Save || !m_review->saveChanges()) {
+    m_review->holdAutosave(false);
+    return false;
+  }
+  if (project && !m_projectController->saveProject(&error)) {
+    aquatrack::ui::notify::warning(this, QStringLiteral("Could not save project"), error);
+    return false;
+  }
+  return true;
+}
+
 bool MainWindow::openProjectFile(const QString &path) {
-  if (!m_review->maybeSaveAnnotations())
+  if (!saveBeforeLeaving())
     return false;
   recordReviewSession();
   QString error;
@@ -1202,7 +1267,7 @@ void MainWindow::compareReviewers() {
 }
 
 void MainWindow::createProject() {
-  if (!m_review->maybeSaveAnnotations())
+  if (!saveBeforeLeaving())
     return;
   bool accepted = false;
   const QString name =
@@ -1751,7 +1816,12 @@ void MainWindow::showRetraining() {
           QStringLiteral("At least %1 complete frames are needed, so %2 more. In Review, box every fish in a frame "
                          "and press F. Pick frames from many videos: neighbouring frames teach little.")
               .arg(needed)
-              .arg(needed - plan.frames);
+              .arg(needed - plan.frames) +
+          (m_review->framesToFinish() > 0
+               ? QStringLiteral("\n\nYou have drawn on %1 more in what is open now. Click \u201cFinish them\u201d above "
+                                "Retrain in Review: check each one for missed fish, then press F.")
+                     .arg(m_review->framesToFinish())
+               : QString());
     else if (plan.videos < 2)
       setup.problem = QStringLiteral("All the complete frames are from one video. Complete some in a second video, so "
                                      "that the new model can be tested on footage it has not seen.");
@@ -2179,7 +2249,8 @@ void MainWindow::refreshDashboard() {
   m_dashboard->setProject(project ? QString::fromStdString(project->name) : QString(),
                           m_projectController->projectPath(), media,
                           m_projectController->observationStorePath(),
-                          m_projectController->isDirty(), effectiveDetectorId());
+                          m_projectController->isDirty() || m_review->hasChangesToSave(),
+                          effectiveDetectorId());
   m_dashboard->setRecentProjects(recentProjects());
   // Where Review looks for earlier analysis of the footage it opens.
   m_review->setFootageContext(media, project ? m_projectController->observationStorePath() : QString(),

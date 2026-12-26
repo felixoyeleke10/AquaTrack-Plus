@@ -9,6 +9,7 @@
 #include "data/observations/JsonObservationRepository.h"
 #include "ui/MainWindow.h"
 #include "ui/review/ReviewPage.h"
+#include "ui/review/center/video/SequenceView.h"
 
 #include <QApplication>
 #include <QDir>
@@ -20,6 +21,8 @@
 #include <QAction>
 #include <QDialog>
 #include <QLabel>
+#include <QMessageBox>
+#include <QTimer>
 #include <QPushButton>
 #include <QTextStream>
 
@@ -134,6 +137,91 @@ int main(int argc, char* argv[])
                     !retrain->findChild<QLabel*>(QStringLiteral("retrainAdvice"))->text().isEmpty(),
                 "the command opens the window, which cannot start yet");
     retrain->close();
+
+    // ---- Closing asks about work that is not saved yet ---------------------
+    {
+        const QString store = QDir(QFileInfo(projectA).absolutePath()).filePath(QStringLiteral("annotations/observations.json"));
+        const auto boxesOnDisk = [&] {
+            aquatrack::data::JsonObservationRepository saved(store);
+            std::string problem;
+            return saved.open(problem) ? saved.observationsForVideo("seq-a").size() : std::size_t(0);
+        };
+        const auto draw = [&](int frame) {
+            review->goToFrame(frame);
+            QElapsedTimer clock;
+            clock.start();
+            while (review->currentFrame() != frame && clock.elapsed() < 10000)
+                QApplication::processEvents(QEventLoop::AllEvents, 20);
+            emit review->findChild<SequenceView*>()->boxDrawn(QRectF(20, 20, 20, 15));
+            requireTest(review->hasUnsavedAnnotations(), "drawn and not saved yet");
+        };
+        bool asked = false;
+        // Answers the question once it is on screen; `late` waits past the autosave first.
+        const auto closeAnswering = [&](QMessageBox::StandardButton button, bool late = false) {
+            asked = false;
+            QTimer::singleShot(late ? 2000 : 0, &window, [&asked, button] {
+                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                    box && box->objectName() == QLatin1String("saveBeforeLeaving")) {
+                    asked = true;
+                    if (const QString shot = qEnvironmentVariable("AQUATRACK_UI_SHOT"); !shot.isEmpty())
+                        box->grab().save(shot);
+                    box->button(button)->click();
+                }
+            });
+            const bool closed = window.close();
+            window.show();
+            return closed;
+        };
+        window.openSequence(sequence);
+        requireTest(review->saveChanges() && !review->hasChangesToSave(), "start from saved work");
+        const auto before = boxesOnDisk();
+        draw(2);
+        requireTest(!closeAnswering(QMessageBox::Cancel) && asked && review->hasUnsavedAnnotations(),
+                    "Cancel stays, with the edit kept");
+        requireTest(closeAnswering(QMessageBox::Save) && asked && boxesOnDisk() == before + 1, "Save saves, then closes");
+        requireTest(closeAnswering(QMessageBox::Cancel) && !asked, "nothing unsaved, nothing asked");
+        draw(3);
+        requireTest(closeAnswering(QMessageBox::Discard, true) && asked && boxesOnDisk() == before + 1,
+                    "Don't save lets the edit go, however long the question was open");
+
+        // Edits that already saved themselves are still asked about, and
+        // still go back, marks included.
+        const auto settle = [&] {
+            QElapsedTimer clock;
+            clock.start();
+            while (review->hasUnsavedAnnotations() && clock.elapsed() < 10000)
+                QApplication::processEvents(QEventLoop::AllEvents, 20);
+            requireTest(!review->hasUnsavedAnnotations() && review->hasChangesToSave(), "autosaved, still to be kept");
+        };
+        const auto shown = review->observations().size();
+        draw(3);
+        review->toggleFrameComplete();
+        settle();
+        draw(1);
+        settle();
+        requireTest(boxesOnDisk() == before + 3, "both are on disk, should the program crash");
+        requireTest(!closeAnswering(QMessageBox::Cancel) && asked && boxesOnDisk() == before + 3, "Cancel changes nothing");
+        requireTest(closeAnswering(QMessageBox::Discard) && asked && boxesOnDisk() == before + 1 &&
+                        review->observations().size() == shown &&
+                        review->storedCompleteFrames(QStringLiteral("seq-a")).empty() && !review->hasChangesToSave(),
+                    "Don't save puts everything back");
+        draw(3);
+        settle();
+        review->saveEdits();
+        requireTest(!review->hasChangesToSave() && closeAnswering(QMessageBox::Cancel) && !asked &&
+                        boxesOnDisk() == before + 2,
+                    "saved with Ctrl+S: nothing to ask");
+        draw(1);
+        settle();
+        requireTest(closeAnswering(QMessageBox::Save) && asked && boxesOnDisk() == before + 3 &&
+                        !review->hasChangesToSave(),
+                    "Save keeps them");
+        // Another project asks the same, and a crash keeps what was written.
+        draw(2);
+        settle();
+        window.openSequence(sequence);
+        requireTest(review->hasChangesToSave(), "opening media in the same project does not count as saving");
+    }
 
     // ---- Opening media before any project still joins the first project ---
     {

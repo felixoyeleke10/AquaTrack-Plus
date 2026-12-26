@@ -9,6 +9,8 @@ add_library(aquatrack-application
     src/application/DetectionMerge.h
     src/application/DuplicateTracks.cpp
     src/application/DuplicateTracks.h
+    src/application/SavePoint.cpp
+    src/application/SavePoint.h
     src/application/WatchedFrames.cpp
     src/application/WatchedFrames.h
     src/application/ClipNotes.cpp

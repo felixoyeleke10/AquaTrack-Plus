@@ -147,6 +147,7 @@ ReviewPage::ReviewPage(QWidget* parent)
         emit analyzeRequested();
     });
     connect(m_insightPanel->detectorBar(), &DetectorBar::retrainRequested, this, &ReviewPage::retrainRequested);
+    connect(m_insightPanel->detectorBar(), &DetectorBar::finishFramesRequested, this, &ReviewPage::goToNextToFinish);
     connect(m_insightPanel->detectorBar(), &DetectorBar::analysisCancelRequested, this, &ReviewPage::cancelAnalysis);
     connect(m_insightPanel->detectorBar(), &DetectorBar::detectorChosen, this, &ReviewPage::detectorChosen);
     connect(m_insightPanel->detectorBar(), &DetectorBar::manageModelsRequested, this,
@@ -179,6 +180,7 @@ ReviewPage::ReviewPage(QWidget* parent)
     shortcut(QKeySequence(Qt::SHIFT | Qt::Key_Delete), [this] { deleteSelectedBox(); });
     shortcut(QKeySequence(Qt::Key_N), [this] { stepDoubtful(1); });
     shortcut(QKeySequence(Qt::Key_F), [this] { toggleFrameComplete(); });
+    shortcut(QKeySequence(Qt::SHIFT | Qt::Key_F), [this] { goToNextToFinish(); });
     shortcut(QKeySequence(Qt::SHIFT | Qt::Key_N), [this] { stepDoubtful(-1); });
     shortcut(QKeySequence::SelectAll, [this] { selectAllInFrame(); });
     shortcut(QKeySequence(Qt::Key_V),
@@ -279,7 +281,13 @@ ReviewPage::ReviewPage(QWidget* parent)
             return;
         m_autosave->stop();
         m_autosaveFailed = false;  // an explicit save reports its own failure
-        writeEdits();              // at once: asked for, not waited for
+        const bool any = hasChangesToSave();
+        writeEdits();  // at once: asked for, not waited for
+        if (!any || hasUnsavedAnnotations())
+            return;
+        m_savePoint.commit();
+        m_reviewPanel->activityLog()->append(QStringLiteral("Changes saved"), LogView::Kind::Success);
+        emit commandStateChanged();
     });
     connect(m_insightPanel, &InsightPanel::mergeTracksRequested, this, &ReviewPage::mergeTracks);
     m_analyticsLater = new QTimer(this);
@@ -289,6 +297,7 @@ ReviewPage::ReviewPage(QWidget* parent)
     connect(m_insightPanel, &InsightPanel::duplicateShown, this, &ReviewPage::showDuplicate);
     connect(m_insightPanel, &InsightPanel::sameFishRequested, this, &ReviewPage::joinDuplicate);
     connect(m_insightPanel, &InsightPanel::twoFishRequested, this, &ReviewPage::keepBothFish);
+    connect(m_insightPanel, &InsightPanel::noFishRequested, this, &ReviewPage::removeBothBoxes);
     connect(m_reviewPanel, &ReviewPanel::reuseAccepted, this, &ReviewPage::applyReuse);
     connect(m_reviewPanel, &ReviewPanel::reuseDismissed, this, [this] {
         if (!m_reuseVideoId.empty())
@@ -494,6 +503,29 @@ QVector<ReviewPage::TrackInfo> ReviewPage::trackList() const
     return tracks;
 }
 
+void ReviewPage::goToNextToFinish()
+{
+    if (m_toFinish.empty())
+        return;
+    const auto next = m_toFinish.upper_bound(m_currentFrame);
+    goToFrame(int(next != m_toFinish.end() ? *next : *m_toFinish.begin()));
+}
+
+void ReviewPage::refreshToFinish()
+{
+    // Drawn by hand: a detector is never entirely certain, and labels that
+    // were imported carry no reviewer.
+    m_toFinish.clear();
+    for (const auto& observation : allObservations())
+        if (observation.humanVerified && observation.confidence >= 1.0F &&
+            (observation.verifiedAtMs > 0 || !observation.verifiedBy.empty()))
+            m_toFinish.insert(observation.frameIndex);
+    if (m_repository && !m_videoId.empty())
+        for (const std::int64_t frame : m_repository->completeFrames(m_videoId))
+            m_toFinish.erase(frame);
+    m_insightPanel->detectorBar()->setFramesToFinish(int(m_toFinish.size()));
+}
+
 void ReviewPage::goToNextUnchecked()
 {
     // The nearest one after this frame, or the first of all once past the last.
@@ -614,6 +646,7 @@ bool ReviewPage::migrateAnnotations(const QString& fromId, const QString& toId, 
             *error = QString::fromStdString(message);
         return false;
     }
+    m_savePoint.commit();  // the project now goes by the new name
     moveWatched(fromId, toId, [](int frame) { return frame; });
     return true;
 }
@@ -651,7 +684,9 @@ bool ReviewPage::replaceStoredObservations(const QString& fromId, const QString&
     }
     std::string message;
     const bool ok = m_repository->moveVideo(from, to, observations, completeFrames, message);
-    if (!ok && error)
+    if (ok)
+        m_savePoint.commit();  // the sequence itself has changed with them
+    else if (error)
         *error = QString::fromStdString(message);
     return ok;
 }
@@ -841,6 +876,7 @@ bool ReviewPage::maybeSaveAnnotations()
     if (!hasUnsavedAnnotations())
         return true;
     m_autosave->stop();
+    m_savePoint.keep();
     QString error;
     if (m_annotationController->save(&error)) {
         refreshHistoryState();
@@ -855,16 +891,67 @@ bool ReviewPage::maybeSaveAnnotations()
         QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
     if (choice != QMessageBox::Discard)
         return false;
+    discardEdits();
+    remember(QStringLiteral("Unsaved edits discarded"), QStringLiteral("they could not be saved"));
+    return true;
+}
+
+bool ReviewPage::hasChangesToSave() const { return m_savePoint.pending() || hasUnsavedAnnotations(); }
+
+QDateTime ReviewPage::changedSince() const
+{
+    return m_savePoint.pending() ? m_savePoint.since() : QDateTime::currentDateTime();
+}
+
+bool ReviewPage::saveChanges()
+{
+    if (!maybeSaveAnnotations())
+        return false;
+    m_savePoint.commit();
+    return true;
+}
+
+bool ReviewPage::revertChanges(QString* error)
+{
+    m_autosave->stop();
+    if (!m_savePoint.pending()) {
+        if (hasUnsavedAnnotations())
+            discardEdits();
+        return true;
+    }
+    std::string message;
+    if (!m_savePoint.restore(error))
+        return false;
+    if (!m_repository->open(message)) {
+        if (error)
+            *error = QString::fromStdString(message);
+        return false;
+    }
+    m_marksBeforeEdits.reset();
+    startAnnotationSession();
+    annotationsEdited();
+    return true;
+}
+
+void ReviewPage::holdAutosave(bool hold)
+{
+    if (hold)
+        m_autosave->stop();
+    else if (hasUnsavedAnnotations())
+        m_autosave->start();
+}
+
+void ReviewPage::discardEdits()
+{
     // Discard means discard: go back to what the store holds, so the edits
     // cannot resurface if the same project or sequence stays open.
+    m_autosave->stop();
     if (m_marksBeforeEdits) {
         std::string unused;  // nothing is written, so nothing can fail
         (void)m_repository->setCompleteFrames(m_videoId, *m_marksBeforeEdits, unused, false);
     }
     startAnnotationSession();
-    remember(QStringLiteral("Unsaved edits discarded"), QStringLiteral("they could not be saved"));
     annotationsEdited();
-    return true;
 }
 
 void ReviewPage::autosave()
@@ -883,6 +970,7 @@ void ReviewPage::writeEdits()
         emit activityChanged(QString());
         return;
     }
+    m_savePoint.keep();
     QString error;
     const bool saved = m_annotationController->save(&error);
     emit activityChanged(QString());
@@ -957,6 +1045,7 @@ void ReviewPage::annotationsEdited(Edited what)
         rebuildFrameIndex();
         if (m_repository && !m_videoId.empty() && !m_repository->completeFrames(m_videoId).empty())
             syncTraining();  // a rejected track may have had boxes on complete frames
+        refreshToFinish();
     }
     // Redraw the current frame so a deleted or relabelled box changes on
     // screen immediately, then recompute everything derived from the set.
@@ -1016,6 +1105,35 @@ void ReviewPage::joinDuplicate(const aquatrack::application::DuplicatePair& pair
     aquatrack::ui::NoticeCenter::instance().retire(QStringLiteral("two-fish"));
     annotationsEdited(Edited::Duplicate);
     offerUndo(QStringLiteral("Duplicate removed"), what + QLatin1Char('.'));
+}
+void ReviewPage::removeBothBoxes(const aquatrack::application::DuplicatePair& pair)
+{
+    // Only the boxes the reviewer was asked about: elsewhere the same tracks
+    // may well be on a fish.
+    auto boxes = pair.keepBoxes;
+    boxes.insert(pair.dropBoxes.begin(), pair.dropBoxes.end());
+    if (!m_annotationController || !m_annotationController->eraseBoxes(boxes))
+        return;
+    const auto& all = allObservations();
+    const auto left = std::count_if(all.begin(), all.end(), [&pair](const auto& item) {
+        return item.localTrackId == pair.keep || item.localTrackId == pair.drop;
+    });
+    const QLocale locale = QLocale::system();
+    const QString what = QStringLiteral("No fish under tracks %1 and %2: %3 boxes removed")
+                             .arg(pair.keep)
+                             .arg(pair.drop)
+                             .arg(locale.toString(int(boxes.size())));
+    remember(QStringLiteral("Not a fish"), what);
+    m_reviewPanel->activityLog()->append(what, LogView::Kind::Success);
+    aquatrack::ui::NoticeCenter::instance().retire(QStringLiteral("two-fish"));
+    annotationsEdited(Edited::Duplicate);
+    offerUndo(QStringLiteral("No fish: %1 boxes removed").arg(locale.toString(int(boxes.size()))),
+              left > 0 ? QStringLiteral("Tracks %1 and %2 still have %3 in other frames.")
+                             .arg(pair.keep)
+                             .arg(pair.drop)
+                             .arg(left == 1 ? QStringLiteral("1 box")
+                                            : QStringLiteral("%1 boxes").arg(locale.toString(qlonglong(left))))
+                       : QString());
 }
 void ReviewPage::keepBothFish(const aquatrack::application::DuplicatePair& pair)
 {
@@ -1090,6 +1208,7 @@ bool ReviewPage::setObservationStore(const QString& path, QString* error)
     }
     m_annotationController.reset();
     m_repository = std::move(repository);
+    m_savePoint.open(path);
     saveWatched();  // the project before this one
     m_watched.open(QFileInfo(path).dir().filePath(QStringLiteral("watched.json")));
     m_duplicateAnswers.open(QFileInfo(path).dir().filePath(QStringLiteral("not_duplicates.json")));
@@ -1364,6 +1483,7 @@ void ReviewPage::applyReuse()
     if (m_annotationController && m_annotationController->isDirty() && !maybeSaveAnnotations())
         return;
     std::string message;
+    m_savePoint.keep();
     syncTraining(m_repository->completeFrames(m_videoId));
     (void)m_repository->clearCompleteFrames(m_videoId, message);
     m_watched.clear(QString::fromStdString(m_videoId));
@@ -1458,6 +1578,8 @@ bool ReviewPage::setCompleteMarks(const std::set<std::int64_t>& frames, std::str
     const bool withEdits = hasUnsavedAnnotations() || m_repository->containsVideo(m_videoId);
     if (withEdits && !m_marksBeforeEdits)
         m_marksBeforeEdits = before;
+    if (!withEdits)
+        m_savePoint.keep();
     if (!m_repository->setCompleteFrames(m_videoId, frames, error, !withEdits))
         return false;
     if (withEdits) {
@@ -1473,6 +1595,7 @@ bool ReviewPage::setCompleteMarks(const std::set<std::int64_t>& frames, std::str
 
 void ReviewPage::syncTraining(const std::set<std::int64_t>& reopened, bool countOnly)
 {
+    refreshToFinish();
     if (!m_repository) {
         m_surveyPanel->setTrainingReady(0, 0, 0);
         m_insightPanel->detectorBar()->setTrainingReady(0);
@@ -1966,7 +2089,7 @@ void ReviewPage::refreshDrawHint()
     const bool editable = m_annotationController && m_annotationController->hasSession() && m_currentFrame > 0;
     const bool drawing =
         editable && m_reviewPanel->sequenceView()->tool() == SequenceView::Tool::Draw;
-    const bool unfinished = editable && m_unfinished.contains(m_currentFrame);
+    const bool unfinished = editable && (m_unfinished.contains(m_currentFrame) || m_toFinish.contains(m_currentFrame));
     if (drawing || unfinished) {
         const bool complete = m_repository && m_repository->completeFrames(m_videoId).contains(m_currentFrame);
         hint.canComplete = unfinished && !complete;
@@ -2541,6 +2664,7 @@ bool ReviewPage::replaceObservations(const media::MediaSource& media,
             return false;
     }
     std::string message;
+    m_savePoint.keep();
     if (!m_repository->replaceObservationsForVideo(videoId, observations, message)) {
         aquatrack::ui::notify::warning(this, QStringLiteral("Could not save annotations"),
                              QString::fromStdString(message));

@@ -5,11 +5,13 @@
 #include "data/media/MediaTools.h"
 #include "data/observations/JsonObservationRepository.h"
 #include "ui/review/ReviewPage.h"
+#include "ui/review/center/video/SequenceView.h"
 
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QProcess>
+#include <QPushButton>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
@@ -95,5 +97,52 @@ int main(int argc, char* argv[])
     page.toggleFrameComplete();
     requireTest(page.maybeSaveAnnotations() && onDisk() == std::set<std::int64_t>{2},
                 "leaving saves a removed mark too");
+
+    // A frame drawn on is not counted for training until it is complete, and
+    // the line above Retrain says so and leads there.
+    auto* finishRow = page.findChild<QWidget*>(QStringLiteral("framesToFinish"));
+    auto* finish = page.findChild<QPushButton*>(QStringLiteral("finishFrames"));
+    auto* view = page.findChild<SequenceView*>();
+    requireTest(finishRow && finish && view, "the parts exist");
+    requireTest(page.framesToFinish() == 0 && finishRow->isHidden(), "checking a detector's box is not drawing");
+    for (const int frame : {7, 4}) {
+        page.goToFrame(frame);
+        requireTest(waitFor([&] { return page.currentFrame() == frame; }), "go to the frame to draw on");
+        emit view->boxDrawn(QRectF(60, 60, 30, 20));
+    }
+    requireTest(page.framesToFinish() == 2 && !finishRow->isHidden(), "both drawn frames wait to be finished");
+    finish->click();
+    requireTest(waitFor([&] { return page.currentFrame() == 7; }), "the next one is shown");
+    finish->click();
+    requireTest(waitFor([&] { return page.currentFrame() == 4; }), "and it goes round");
+    page.toggleFrameComplete();
+    requireTest(page.framesToFinish() == 1, "a complete frame is finished");
+    page.toggleFrameComplete();
+    requireTest(page.framesToFinish() == 2, "taking the mark off puts it back");
+    page.toggleFrameComplete();
+    page.goToFrame(7);
+    requireTest(waitFor([&] { return page.currentFrame() == 7; }), "frame 7");
+    page.toggleFrameComplete();
+    requireTest(page.framesToFinish() == 0 && finishRow->isHidden(), "nothing left, so the line goes");
+
+    // Letting edits go returns to what was saved, marks included.
+    requireTest(page.maybeSaveAnnotations(), "save");
+    const auto saved = onDisk();
+    const auto boxes = page.observations().size();
+    page.goToFrame(9);
+    requireTest(waitFor([&] { return page.currentFrame() == 9; }), "frame 9");
+    emit view->boxDrawn(QRectF(20, 20, 30, 20));
+    page.toggleFrameComplete();
+    requireTest(page.hasUnsavedAnnotations(), "not saved yet");
+    page.holdAutosave(true);
+    QElapsedTimer held;
+    held.start();
+    while (held.elapsed() < 2000)
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+    requireTest(page.hasUnsavedAnnotations() && onDisk() == saved, "held: nothing saves itself meanwhile");
+    page.discardEdits();
+    requireTest(!page.hasUnsavedAnnotations() && page.observations().size() == boxes && page.framesToFinish() == 0 &&
+                    page.storedCompleteFrames(QStringLiteral("dive")) == saved && onDisk() == saved,
+                "the box and the mark are gone");
     return 0;
 }
